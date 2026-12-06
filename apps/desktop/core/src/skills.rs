@@ -679,7 +679,7 @@ impl SkillService {
     ) -> anyhow::Result<Vec<SkillRevision>> {
         let rows: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT id, data, created_at FROM skill_revisions \
-             WHERE json_extract(data, '$.name') = ? ORDER BY created_at DESC",
+             WHERE json_extract(data, '$.name') = ? ORDER BY created_at DESC, rowid DESC",
         )
         .bind(name)
         .fetch_all(storage.pool())
