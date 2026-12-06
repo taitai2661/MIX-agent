@@ -29,5 +29,5 @@ futures-util.workspace = true
 url.workspace = true
 base64.workspace = true
 rand.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 sqlx.workspace = true
