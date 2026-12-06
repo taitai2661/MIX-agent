@@ -1,6 +1,12 @@
 FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
 WORKDIR /web
 RUN corepack enable && corepack prepare pnpm@10.11.0 --activate
+# npm still bundles tar 7.5.x; replace it with the patched 8.0.2 so the MCP
+# image (which copies this npm) passes the release vulnerability gate.
+RUN npm install --prefix /tmp/tar-patch tar@8.0.2 --no-audit --no-fund \
+ && rm -rf /usr/local/lib/node_modules/npm/node_modules/tar \
+ && cp -R /tmp/tar-patch/node_modules/tar /usr/local/lib/node_modules/npm/node_modules/tar \
+ && rm -rf /tmp/tar-patch
 COPY apps/web/package.json apps/web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY apps/web/ ./
@@ -9,13 +15,17 @@ RUN pnpm build
 FROM python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7 AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
+# The pinned base digest predates current Debian security updates; apply them
+# so every derived image ships patched OS libraries.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 COPY LICENSE NOTICE /app/
 COPY apps/server/pyproject.toml apps/server/uv.lock /app/
-RUN pip install --no-cache-dir uv==0.12.7 && uv sync --frozen --no-dev --no-install-project
+RUN pip install --no-cache-dir uv==0.13.4 && uv sync --frozen --no-dev --no-install-project
 ENV PATH="/app/.venv/bin:$PATH"
 RUN useradd -u 1000 -m mix
 
 FROM python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7 AS init
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 COPY deploy/docker/bootstrap.py /bootstrap.py
 ENTRYPOINT ["python", "/bootstrap.py"]
 
