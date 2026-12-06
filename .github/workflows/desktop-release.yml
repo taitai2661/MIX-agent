@@ -427,7 +427,9 @@ jobs:
             appimages=()
             while IFS= read -r -d '' appimage; do
               appimages+=("$appimage")
-            done < <(find "target/${{ matrix.target }}/release/bundle/appimage" -type f -name '*.AppImage' -print0)
+            # Tauri drops its downloaded linuxdeploy helper AppImages in the
+            # same directory; only the app bundle matches this name.
+            done < <(find "target/${{ matrix.target }}/release/bundle/appimage" -type f -name 'MIX-agent Desktop_*.AppImage' -print0)
             if [ "${#appimages[@]}" -ne 1 ]; then
               echo "::error::Expected one AppImage, found ${#appimages[@]}."
               exit 1
