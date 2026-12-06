@@ -149,7 +149,7 @@ jobs:
 
       - name: Build legacy ZimaOS/CasaOS v1 store
         if: steps.images.outputs.ready == 'true'
-        uses: IceWhaleTech/CasaOS-AppStore/.github/actions/build-store-v1@0909364b800950030e71ea82355a5969a1c08b39
+        uses: IceWhaleTech/CasaOS-AppStore/.github/actions/build-store-v1@820f99007fd521d0b534d94366371debea2ed438
         with:
           source: out/store-source
           output-zip: dist/store/main.zip

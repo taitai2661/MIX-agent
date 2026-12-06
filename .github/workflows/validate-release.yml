@@ -99,7 +99,7 @@ jobs:
           test -f out/store-source/store-config.json
           test -f out/store-source/supported-languages.json
       - name: Build legacy ZimaOS/CasaOS store
-        uses: IceWhaleTech/CasaOS-AppStore/.github/actions/build-store-v1@0909364b800950030e71ea82355a5969a1c08b39
+        uses: IceWhaleTech/CasaOS-AppStore/.github/actions/build-store-v1@820f99007fd521d0b534d94366371debea2ed438
         with:
           source: out/store-source
           output-zip: dist/store/main.zip
