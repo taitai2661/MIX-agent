@@ -1,9 +1,11 @@
 FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
 WORKDIR /web
 RUN corepack enable && corepack prepare pnpm@10.11.0 --activate
-# npm still bundles tar 7.5.x; replace it with the patched 8.0.2 so the MCP
-# image (which copies this npm) passes the release vulnerability gate.
-RUN npm install --prefix /tmp/tar-patch tar@8.0.2 --no-audit --no-fund \
+# npm's bundled dependency tree in the pinned Node image is outdated. Use a
+# current npm (whose transitive packages carry the fixes) and replace its
+# still-old tar with 8.0.2 so the MCP image passes the vulnerability gate.
+RUN npm install -g npm@12.2.3 --no-audit --no-fund \
+ && npm install --prefix /tmp/tar-patch tar@8.0.2 --no-audit --no-fund \
  && rm -rf /usr/local/lib/node_modules/npm/node_modules/tar \
  && cp -R /tmp/tar-patch/node_modules/tar /usr/local/lib/node_modules/npm/node_modules/tar \
  && rm -rf /tmp/tar-patch
