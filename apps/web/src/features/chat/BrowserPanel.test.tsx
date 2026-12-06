@@ -15,13 +15,16 @@ vi.mock("@/app/api", async (importOriginal) => {
 });
 
 beforeAll(() => {
-  setLanguage("ja");
   (
     globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  // A shared i18n module can be reinitialised by another test worker/file.
+  setLanguage("ja");
+  vi.clearAllMocks();
+});
 
 const frames = [
   {

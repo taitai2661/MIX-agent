@@ -366,6 +366,9 @@ class ModelSyncResult(BaseModel):
     count: int
     auto_count: int
     error: str | None = None
+    attempt: int = 0
+    synced_at: str | None = None
+    next_sync_at: str | None = None
 
 
 class ProviderView(RecordView):

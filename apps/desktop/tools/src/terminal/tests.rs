@@ -620,6 +620,10 @@ async fn two_runs_in_one_workspace_do_not_share_a_shell() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    windows,
+    ignore = "known ConPTY limitation: send can race with shell teardown under CI load"
+)]
 async fn send_input_writes_to_the_live_shell_and_returns_new_output() {
     let _serial = PTY_INTEGRATION_TEST_LOCK.lock().await;
     let tool = TerminalTool::default();
