@@ -145,6 +145,12 @@ test("send renders streamed assistant text and finishes on done", async ({
 
   const composer = page.getByPlaceholder("MIX agent にメッセージを送信…");
   await expect(composer).toBeVisible();
+  // The first-visit product tour overlays the composer; a real user dismisses
+  // it before typing, and the smoke test must do the same.
+  const tour = page.getByRole("dialog", { name: "チャット" });
+  if (await tour.isVisible()) {
+    await tour.getByRole("button", { name: "スキップ" }).click();
+  }
   await composer.fill("こんにちは");
   await composer.press("Enter");
 

@@ -284,8 +284,10 @@ def _speed_scores(details):
     return result
 
 
-def _provider_is_local(provider):
-    data = (provider or {}).get("data") or {}
+def _provider_is_local(provider_data):
+    # Callers pass `Provider.data`; wrapping it again under a "data" key made
+    # every local runtime look like a paid cloud provider.
+    data = provider_data or {}
     if data.get("kind") in {"ollama", "lmstudio"}:
         return True
     base_url = str(data.get("base_url") or data.get("baseUrl") or "").casefold()
@@ -476,7 +478,8 @@ def select_auto_model(
     for model, _caps, context_window in candidates:
         quality = quality_prior(model.data, task=task)
         quality_details[model.id] = quality
-        costs[model.id] = request_cost(model.data, required_tokens, reserved_output_tokens)
+        estimated = request_cost(model.data, required_tokens, reserved_output_tokens)
+        costs[model.id] = 0.0 if model.id in local_ids else estimated
         usage = required_tokens / context_window if context_window else None
         context_usage[model.id] = {
             "window": context_window,

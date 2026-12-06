@@ -138,7 +138,9 @@ async def provider_values(body, db, owner, previous=None, preset_id=None):
 
 def provider_response(row, sync):
     response = public(row)
-    response["model_sync"] = sync
+    # `sync` is the action result; the stored record also carries the retry
+    # counter and next automatic sync timestamp.
+    response["model_sync"] = {**(row.data.get("model_sync") or {}), **sync}
     return response
 
 

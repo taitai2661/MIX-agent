@@ -395,9 +395,9 @@ impl ShellSession {
             || first.contains("mixd-done-")
             || first.contains("mixd-exit-")
             || (trimmed.starts_with("cd ")
-                && !first.contains(|ch| matches!(ch, '>' | ';' | '&' | '|')))
+                && !first.contains(['>', ';', '&', '|']))
             || (trimmed.starts_with("Set-Location")
-                && !first.contains(|ch| matches!(ch, '>' | ';' | '&' | '|')))
+                && !first.contains(['>', ';', '&', '|']))
         {
             return None;
         }
