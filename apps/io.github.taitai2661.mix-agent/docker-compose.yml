@@ -2,7 +2,7 @@
 name: mix-agent
 services:
   init:
-    image: ghcr.io/taitai2661/mix-agent-init:v0.5.8
+    image: ghcr.io/taitai2661/mix-agent-init:v0.5.9
     entrypoint:
       - python
       - /bootstrap.py
@@ -35,7 +35,7 @@ services:
       - packages:/packages
       - mcp-shared:/shared
   db:
-    image: postgres:17.5-bookworm@sha256:fbcea1bd13b6a882cd6caa6b58db3ae5c102efe50ec625b3e2a5cbc50db5bfe4
+    image: postgres:17-bookworm
     restart: unless-stopped
     logging:
       driver: json-file
@@ -62,7 +62,7 @@ services:
       timeout: 3s
       retries: 20
   db-backup:
-    image: postgres:17.5-bookworm@sha256:fbcea1bd13b6a882cd6caa6b58db3ae5c102efe50ec625b3e2a5cbc50db5bfe4
+    image: postgres:17-bookworm
     restart: 'no'
     user: 0:0
     read_only: true
@@ -128,7 +128,7 @@ services:
         condition: service_healthy
       db-backup:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.5.8
+    image: ghcr.io/taitai2661/mix-agent-app:v0.5.9
   app:
     restart: unless-stopped
     read_only: true
@@ -189,7 +189,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.5.8
+    image: ghcr.io/taitai2661/mix-agent-app:v0.5.9
   execution-runner:
     restart: unless-stopped
     read_only: true
@@ -211,10 +211,20 @@ services:
     mem_limit: 2g
     cpus: 2
     shm_size: 256m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import socket; s=socket.create_connection(('127.0.0.1', 8001), 3); s.close()
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-execution:v0.5.8
+    image: ghcr.io/taitai2661/mix-agent-execution:v0.5.9
   browser-runner:
     restart: unless-stopped
     read_only: true
@@ -235,10 +245,20 @@ services:
     mem_limit: 2g
     cpus: 2
     shm_size: 256m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import socket; s=socket.create_connection(('127.0.0.1', 8005), 3); s.close()
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.5.8
+    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.5.9
   browser-provisioner:
     restart: unless-stopped
     read_only: true
@@ -258,10 +278,20 @@ services:
       - execution
     mem_limit: 1g
     cpus: 1
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import socket; s=socket.create_connection(('127.0.0.1', 8006), 3); s.close()
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.5.8
+    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.5.9
   mcp-runner:
     restart: unless-stopped
     read_only: true
@@ -284,12 +314,22 @@ services:
       - mcp
     mem_limit: 512m
     cpus: 1
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import socket; s=socket.create_connection(('127.0.0.1', 8002), 3); s.close()
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-mcp:v0.5.8
+    image: ghcr.io/taitai2661/mix-agent-mcp:v0.5.9
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:0.3.0@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
+    image: tecnativa/docker-socket-proxy:0.3
     restart: unless-stopped
     cap_drop:
       - ALL
@@ -297,6 +337,14 @@ services:
       - no-new-privileges:true
     pids_limit: 64
     mem_limit: 128m
+    cpus: 0.25
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    tmpfs:
+      - /tmp:size=16m,mode=1777
     environment:
       CONTAINERS: 1
       VOLUMES: 1
@@ -328,7 +376,7 @@ services:
     pids_limit: 128
     logging: *id003
     tmpfs: *id004
-    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.5.8
+    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.5.9
     user: 1000:1000
     environment:
       TOKEN_FILE: /tokens/manager.token
@@ -336,7 +384,7 @@ services:
       MCP_WORKLOAD_TOKEN_VOLUME: mix-agent_mcp-workload-token
       POLICY_FILE: /policy/mcp-policy.json
       DOCKER_HOST: http://docker-socket-proxy:2375
-      MCP_RUNTIME_IMAGE: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.5.8
+      MCP_RUNTIME_IMAGE: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.5.9
       MCP_EGRESS_CONTAINER: mix-agent-egress-proxy-1
     volumes:
       - manager-token:/tokens:ro
@@ -354,6 +402,16 @@ services:
       - docker-proxy
     mem_limit: 384m
     cpus: 0.5
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import socket; s=socket.create_connection(('127.0.0.1', 8003), 3); s.close()
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       init:
         condition: service_completed_successfully
@@ -393,7 +451,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-egress:v0.5.8
+    image: ghcr.io/taitai2661/mix-agent-egress:v0.5.9
     container_name: mix-agent-egress-proxy-1
 networks:
   database:
@@ -431,5 +489,5 @@ x-casaos:
   title:
     en_US: MIX-agent
     ja_JP: MIX-agent
-  version: 0.5.8
+  version: 0.5.9
   icon: https://cdn.jsdelivr.net/gh/taitai2661/MIX-agent@gh-pages/apps/io.github.taitai2661.mix-agent/assets/icon.png

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updated_at": "2026-11-28T11:47:06Z",
+  "updated_at": "2026-12-06T14:04:05Z",
   "app_count": 1,
   "base_url": "https://cdn.jsdelivr.net/gh/taitai2661/MIX-agent@gh-pages",
   "apps": [
@@ -21,8 +21,8 @@
       "thumbnail": "",
       "compose_url": "/apps/io.github.taitai2661.mix-agent/docker-compose.yml",
       "meta_url": "/apps/io.github.taitai2661.mix-agent/meta.json",
-      "content_hash": "500b5b8a",
-      "version": "0.5.8"
+      "content_hash": "0715bc1a",
+      "version": "0.5.9"
     }
   ]
 }

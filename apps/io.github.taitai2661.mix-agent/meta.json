@@ -10,17 +10,17 @@
   "architectures": [
     "amd64"
   ],
-  "update_at": "2026-11-28",
+  "update_at": "2026-12-06",
   "title": "MIX-agent",
-  "release_note": "Feature release: headless CLI and safe mode, native WebView browser, terminal sandbox and two-step approvals, new coding tools and UI panels, 53 provider presets, and Docker/Web hardening.",
+  "release_note": "Feature release: shareable memory packs, auditable Auto routing decisions, faster memory and knowledge retrieval, revised default permissions with credential hard floors, and browser and shell UI improvements.",
   "base_url": "https://cdn.jsdelivr.net/gh/taitai2661/MIX-agent@gh-pages",
   "id": "io.github.taitai2661.mix-agent",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "categories": [
     "ai"
   ],
   "min_memory": 0,
   "min_image_size": {
-    "amd64": 1357068609
+    "amd64": 1365043336
   }
 }
