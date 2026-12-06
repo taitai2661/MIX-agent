@@ -659,6 +659,9 @@ mod tests {
     }
 
     #[tokio::test]
+    // The guard must outlive the tool awaits: another test invalidating the
+    // global walk cache mid-assertion would make this test flaky again.
+    #[allow(clippy::await_holding_lock)]
     async fn grep_and_glob_skip_credential_files_inside_the_walk() {
         let _guard = walk_cache_guard();
         let dir = fixture("secrets");
