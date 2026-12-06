@@ -1,4 +1,4 @@
-FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS web
 WORKDIR /web
 RUN corepack enable && corepack prepare pnpm@10.11.0 --activate
 COPY apps/web/package.json apps/web/pnpm-lock.yaml ./
