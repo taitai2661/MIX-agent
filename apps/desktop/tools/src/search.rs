@@ -581,6 +581,16 @@ pub type SharedSearchStats = Arc<SearchStats>;
 mod tests {
     use super::*;
 
+    // The walk cache is global; a concurrent test calling
+    // `invalidate_walk_cache()` can clear another test's cached walk and make
+    // the TTL assertion flaky on slower Windows runners.
+    static WALK_CACHE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn walk_cache_guard() -> std::sync::MutexGuard<'static, ()> {
+        WALK_CACHE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+    }
+
     fn fixture(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("mixd-search-{name}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -594,6 +604,7 @@ mod tests {
 
     #[test]
     fn a_write_is_visible_after_invalidation_not_before() {
+        let _guard = walk_cache_guard();
         let dir = fixture("cache");
         invalidate_walk_cache();
         let first = cached_files(&dir, false);
@@ -649,6 +660,7 @@ mod tests {
 
     #[tokio::test]
     async fn grep_and_glob_skip_credential_files_inside_the_walk() {
+        let _guard = walk_cache_guard();
         let dir = fixture("secrets");
         std::fs::create_dir_all(dir.join("deploy")).unwrap();
         std::fs::write(dir.join("deploy/secrets.yaml"), "api_key: SENTINEL\n").unwrap();

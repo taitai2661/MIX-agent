@@ -2787,6 +2787,15 @@ export interface components {
             auto_count: number;
             /** Error */
             error?: string | null;
+            /**
+             * Attempt
+             * @default 0
+             */
+            attempt: number;
+            /** Synced At */
+            synced_at?: string | null;
+            /** Next Sync At */
+            next_sync_at?: string | null;
         };
         /** NotificationReadInput */
         NotificationReadInput: {
