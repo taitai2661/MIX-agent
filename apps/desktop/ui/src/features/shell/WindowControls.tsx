@@ -105,21 +105,19 @@ export function WindowControls() {
     >
       <button
         type="button"
-        tabIndex={-1}
         onClick={handleMinimize}
         aria-label={t("最小化")}
         title={t("最小化")}
-        className="inline-flex h-titlebar w-11 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-fg focus:outline-none"
+        className="inline-flex h-titlebar w-11 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-fg"
       >
         <Minus size={13} aria-hidden="true" />
       </button>
       <button
         type="button"
-        tabIndex={-1}
         onClick={handleToggleMaximize}
         aria-label={isMaximized ? t("元のサイズに戻す") : t("最大化")}
         title={isMaximized ? t("元のサイズに戻す") : t("最大化")}
-        className="inline-flex h-titlebar w-11 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-fg focus:outline-none"
+        className="inline-flex h-titlebar w-11 items-center justify-center text-muted transition-colors hover:bg-hover hover:text-fg"
       >
         {isMaximized ? (
           <Copy size={12} className="rotate-180" aria-hidden="true" />
@@ -129,11 +127,10 @@ export function WindowControls() {
       </button>
       <button
         type="button"
-        tabIndex={-1}
         onClick={handleClose}
         aria-label={t("閉じる")}
         title={t("閉じる")}
-        className="inline-flex h-titlebar w-11 items-center justify-center text-muted transition-colors hover:bg-close-hover hover:text-close-fg focus:outline-none"
+        className="inline-flex h-titlebar w-11 items-center justify-center text-muted transition-colors hover:bg-close-hover hover:text-close-fg"
       >
         <X size={14} aria-hidden="true" />
       </button>

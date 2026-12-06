@@ -26,14 +26,20 @@ import pathlib
 import re
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+# pytest loads this gate through importlib (see tests/unit/test_gate_scripts.py),
+# where sys.path[0] is not scripts/. Add this file's own directory so the
+# sibling `_contract` helper resolves just as it does when run directly.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from _contract import ROOT  # noqa: E402 - sys.path setup must precede the import
+
 API_DIR = ROOT / "apps" / "server" / "mix_agent" / "api"
 MAIN_FILE = ROOT / "apps" / "server" / "mix_agent" / "main.py"
 
 # The server uses Python 3.12 syntax (`match` statements), so `ast.parse` on
 # an older interpreter dies with "invalid syntax" and no hint about the real
 # cause. CI pins 3.12; point a developer at the project's own interpreter.
-if sys.version_info < (3, 12):
+if sys.version_info < (3, 12):  # noqa: UP036 - guard for system python <3.12
     sys.exit(
         "check-async-db.py needs Python 3.12+ to parse the server "
         f"(got {sys.version.split()[0]}). Try: "

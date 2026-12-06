@@ -7,8 +7,9 @@
 /// the error when the inputs change (e.g. switching threads after a message
 /// with hostile content crashed the transcript).
 
-import { Component, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { t } from "@/lib/i18n";
+import { reportUIError } from "./ErrorBoundary";
 import { Alert } from "./ui/alert";
 import { Button } from "./ui/button";
 
@@ -51,11 +52,10 @@ class PaneBoundary extends Component<BoundaryProps, BoundaryState> {
     return { error };
   }
 
-  componentDidCatch(error: Error): void {
-    console.error(
-      `MIX-agent ${this.props.name} pane crashed while rendering`,
-      error,
-    );
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    // Keep the pane-local fallback below; also make the crash visible in the
+    // support bundle via the Rust log tail.
+    reportUIError(this.props.name, error, info);
   }
 
   componentDidUpdate(prevProps: BoundaryProps): void {

@@ -277,6 +277,47 @@ describe("ActivityPanel", () => {
     ).toBeInTheDocument();
   });
 
+  it("supports arrow/Home/End navigation and pairs tabs with their panel", () => {
+    const timeline = liveTimeline([]);
+    useUi.setState({ conversationId: "conv-1", activityRunId: null });
+    useRunEvents.setState({
+      liveRunId: "run-1",
+      conversationId: "conv-1",
+      timeline,
+      byConversation: { "conv-1": { runId: "run-1", timeline } },
+    });
+
+    renderPanel({ embedded: true });
+
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1]);
+    expect(tabs.map((tab) => tab.getAttribute("aria-controls"))).toEqual([
+      "activity-panel-body",
+      "activity-panel-body",
+    ]);
+    expect(screen.getByRole("tabpanel")).toHaveAttribute(
+      "aria-labelledby",
+      "activity-tab-activity",
+    );
+
+    tabs[0].focus();
+    fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0]);
+    expect(screen.getByRole("tabpanel")).toHaveAttribute(
+      "aria-labelledby",
+      "activity-tab-trajectory",
+    );
+
+    fireEvent.keyDown(tabs[1], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tabs[0]);
+    fireEvent.keyDown(tabs[0], { key: "End" });
+    expect(document.activeElement).toBe(tabs[1]);
+    fireEvent.keyDown(tabs[1], { key: "Home" });
+    expect(document.activeElement).toBe(tabs[0]);
+  });
+
   it("surfaces a history read failure instead of an empty panel", async () => {
     vi.mocked(api.listRunEvents).mockRejectedValueOnce(
       new Error("履歴を読めません"),

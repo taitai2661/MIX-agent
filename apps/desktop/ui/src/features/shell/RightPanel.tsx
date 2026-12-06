@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type Ref } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { prefersReducedMotion } from "@/lib/motion";
+import { isInOverlayPortal } from "@/lib/portal";
 import { recordUxEvent } from "@/lib/uxEvents";
+import type { RightPanel as RightPanelKind } from "@/lib/ui";
 import {
   DEFAULT_BROWSER_PANEL_RATIO,
   MAX_RIGHT_PANEL_WIDTH,
@@ -14,8 +17,11 @@ import { RightPanelHeader } from "./RightPanelHeader";
 import { panelStyle } from "./usePanelCap";
 import { ResizableHandle } from "./ResizableHandle";
 
-/** Below this width the tab bar shows only the selected tab's label. */
-const COMPACT_TABS_BELOW = 460;
+/** Keep the pane mounted this long after "none" so it can animate out.
+ *  Matches the `duration-200` opacity/width/transform transition on the
+ *  `<aside>` below (whose first open frame comes from `@starting-style` in
+ *  tokens.css): unmounting any earlier would cut the fade short. */
+const CLOSE_ANIMATION_MS = 200;
 
 export function RightPanel({
   rightMax = null,
@@ -37,20 +43,74 @@ export function RightPanel({
   const filePreviewPath = useUi((s) => s.filePreviewPath);
   const setRightPanelWidth = useUi((s) => s.setRightPanelWidth);
   const asideRef = useRef<HTMLElement | null>(null);
+  // Whoever had focus before the panel opened (typically the composer/editor),
+  // when there was one. A closing pane becomes inert, which would otherwise
+  // blur a focused tab or close button to <body>.
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(rightPanel !== "none");
   // Keep drag updates local: the store writes to localStorage on every setter
   // call, and pointermove can fire far more often than the persisted value
   // needs to change. Commit once when the drag ends.
   const [resizingWidth, setResizingWidth] = useState<number | null>(null);
+  // The store says what is selected; `shownPanel` is what is still painted so
+  // the pane can slide/fade out before it unmounts. Keeping the same `<aside>`
+  // through the transition also means the native browser WebView is never
+  // torn down just because the panel was closed and reopened quickly.
+  const [shownPanel, setShownPanel] = useState<RightPanelKind>(rightPanel);
+  const isOpen = rightPanel !== "none";
+
+  useEffect(() => {
+    if (isOpen) {
+      setShownPanel(rightPanel);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setShownPanel("none"),
+      prefersReducedMotion() ? 0 : CLOSE_ANIMATION_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [isOpen, rightPanel]);
+
+  // Capture the opener on open, restore it as soon as close begins. This runs
+  // after the closing attributes are committed but well before the delayed
+  // unmount, so the focus move never interrupts the fade/slide itself. A panel
+  // restored open from localStorage has no opener, and the opener can also be
+  // gone (or focus can have moved elsewhere) by the time the user closes it;
+  // in that case hand focus to the main area rather than leaving it on <body>.
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      const active = document.activeElement;
+      openerRef.current =
+        active instanceof HTMLElement && !asideRef.current?.contains(active)
+          ? active
+          : null;
+    } else if (!isOpen && wasOpenRef.current) {
+      const opener = openerRef.current;
+      const target =
+        opener?.isConnected && typeof opener.focus === "function"
+          ? opener
+          : document.getElementById("main-content");
+      target?.focus();
+      openerRef.current = null;
+    }
+    wasOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  // Opening is animated by `@starting-style` in tokens.css: the pane is
+  // painted once at its collapsed state and transitions to its real geometry
+  // without a second render or a second React tree. Closing reverses the same
+  // transition via `data-state="closed"` until the delayed unmount.
+  const closing = !isOpen && shownPanel !== "none";
+  const panel = shownPanel;
   // Full view keeps this same `<aside>` mounted and lets it take the centre
   // column. Rendering the body in a second React tree (as the first version
   // did) unmounted the browser on every split/full toggle.
-  const isFull =
-    sidePanelMode === "full" && canFullView(rightPanel, isAgentSurface);
+  const isFull = sidePanelMode === "full" && canFullView(panel, isAgentSurface);
   // The browser pane stores a share of the shell width, so a window resize
   // keeps the split instead of freezing at yesterday's pixel count. Other
   // panels keep their pixel width (their content is not proportional).
   const ratioWidth =
-    rightPanel === "browser" && rightPanelRatio !== null && rowWidth > 0
+    panel === "browser" && rightPanelRatio !== null && rowWidth > 0
       ? Math.round(rowWidth * rightPanelRatio)
       : null;
   const storedWidth = ratioWidth ?? rightPanelWidth;
@@ -94,7 +154,11 @@ export function RightPanel({
     if (rightPanel === "none" || isDocked || isFull) return;
     const onPointerDown = (e: PointerEvent) => {
       const aside = asideRef.current;
-      if (aside && !aside.contains(e.target as Node)) {
+      if (
+        aside &&
+        !aside.contains(e.target as Node) &&
+        !isInOverlayPortal(e.target)
+      ) {
         useUi.getState().closeRightPanel();
       }
     };
@@ -107,9 +171,9 @@ export function RightPanel({
     recordUxEvent("panel_opened", { panel: rightPanel, surface });
   }, [rightPanel, surface]);
 
-  if (rightPanel === "none") return null;
+  if (shownPanel === "none") return null;
 
-  const tabbed = isRightPanelTab(rightPanel);
+  const tabbed = isRightPanelTab(panel);
 
   const commitWidth = (next: number) => {
     setResizingWidth(null);
@@ -117,7 +181,9 @@ export function RightPanel({
     // A user drag takes over from an agent-specified split. Remember the
     // share, not just the pixel width, so the page stays the same relative
     // size when the window changes.
-    if (rightPanel === "browser" && rowWidth > 0) {
+    // Use the painted panel: during a close the store already says "none",
+    // but the browser pane is still the one being dragged.
+    if (panel === "browser" && rowWidth > 0) {
       setRightPanelRatio(next / rowWidth);
     }
   };
@@ -148,42 +214,65 @@ export function RightPanel({
     <aside
       ref={asideRef as Ref<HTMLElement>}
       tabIndex={-1}
+      // Once close starts the pane is only a fading picture: nothing inside it
+      // should be focusable or announced as a live region anymore.
+      inert={closing || undefined}
+      aria-hidden={closing || undefined}
       data-side-panel="right"
       data-side-panel-mode={isFull ? "full" : "split"}
+      data-panel-placement={isFull ? "full" : isDocked ? "docked" : "overlay"}
+      data-state={closing ? "closed" : "open"}
       style={
         isFull
           ? undefined
-          : panelStyle(panelWidthValue, isDocked ? panelMax : null)
+          : {
+              ...panelStyle(
+                // Collapse a docked pane into the centre column on close; an
+                // overlay keeps its width and only slides out.
+                isDocked && closing ? 0 : panelWidthValue,
+                isDocked ? panelMax : null,
+              ),
+              // Tailwind v4's `translate-x-*` compiles to the `translate`
+              // property, but the transition and `@starting-style` use
+              // `transform`. Set `transform` only while closing: leaving the
+              // open state free of an inline transform lets `@starting-style`
+              // supply the collapsed first frame on open, while the change to
+              // 24px here (and back to `none` on reopen) is transitioned.
+              ...(!isDocked && closing
+                ? { transform: "translateX(24px)" }
+                : {}),
+            }
       }
       role={effectiveDocked ? "region" : "dialog"}
       aria-modal={effectiveDocked ? undefined : false}
       aria-label={t("サイドパネル")}
       className={cn(
         isFull
-          ? "relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden border-l border-line bg-bg animate-fade"
+          ? "relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden border-l border-line bg-bg"
           : isDocked
-            ? "relative z-10 flex shrink-0 flex-col overflow-hidden border-l border-line bg-bg animate-fade"
-            : "absolute inset-y-0 right-0 z-30 flex max-w-[85vw] flex-col overflow-hidden border-l border-line bg-bg shadow-pop animate-fade",
+            ? "relative z-10 flex shrink-0 flex-col overflow-hidden border-l border-line bg-bg"
+            : "absolute inset-y-0 right-0 z-30 flex max-w-[85vw] flex-col overflow-hidden border-l border-line bg-bg shadow-pop",
+        // `@starting-style` supplies the collapsed first frame on open; the
+        // inline `transform` above drives the reverse transition on close.
+        // Docked/full panes rely on `@starting-style` for their open frame, so
+        // only the overlay gets an explicit `opacity-100` while open.
+        closing && "opacity-0",
+        !closing && !effectiveDocked && "opacity-100",
+        closing && "pointer-events-none",
         // Preset changes (wide/normal) morph instead of jumping. Dragging must
         // stay 1:1 with the pointer, so the transition is disabled mid-drag.
-        !isFull &&
-          resizingWidth === null &&
-          "transition-[width,max-width] duration-200 ease-out motion-reduce:transition-none",
+        isFull
+          ? "transition-opacity duration-200 ease-out motion-reduce:transition-none"
+          : resizingWidth === null &&
+              "transition-[width,max-width,opacity,transform] duration-200 ease-out motion-reduce:transition-none",
       )}
     >
       {resizeHandle}
-      {/* One header owns the tabs and the window controls. The browser no
-          longer pushes a second app-level bar above its page tabs. */}
-      {tabbed && (
-        <RightPanelHeader
-          compact={!isFull && panelWidthValue < COMPACT_TABS_BELOW}
-        />
-      )}
-      <div
-        key={rightPanel}
-        className="flex min-h-0 flex-1 flex-col animate-fade"
-      >
-        <RightPanelBody panel={rightPanel} isAgentSurface={isAgentSurface} />
+      {/* Panel destinations live in the global `PanelTabStrip`; this header
+          only carries the window controls. */}
+      {tabbed && <RightPanelHeader />}
+      <div key={panel} className="flex min-h-0 flex-1 flex-col animate-fade">
+        <RightPanelBody panel={panel} isAgentSurface={isAgentSurface} />
       </div>
     </aside>
   );

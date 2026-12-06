@@ -3,8 +3,6 @@ import json
 import logging
 from datetime import UTC, timedelta
 
-from sqlalchemy import select
-
 from mix_agent import todos as conversation_todos
 from mix_agent.context import task_state as context_task_state
 from mix_agent.context.references import (
@@ -21,11 +19,6 @@ from mix_agent.db.models import (
     now,
 )
 from mix_agent.db.session import SessionLocal
-from mix_agent.runs.state import transition_run
-from mix_agent.tools.execute import execute, is_user_artifact
-from mix_agent.tools.registry import call_scope, fingerprint, permission, registry
-
-
 from mix_agent.runs.engine_support import (
     SAME_TOOL_ARGUMENT_LIMIT,
     activity_result,
@@ -36,6 +29,10 @@ from mix_agent.runs.engine_support import (
     tool_attempt_key,
     update,
 )
+from mix_agent.runs.state import transition_run
+from mix_agent.tools.execute import execute, is_user_artifact
+from mix_agent.tools.registry import call_scope, fingerprint, permission, registry
+from sqlalchemy import select
 
 LOGGER = logging.getLogger(__name__)
 

@@ -26,10 +26,10 @@ def test_http_errors_carry_stable_codes(signed):
 
 
 def test_unknown_http_error_uses_status_fallback():
+    import asyncio
+
     from mix_agent.main import http_error
     from starlette.exceptions import HTTPException
-
-    import asyncio
 
     class _Request:
         pass

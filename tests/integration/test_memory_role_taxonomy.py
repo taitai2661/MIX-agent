@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
-
 from mix_agent.db.models import Memory, User
 from mix_agent.db.session import SessionLocal
 from mix_agent.memory import runtime as mem_runtime
 from mix_agent.memory import tools as mem_tools
+from sqlalchemy import func, select
 
 
 def owner_id(db):

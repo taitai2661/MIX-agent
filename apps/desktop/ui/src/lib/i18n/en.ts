@@ -13,35 +13,27 @@
 /// Formatting note: keys stay quoted (see `.prettierrc` `quoteProps`) so the
 /// static key-coverage test can parse this table.
 
+import { sharedEn } from "./shared";
+
 export const en: Record<string, string> = {
+  // Shared keys are generated from packages/i18n/en.shared.json. Only
+  // edition-specific labels belong below.
+  ...sharedEn,
   // Shell / sidebar
   "新規スレッド": "New thread",
-  "新規チャット": "New chat",
-  "新規タスク": "New task",
-  "チャット履歴がありません": "No chat history yet",
-  "一致するチャットがありません": "No chats match your search",
-  "新しい会話を始めましょう": "Start a new conversation",
   "プロジェクト未選択": "No project selected",
   "プロジェクトを変更": "Change project",
   "ピン留め済み": "Pinned",
   "ピン留めを解除": "Unpin",
-  "今日": "Today",
-  "昨日": "Yesterday",
-  "過去7日": "Previous 7 days",
   "それより前": "Older",
-  "ワークスペース": "Workspace",
-  "設定": "Configure",
   "ナレッジ": "Knowledge",
-  "チャット": "Chat",
   "プロバイダー": "Providers",
-  "モデル": "Models",
-  "エージェント": "Agents",
-  "ツール": "Tools",
+  "拡張機能": "Extensions",
+  "自動化": "Automation",
   "承認": "Approvals",
   "ブラウザ": "Browser",
   "メモリ": "Memory",
   "スキル": "Skills",
-  "プロジェクト": "Projects",
   "スケジュール": "Schedules",
   "診断": "Diagnostics",
   "問題": "Problems",
@@ -53,37 +45,19 @@ export const en: Record<string, string> = {
     "Run diagnostics through the lsp tool and the results will appear here.",
   "{count}件の問題": "{count} problem(s)",
   "{count}ファイル": "{count} file(s)",
-  "名前を変更": "Rename",
-  "削除": "Delete",
+  "削除する": "Delete",
   "エクスポート": "Export",
   "言語": "Language",
-  "テーマ": "Theme",
-  "ライト": "Light",
-  "ダーク": "Dark",
   "システムに従う": "Follow system",
-  "アクセントカラー": "Accent color",
-  "アクセントカラーを選択": "Choose an accent color",
-  "ボタンやリンクなど、操作の目印となる色を選びます。":
-    "Choose the color that marks actions such as buttons and links.",
-  "緑": "Green",
-  "青": "Blue",
-  "藍": "Indigo",
-  "紫": "Violet",
-  "ピンク": "Pink",
-  "オレンジ": "Orange",
-  "ティール": "Teal",
   "コマンドパレット": "Command palette",
 
   // Chat composer
   "MIX-agent に話しかける…": "Message MIX-agent…",
   "深く考えてほしいことを入力…": "Ask for a deep, careful answer…",
-  "計画したいタスクを入力…（読み取り専用）":
-    "Describe what to plan… (read-only)",
-  "エージェントにタスクを指示… (ターミナル実行・ファイル編集が可能)":
+  "計画したい内容を入力…（読み取り専用）": "Describe what to plan… (read-only)",
+  "エージェントへの指示を入力… (ターミナル実行・ファイル編集が可能)":
     "Instruct the agent… (terminal execution & file edits allowed)",
   "プロジェクトを選択": "Select a project",
-  "送信": "Send",
-  "停止": "Stop",
   "画像を添付": "Attach image",
   "スクショを撮って添付": "Capture a screenshot",
   "共有する画面を選択": "Choose a screen or window to share",
@@ -108,7 +82,6 @@ export const en: Record<string, string> = {
     "This model does not support image input",
   "添付ファイルが大きすぎます (上限8MB)":
     "Attachment is too large (8 MB limit)",
-  "モード": "Mode",
   "改行": "newline",
   "文字": "chars",
   "プロジェクトがありません": "No projects yet",
@@ -131,13 +104,8 @@ export const en: Record<string, string> = {
   "待機中…": "Queued…",
   "{tool} を実行中…": "Running {tool}…",
   "このRunの経過時間": "Time elapsed for this run",
-  "件のツール": "tools",
-  "ステップ": "steps",
+  "件のツール": " tools",
   "差分": "Diff",
-  "コピー": "Copy",
-  "コピーしました": "Copied",
-  "コピー済み": "Copied",
-  "コピーできませんでした": "Copy failed",
   "出力をコピー": "Copy output",
   "エラー内容をコピー": "Copy error message",
   "詳細を表示": "Show details",
@@ -146,32 +114,22 @@ export const en: Record<string, string> = {
   "引数の詳細 (JSON)": "Argument details (JSON)",
   "（出力なし）": "(No output)",
   "モデル提供元が接続されていません": "No model providers connected",
-  "会話を始めるには、Ollamaなどのローカルモデルを検出するか、APIキーを設定してください。":
-    "To start a conversation, detect local models like Ollama or configure an API key.",
+  "スレッドを始めるには、Ollamaなどのローカルモデルを検出するか、APIキーを設定してください。":
+    "To start a thread, detect local models like Ollama or configure an API key.",
   "初期設定ウィザードを開く": "Open setup wizard",
   "引数": "Arguments",
   "結果": "Result",
-  "最新へ": "Jump to latest",
-  "応答が完了しました": "Response complete",
   "チェックポイント": "Checkpoints",
-  "再開": "Resume",
-  "計画": "Plan",
   "変更の確認中": "Verifying a change",
   "検証に失敗しました": "Verification failed",
   "実行に失敗しました": "The run failed",
-
-  // Approvals / banners
-  "承認が必要です": "Approval required",
   "今回のみ許可": "Allow once",
-  "常に許可": "Always allow",
-  "拒否": "Deny",
-  "+5分": "+5 min",
+  "許可しない": "Deny",
+  "期限を延長": "Extend deadline",
   "承認の期限を延長します": "Extend the approval deadline",
   "5分延長": "Extend by 5 minutes",
   "15分延長": "Extend by 15 minutes",
   "1時間延長": "Extend by 1 hour",
-  "予算を使い切りました": "Budget exhausted",
-  "延長する": "Extend",
   "ここで終了する": "End here",
   "停滞を検出しました": "Stagnation detected",
   "検証が必要です": "Verification required",
@@ -188,8 +146,8 @@ export const en: Record<string, string> = {
   "選択肢にない希望があれば書いてください":
     "Add anything the options don't cover",
   "回答する": "Answer",
-  "実行が終了したため回答は届きませんでした。チャット欄から送信し直してください。":
-    "The run already ended, so the answer was not delivered. Please resend it from the chat box.",
+  "実行が終了したため回答は届きませんでした。入力欄から送信し直してください。":
+    "The run already ended, so the answer was not delivered. Please resend it from the input box.",
 
   // Usage
   "使用状況": "Usage",
@@ -199,7 +157,7 @@ export const en: Record<string, string> = {
   "最新ターンで使用したプロンプト量です。":
     "Prompt tokens used by the latest turn.",
   "このRun": "This run",
-  "会話合計": "Conversation total",
+  "スレッド合計": "Thread total",
   "入力トークン": "Input tokens",
   "出力トークン": "Output tokens",
   "キャッシュ読取": "Cache read",
@@ -214,7 +172,6 @@ export const en: Record<string, string> = {
   "パラメータ数": "Parameters",
   "量子化": "Quantization",
   "サイズ": "Size",
-  "非対応": "No",
   "Runの詳細": "Run details",
   "ステップ数": "Steps",
   "ツール呼び出し": "Tool calls",
@@ -229,10 +186,8 @@ export const en: Record<string, string> = {
   "Run履歴": "Run history",
   "{n} ステップ": "{n} steps",
   "{n} ツール": "{n} tools",
-  "残り": "Remaining",
   "残りトークン": "Tokens left",
   "時間上限": "Time limit",
-  "予算延長": "Budget extensions",
   "平均コスト": "Average cost",
   "速度": "Speed",
   "平均出力速度": "Average output speed",
@@ -255,7 +210,6 @@ export const en: Record<string, string> = {
   "アクティビティはありません": "No activity",
   "イベントを検索": "Search events",
   "種類で絞り込み": "Filter by kind",
-  "すべて": "All",
   "イベントはありません": "No events",
   "{count} 件のイベント": "{count} events",
   "Runのエクスポート": "Export run",
@@ -264,32 +218,25 @@ export const en: Record<string, string> = {
   "{count} 件のイベントを取り込みました。": "Imported {count} events.",
   "エクスポート / インポート": "Export / Import",
   "取り込み": "Import",
-  "実行中": "Running",
   "成功": "Success",
-  "失敗": "Failed",
+  "実行ツール {count}件": "{count} tools",
+  "失敗 {count}件": "{count} failed",
+  "計画 {done}/{total}": "Plan {done}/{total}",
   "新規ファイル": "New file",
-  "閉じる": "Close",
   "最小化": "Minimize",
   "最大化": "Maximize",
   "元のサイズに戻す": "Restore",
   "ウィンドウ操作": "Window controls",
-
-  // Generic
-  "保存": "Save",
-  "キャンセル": "Cancel",
-  "編集": "Edit",
-  "メッセージを編集": "Edit message",
-  "⌘+Enter で保存": "⌘+Enter to save",
-  "Ctrl+Enter で保存": "Ctrl+Enter to save",
-  "作成": "Create",
-  "検索": "Search",
-  "読み込み中…": "Loading…",
   "以前のメッセージを読み込む": "Load earlier messages",
   "イベント数が上限を超えたため、この実行のログの一部は省略されています。":
     "Some run events were omitted because this run exceeded the replay limit.",
   "イベント数が上限を超えたため、この実行のログの一部は省略されています（最新の結果は表示されています）。":
     "Some run events were omitted because this run exceeded the replay limit (the latest result is shown).",
   "{count}件のイベントを省略しました": "{count} events omitted",
+  // Bounded views (git diff file list, terminal history)
+  "{count}件を省略しました": "{count} omitted",
+  "{count}件の古い出力を省略しました": "{count} older output entries omitted",
+  "送信中…": "Sending…",
   "エラー": "Error",
   "初期設定": "Initial setup",
   "会話から自動でメモリを作成":
@@ -304,26 +251,19 @@ export const en: Record<string, string> = {
     "No runtimes were detected on this machine. Use the manual field below, or add a preset above.",
   "Swagger や任意のポートで起動中のサーバーも指定できます。例: http://192.168.1.10:11434/v1":
     "Also accepts a server on a custom port or a network address. e.g. http://192.168.1.10:11434/v1",
-  "取り込む": "Import",
+  "インポート": "Import",
   "取り込み済み": "Imported",
+  "インポート済み": "Imported",
   "プロバイダーとして追加してモデルを登録":
     "Register as a provider and add its models",
   "モデルが 1 つもロードされていません": "No models are loaded",
   "未起動": "Not running",
-  "未設定": "Not set",
   "保存中…": "Saving…",
-  "保存しました": "Saved",
   "保存できませんでした": "Could not save",
   "コードを保存": "Save code",
   "ファイルに保存": "Save to file",
   "保存できませんでした: {reason}": "Could not save: {reason}",
-  "設定を保存しました": "Settings saved",
-  "設定を保存できませんでした": "Could not save settings",
   "設定を元に戻す": "Undo",
-  "無効": "Disabled",
-  "有効": "Enabled",
-  "更新": "Refresh",
-  "戻る": "Back",
 
   // Projects / file tree / changes
   "ファイルツリー": "File tree",
@@ -340,39 +280,31 @@ export const en: Record<string, string> = {
   "作業ツリー": "Working tree",
   "ステージ済み": "Staged",
   "未追跡": "Untracked",
-  "追加": "Added",
   "改名": "Renamed",
   "バイナリファイル": "Binary file",
   "ファイルが大きすぎるため冒頭のみ表示します":
     "File too large; showing the beginning only",
   "フォルダを選択": "Choose folder",
   "資料": "Sources",
-  "資料を追加": "Add source",
-  "紐づく会話": "Linked chats",
-  "このプロジェクトで新しいチャット": "New chat in this project",
+  "紐づくスレッド": "Linked threads",
+  "このプロジェクトで新しいスレッド": "New thread in this project",
   "新規プロジェクト": "New project",
   "プロジェクトを作成": "Create project",
-  "プロジェクト名": "Project name",
-  "指示を保存": "Save instructions",
-  "名前": "Name",
   "未入力の場合はフォルダ名が使われます": "Left blank, the folder name is used",
   "指示": "Instructions",
-  "会話がありません": "No chats yet",
-  "プロジェクトなし": "No project",
-  "フォルダ": "Folder",
+  "スレッドがありません": "No threads yet",
   "このフォルダがエージェントの作業ディレクトリになります":
     "This folder becomes the agent's working directory",
   "を検出すると自動で読み込みます": "is picked up automatically when present",
   "プロジェクトへの指示…": "Instructions for this project…",
   "資料テキストを貼り付け…": "Paste reference text…",
   "プロジェクト単位の資料と指示を管理します。":
-    "Group chats, instructions and reference texts by project.",
+    "Group threads, instructions and reference texts by project.",
   "（空）": "(empty)",
 
   // Settings pane tabs / groups
   "アプリ": "App",
   "外観": "Appearance",
-  "一般": "General",
   "メッセージ送信キー": "Message send key",
   "チャット入力欄でのメッセージ送信ショートカットを設定します。":
     "Configure the keyboard shortcut used to send messages in the chat composer.",
@@ -391,17 +323,14 @@ export const en: Record<string, string> = {
   "現在のバージョン: {version}": "Current version: {version}",
   "現在のバージョンを取得できませんでした":
     "Could not determine the current version",
-  "更新を確認": "Check for updates",
   "ダウンロード中…": "Downloading…",
   "ダウンロード中… {percent}%": "Downloading… {percent}%",
   "署名を検証しています…": "Verifying the signature…",
   "更新をダウンロード中…": "Downloading the update…",
-  "再起動": "Restart",
   "v{version} をダウンロードしました。次回 MIX-agent を終了（Quit）すると適用されます。":
     "Downloaded v{version}. It will be applied the next time you quit MIX-agent.",
   "v{version} を適用待ち": "v{version} waiting to be applied",
   "v{version} が利用可能です": "v{version} is available",
-  "ダウンロード": "Download",
   "最新バージョンです。": "You are up to date.",
   "起動時に更新を確認": "Check for updates on launch",
   "起動時にGitHub Releasesのマニフェストを確認します。":
@@ -418,19 +347,16 @@ export const en: Record<string, string> = {
     "The macOS app is not signed with an Apple Developer ID or notarized (ad-hoc signature only). Gatekeeper asks for confirmation on first launch.",
   "Windowsインストーラーは未署名です。SmartScreenの警告が出る場合は「詳細情報」→「実行」を選択してください。":
     "The Windows installer is unsigned. If SmartScreen warns you, choose “More info” → “Run anyway”.",
-  "バックアップ": "Backup",
   "設定セクションを選択": "Select a settings section",
 
   // Workspaces (top-level switcher)
   "作成、学習、探索。プロジェクトなしで使えます。":
     "Create, learn and explore. Works without a project.",
   "ワークスペースを切り替え": "Switch workspace",
-  "コード": "Code",
 
   // Keys referenced from files owned elsewhere (App.tsx, LocalDiscoveryCard,
   // ProvidersPane, McpPane, …) — registered here so English never falls back
   // to the Japanese original.
-  "サイドパネルを閉じる": "Close side panel",
   "プロバイダーが未設定です": "No providers configured",
   "接続に失敗しました": "Connection failed",
   "OAuth に失敗しました": "OAuth failed",
@@ -442,9 +368,6 @@ export const en: Record<string, string> = {
   "{n}分前": "{n} min ago",
   "{n}時間前": "{n}h ago",
   "{n}日前": "{n}d ago",
-
-  // Composer modes (translated at the render site via `t(mode.label)`)
-  "思考": "Thinking",
   "素早い質疑応答": "Quick replies",
   "深く考えて回答": "Answer with deeper reasoning",
   "ツールで自律的に作業": "Work autonomously with tools",
@@ -457,8 +380,8 @@ export const en: Record<string, string> = {
   "追加する": "Add",
   "キーワード": "Keyword",
   "該当なし": "No matches",
-  "登録済みドキュメント": "Registered documents",
-  "まだドキュメントがありません。": "No documents yet.",
+  "保存済みドキュメント": "Saved documents",
+  "まだドキュメントがありません": "No documents yet",
   "ファイル名": "Filename",
   "チャンク": "Chunks",
   "登録日時": "Added at",
@@ -471,8 +394,8 @@ export const en: Record<string, string> = {
     "The agent searches Memory at the start of every run and injects the relevant entries into context.",
   "キーワード (例: rust, deploy, postgres)":
     "Keyword (e.g. rust, deploy, postgres)",
-  "登録済み Memory": "Saved memories",
-  "まだ Memory がありません。": "No memories yet.",
+  "保存済みメモリ": "Saved memories",
+  "まだメモリがありません": "No memories yet",
   "検証待ち": "Pending verification",
   "検証で矛盾": "Verification disputed",
   "検証却下": "Verification rejected",
@@ -493,7 +416,6 @@ export const en: Record<string, string> = {
   "解決": "Resolve",
   "既定どおり解決": "Resolve as default",
   "既定: 保存済み側が勝つ（§3）": "Default: the already-stored side wins (§3)",
-  "この Memory を採用": "Adopt this memory",
   "この Memory を却下": "Reject this memory",
   "相手の「{name}」を採用し、この Memory は superseded になります。":
     "Adopts “{name}” and marks this memory superseded.",
@@ -509,10 +431,9 @@ export const en: Record<string, string> = {
   // Memory pane — §4's associations screen. `kind` itself is never translated:
   // it is §2's own vocabulary and a gloss would be a second name for it.
   "無題の Memory": "Untitled memory",
-  "この Memory": "this memory",
   "§4 の向き: target は列を持つ行、source はその列が指す Memory。":
     "§4 direction: target is the row carrying the column, source is the Memory it names.",
-  "リンクはまだありません。": "No links yet.",
+  "リンクはまだありません": "No links yet",
   "想起のたびに関連する Memory と結び、上書き・矛盾の鏡は §3 の遷移が書き込みます。":
     "Recall links related memories; the supersede and contradict mirrors are written by §3's transitions.",
   "この Memory が終点（target）— 列を持つ行":
@@ -529,21 +450,13 @@ export const en: Record<string, string> = {
 
   // Tools pane
   "まだ登録されていません。": "Nothing registered yet.",
-  "説明": "Description",
   "既定権限": "Default permission",
   "権限ルール": "Permission rules",
   "スコープ付きルール": "Scoped rules",
   "読み取りは許可、書き込み・削除は承認":
     "Reads are allowed; writes and deletes ask for approval",
-
-  // Approvals pane
-  "承認待ち": "Approval required",
   "履歴の絞り込み": "Filter history",
   "設定項目": "Settings fields",
-  "指示を編集": "Edit instruction",
-  "指示を削除": "Remove instruction",
-  "{count}件の指示を次のターンで送信します":
-    "{count} instruction(s) will be sent on the next turn",
   "該当するスレッドがありません": "No matching threads",
   "コミット": "Commit",
   "この差分を元に戻す": "Revert this hunk",
@@ -559,8 +472,6 @@ export const en: Record<string, string> = {
   "{count}件のステージ済み変更をコミット": "Commit {count} staged change(s)",
   "実行はバックグラウンドで継続しています。トレイから再表示できます。":
     "The run continues in the background. Reopen it from the tray.",
-  "ブラウザ画面": "Browser view",
-  "ブラウザ画面を開く": "Open the browser view",
   "ブラウザを表示": "Show browser",
   "ブラウザメニュー": "Browser menu",
   "50%に戻す": "Reset to 50%",
@@ -583,11 +494,13 @@ export const en: Record<string, string> = {
     "Start a thread to use the browser.",
   "新しいタブ": "New tab",
   "タブを閉じる": "Close tab",
+  "ブラウザ（パネル表示時）": "Browser (while panel is open)",
+  "アドレスバーに移動": "Focus address bar",
+  "ページを再読み込み": "Reload page",
   "承認待ちが{count}件あります": "{count} approval(s) waiting",
-  "詳細を確認": "Check details",
   "承認待ちのアクションはありません": "No actions are waiting for approval",
-  "チャット内でもインラインで承認できます。":
-    "You can also approve inline from the chat.",
+  "スレッド内でもインラインで承認できます。":
+    "You can also approve inline from the thread.",
 
   // Agents pane
   "Agent 名": "Agent name",
@@ -595,15 +508,11 @@ export const en: Record<string, string> = {
 
   // Projects pane
   "Project 名": "Project name",
-  "まだありません。": "Nothing here yet.",
+  "まだありません": "Nothing here yet",
 
   // Models pane
   "ラベル": "Label",
   "Vision": "Vision",
-
-  // Model picker (chat composer / settings)
-  "モデルを検索": "Search models",
-  "モデルを選択": "Select a model",
   "お気に入り": "Favourites",
   "最近使ったモデル": "Recently used",
   "モデルがありません": "No models yet",
@@ -619,10 +528,8 @@ export const en: Record<string, string> = {
   "{shown} / {total} 件のモデル": "{shown} / {total} models",
   "モデルの対応機能は確認結果をもとに表示されます。誤りがあれば再確認してください。":
     "Model capabilities reflect the last check. Re-verify if anything looks wrong.",
-  "一時モード": "Temporary mode",
-  "この送信ではMemoryを使いません。Run終了後に会話・回答・送信した添付を削除します。":
-    "This send does not use Memory. The chat, answer and any attachments are deleted when the run ends.",
-  "Toolを許可": "Allow tools",
+  "この送信ではMemoryを使いません。Run終了後にスレッド・回答・送信した添付を削除します。":
+    "This send does not use Memory. The thread, answer and any attachments are deleted when the run ends.",
   "Toolの外部送信や副作用は残る場合があります。":
     "Tools may still send data out or leave side effects.",
   "一時モード: この送信は保存されません":
@@ -636,7 +543,6 @@ export const en: Record<string, string> = {
 
   // Shared components / error boundary
   "インターフェースの起動に失敗しました": "The interface failed to start",
-  "再読み込み": "Reload",
 
   // Diagnostics pane
   "OK": "OK",
@@ -650,9 +556,6 @@ export const en: Record<string, string> = {
   "done": "Ready",
   "system": "System",
   "none": "None",
-
-  // Health indicator
-  "正常": "OK",
   "接続エラー": "Connection error",
   "確認中": "Checking…",
   "ヘルス": "Health",
@@ -662,20 +565,19 @@ export const en: Record<string, string> = {
   "別のキーワードで検索してください": "Try a different keyword",
   "開く": "Open",
   "アクション": "Actions",
-  "表示": "Views",
-  "拡大": "Zoom in",
   "縮小": "Zoom out",
   "拡大率をリセット": "Reset zoom",
   "スレッド": "Threads",
-  "メッセージ": "Messages",
 
   // Keyboard shortcut cheat sheet
   "キーボードショートカット": "Keyboard shortcuts",
+  "キーの一覧です。? でも開けます。":
+    "Lists the available shortcuts. Press ? to open it again.",
+  "コマンドやスレッドを検索します。": "Search commands and threads.",
   "ショートカット一覧": "Show keyboard shortcuts",
   "移動": "Navigate",
-  "入力": "Compose",
-  "チャットに切り替え": "Switch to Chat",
-  "エージェントに切り替え": "Switch to Agent",
+  "チャットモードに切り替え": "Switch to Chat mode",
+  "エージェントモードに切り替え": "Switch to Agent mode",
   "この一覧を表示": "Show this list",
   "ダイアログを閉じる": "Close the dialog",
 
@@ -698,14 +600,13 @@ export const en: Record<string, string> = {
   "データと検索": "Data & search",
   "詳細・診断": "Advanced & diagnostics",
   "UX イベント（この端末のみ）": "UX events (this device only)",
-  "計測をクリア": "Clear metrics",
+  "計測を消去": "Clear metrics",
   "画面操作の回数をこの端末にだけ記録します。プロンプトやファイルの内容は保存しません。":
     "Records how often screens are used, on this device only. Prompts and file contents are never stored.",
   "まだ記録はありません": "No events recorded yet",
   "表": "Table",
   "メインコンテンツへ移動": "Skip to main content",
   "絞り込みをクリア": "Clear filters",
-  "システム": "System",
   "バックアップ / 復元": "Backup / restore",
   "データベース全体をスナップショットし、圧縮・暗号化します (Argon2id + AES-256-GCM)。API キーは OS キーチェーンに残るため含まれません。":
     "The whole database is snapshotted, compressed and encrypted (Argon2id + AES-256-GCM). API keys stay in the OS Keychain and are not included.",
@@ -719,8 +620,6 @@ export const en: Record<string, string> = {
   "URL": "URL",
   "バックアップを検証し、再起動時に復元":
     "Verify a backup and reload it on restart",
-  "復元": "Restore",
-  "履歴": "History",
   "この Skill の履歴": "History of this skill",
   "履歴はまだありません。上書きや削除の前に自動で保存されます。":
     "No history yet. A snapshot is saved before every overwrite or delete.",
@@ -738,12 +637,10 @@ export const en: Record<string, string> = {
   "メッセージを入力してください": "Type a message first",
   "モデルを選択してください": "Select a model first",
   "実行中です": "A run is in progress",
-  "会話": "Conversation",
   "貼り付け・ドロップにも対応": "Paste & drop supported",
   "添付は最大{max}件までです": "Up to {max} attachments",
   "実行中は編集できません": "Cannot edit while a run is in progress",
   "実行中は再試行できません": "Cannot retry while a run is in progress",
-  "再試行": "Retry",
   "折りたたむ": "Collapse",
 
   // First-run wizard. The rail labels are translated at render from a table in
@@ -751,12 +648,10 @@ export const en: Record<string, string> = {
   "セットアップの進行状況": "Setup progress",
   "モデル提供元": "Model provider",
   "作業フォルダ": "Working folder",
-  "あとで設定する": "Set up later",
   "今はスキップ": "Skip for now",
   "設定はあとから変更できます": "You can change all of this later",
   "始める": "Get started",
   "ようこそ": "Welcome",
-  "表示言語": "Display language",
   "ローカルで動く AI ワークスペースです。":
     "A local AI workspace that runs on your own machine.",
   "設定はあとからいつでも変更できます。":
@@ -775,28 +670,24 @@ export const en: Record<string, string> = {
   "モデルを接続": "Connect a model",
   "このアプリの頭脳になるモデルを選びます。ローカルでもクラウドでもかまいません。":
     "Choose the model that powers this app — local or cloud.",
-  "頭脳をつなぐ": "Connect the brain",
   "LM Studio や Ollama、またはクラウド API。あなたの環境に合うモデルを選べます。":
     "LM Studio, Ollama, or a cloud API — choose what fits your environment.",
   "作業フォルダを選ぶ": "Choose a working folder",
   "エージェントがファイルを読み書きする場所を決めます。あとから変更できます。":
     "Decide where the agent may read and write files. You can change this later.",
-  "作業場所を決める": "Choose the workspace",
   "指定したフォルダの中だけが、エージェントの作業範囲になります。":
     "The agent's workspace is limited to the folder you choose.",
   "設定を確認して、最初のスレッドを開きましょう。":
     "Review your setup and open your first thread.",
-  "さあ、始めましょう": "Let's get started",
   "設定はいつでも変更できます。まずは気軽に話しかけてみてください。":
     "You can change any of this later. Start by saying hello.",
   "ローカルで動く AI ワークスペース": "A local AI workspace",
   "会話もファイルも、あなたの端末の中に。プライバシーを保ったまま、日常の作業を任せられます。":
     "Conversations and files stay on your device. Keep your privacy while delegating everyday work.",
   "ローカルに保存": "Stored locally",
-  "会話・ファイル・設定はこの端末の中に保存されます。":
-    "Conversations, files, and settings are stored on this device.",
+  "スレッド・ファイル・設定はこの端末の中に保存されます。":
+    "Threads, files, and settings are stored on this device.",
   "現在": "Current",
-  "ステップ {n} / {total}": "Step {n} of {total}",
   "3 つのステップで、すぐに使い始められます。":
     "Three quick steps and you're ready to go.",
   "ファイルの読み書きやシェル実行は、実行のたびに確認が出ます。":
@@ -820,45 +711,8 @@ export const en: Record<string, string> = {
     "This provider requires an API key",
   "このプロバイダーでは API キーは任意です":
     "This provider does not need an API key",
-  "非公式・自己責任の機能です": "Unofficial feature — use at your own risk",
-  "この連携は OpenAI の公式 API ではなく、Codex CLI が使う非公開バックエンドを利用します。利用規約・アカウント制限に抵触する可能性、予告なく停止する可能性があります。MIX-agent は動作や継続利用を保証しません。":
-    "This integration uses the private backend the Codex CLI uses, not an official OpenAI API. It may violate the terms of service or account limits, and it may stop working without notice. MIX-agent does not guarantee that it will work or remain available.",
-  "ChatGPT にログイン": "Sign in to ChatGPT",
-  "表示された URL を開き、ワンタイムコードを入力してください。この画面は自動で完了を確認します。":
-    "Open the URL and enter the one-time code. This page checks for completion automatically.",
-  "コードをコピー": "Copy code",
-  "認証ページを開く": "Open sign-in page",
-  "認証の完了を待っています…": "Waiting for sign-in to complete…",
-  "ChatGPT でログイン": "Sign in with ChatGPT",
-  "ChatGPT 使用枠": "ChatGPT usage",
-  "5時間枠": "5-hour window",
-  "週次枠": "Weekly window",
-  "使用枠": "Usage window",
-  "未ログイン": "Not signed in",
-  "ログイン済み": "Signed in",
-  "残量を更新": "Refresh usage",
-  "ログアウト": "Log out",
   "ChatGPT からログアウトしますか？": "Sign out of ChatGPT?",
-  "使用枠を取得できませんでした。": "Could not read the usage windows.",
-  "ChatGPT の再ログインが必要です。": "ChatGPT needs you to sign in again.",
-  "ChatGPT のログインの有効期限が切れました。もう一度ログインしてください。":
-    "The ChatGPT sign-in expired. Please sign in again.",
   "使用枠を取得できませんでした: {detail}": "Could not read usage: {detail}",
-  "ログインの有効期限が切れました。もう一度ログインしてください。":
-    "The sign-in expired. Please sign in again.",
-  "ログイン情報が見つかりません。もう一度ログインしてください。":
-    "The sign-in session could not be found. Please sign in again.",
-  "ChatGPT のログインに失敗しました。": "ChatGPT sign-in failed.",
-  "15 分以上前の情報です。": "This information is more than 15 minutes old.",
-  "残量を取得しています…": "Loading usage…",
-  "再ログイン": "Sign in again",
-  "リセット:": "Resets:",
-  "リセット時刻は端末のタイムゾーンで表示し、UTC も併記しています。":
-    "Reset times are shown in your device time zone, with the UTC time alongside.",
-  "非公式ChatGPT連携を有効にする": "Enable the unofficial ChatGPT integration",
-  "非公式連携が無効です": "The unofficial integration is disabled",
-  "このアカウントでは ChatGPT のデバイスコードログインを利用できません。":
-    "Device-code sign-in is not available for this ChatGPT account.",
   "ChatGPT のログインを開始できませんでした: {detail}":
     "Could not start ChatGPT sign-in: {detail}",
   "保存した認証情報と取得済みのモデルをこの PC から削除します。再度使うにはログインし直してください。":
@@ -870,6 +724,9 @@ export const en: Record<string, string> = {
   "下のボタンからデバイスコードでログインします。ブラウザでコードを入力するだけで、パスワードをこのアプリに渡す必要はありません。":
     "Sign in with a device code using the button below. Enter the code in your browser; no password is shared with this app.",
   "ChatGPT を接続": "Connect ChatGPT",
+  "ChatGPT ログイン（非公式）": "Sign in with ChatGPT (unofficial)",
+  "API キーなしでログインできます。ブラウザでワンタイムコードを入力します。":
+    "Sign in without an API key. Enter a one-time code in your browser.",
   "先に上のスイッチで有効にしてください。":
     "Enable the integration with the switch above first.",
   "接続状況": "Connection",
@@ -880,20 +737,8 @@ export const en: Record<string, string> = {
   "無効化中": "Disabled",
   "接続情報は残っていますが、エージェントからは使用できません。有効に戻すとそのまま利用できます。":
     "The credentials are still stored, but the agent cannot use them. Re-enable the integration to resume.",
-  "クレジット: 無制限": "Credits: unlimited",
-  "クレジット残高:": "Credit balance:",
-  "クレジットなし": "No credits",
-  "使用枠に達しています。": "The usage limit has been reached.",
   "残り {percent}%": "{percent}% left",
   "使用済み {percent}%": "{percent}% used",
-  "リセットを待つか、APIキー方式のProviderに切り替えてください。":
-    "Wait for the reset, or switch to an API-key provider.",
-  "取得:": "Updated:",
-  "ログインすると 5 時間枠・週次枠の残量を表示します。":
-    "Sign in to see the 5-hour and weekly usage windows.",
-  "残量は OpenAI の非公開エンドポイントから取得しています。表示は保証されません。":
-    "Usage comes from a private OpenAI endpoint. The figures are not guaranteed.",
-  "サブスクリプション": "Subscription",
   "選択してください…": "Choose one…",
   "プリセットを選ぶと入力されます": "Filled in from the preset",
   "確認中…": "Checking…",
@@ -907,16 +752,10 @@ export const en: Record<string, string> = {
   "あとから設定する": "Decide later",
 
   "準備ができました": "You're all set",
-  "件": "models",
-  "未設定（チャットはプロジェクトなしで始まります）":
-    "Not set (chats will start without a project)",
-  "チャットを始める": "Start chatting",
+  "未設定（スレッドはプロジェクトなしで始まります）":
+    "Not set (threads will start without a project)",
+  "スレッドを始める": "Start a thread",
   "設定はここで変えられます": "You can change any of this from Settings",
-
-  // Status indicators. These used to be bare `✓` glyphs and coloured dots with
-  // no text at all, so the state was unreachable without seeing the colour;
-  // see components/ui/status.tsx.
-  "対応": "Yes",
 
   // Confirmations. These used to be `window.confirm` strings; the dialog
   // primitive splits them into a title and a consequence, so the question and
@@ -931,7 +770,7 @@ export const en: Record<string, string> = {
   "Memory を削除しますか？": "Delete this memory?",
   "ドキュメントを削除しますか？": "Delete this document?",
   "プロジェクトを削除しますか？": "Delete this project?",
-  "会話は残ります。": "Its chats are kept.",
+  "スレッドは残ります。": "Its threads are kept.",
   "このエージェントを削除しますか？": "Delete this agent?",
   "{name} は元に戻せません。": "{name} cannot be restored.",
   "{name} を削除": "Delete {name}",
@@ -945,26 +784,23 @@ export const en: Record<string, string> = {
   "Cron で定期実行。アプリ起動中 (および次回起動時に 1 回) 自動実行されます。":
     "Runs on a cron schedule, while the app is open and once more at next launch.",
   "定期ジョブを追加": "Add a scheduled job",
-  "登録済みジョブ": "Scheduled jobs",
-  "ジョブはまだありません。": "No scheduled jobs yet.",
+  "保存済みジョブ": "Saved jobs",
+  "ジョブはまだありません": "No scheduled jobs yet",
   "ジョブを削除しますか？": "Delete this job?",
-  "Job 名": "Job name",
-  "Cron 式": "Cron expression",
-  "Cron 式 (例: 0 9 * * *)": "Cron expression (e.g. 0 9 * * *)",
+  "Cron式": "Cron expression",
+  "Cron式 (例: 0 9 * * *)": "Cron expression (e.g. 0 9 * * *)",
   "毎時 (0 * * * *)": "Hourly (0 * * * *)",
   "毎日 9:00": "Daily at 9:00",
   "平日 9:00 (0 9 * * mon-fri)": "Weekdays at 9:00 (0 9 * * mon-fri)",
   "毎週月曜 8:00": "Mondays at 8:00",
   "毎15分 (*/15 * * * *)": "Every 15 minutes (*/15 * * * *)",
   "実行プロンプト…": "Prompt to run…",
-  "モデル: 会話の既定": "Model: the chat's default",
+  "モデル: スレッドの既定": "Model: the thread's default",
   "次回": "Next",
   "最終実行": "Last run",
-  "停止中": "Paused",
   "有効にする": "Enable",
   "{name}を停止": "Stop {name}",
   "{name}を有効にする": "Enable {name}",
-  "登録": "Add",
 
   // Skills — likewise untranslated.
   "取り込み元": "Import from",
@@ -972,16 +808,15 @@ export const en: Record<string, string> = {
   "zip ファイル": "zip file",
   "ディレクトリ": "Directory",
   ".skill.zip を選択": "Choose a .skill.zip",
-  "選択": "Choose",
-  "まだ Skill はありません。": "No skills yet.",
+  "まだスキルがありません": "No skills yet",
   "プロジェクト外の Skills": "Skills outside the project",
   "ホームディレクトリの Skills を読み込む":
     "Load skills from the home directory",
   "~/.mix/skills、~/.claude/skills、~/.agents/skills をプロジェクトの Skills に続けて探索します。同名はプロジェクト側が優先されます。":
     "Discover ~/.mix/skills, ~/.claude/skills and ~/.agents/skills after the project's own skills. A project skill wins when names clash.",
-  "{name} を {target} に書き出しました": "Exported {name} to {target}",
+  "{name} を {target} にエクスポートしました": "Exported {name} to {target}",
   "同梱リソースを読み込む": "Load bundled resources",
-  "同梱リソースはありません。": "No bundled resources.",
+  "同梱リソースはありません": "No bundled resources",
   "バイナリファイルはプレビューできません。":
     "Binary files cannot be previewed.",
 
@@ -995,7 +830,6 @@ export const en: Record<string, string> = {
   "起動中…": "Starting…",
   "停止中…": "Stopping…",
   "未インストール": "Not installed",
-  "不明": "Unknown",
   "ローカルランタイム": "Local runtime",
   "ローカルランタイム管理": "Local runtime management",
   "ローカルランタイムを起動": "Start local runtime",
@@ -1020,19 +854,17 @@ export const en: Record<string, string> = {
   "フォールバック": "Fallback",
   "最初の応答前に失敗した場合、別の Auto 候補で再試行します。応答が始まった後は再試行しません。":
     "Retry on another Auto candidate when a provider fails before the first response. Once output has started, it does not retry.",
-  "なし": "None",
   "1回（推奨）": "Once (recommended)",
   "2回": "Twice",
   "能力・コンテキスト条件を満たすローカルモデルにスコア上の小さなボーナスを与えます。":
     "Give local models that already meet capability and context requirements a small score bonus.",
   "Ollama の keep_alive": "Ollama keep_alive",
-  "Ollama に送る keep_alive（例: 5m, 30m, -1）。ロード時とローカルチャットの両方に使います。":
-    "keep_alive sent to Ollama (e.g. 5m, 30m, -1). Used for explicit loads and local chat turns.",
+  "Ollama に送る keep_alive（例: 5m, 30m, -1）。ロード時とローカルスレッドの両方に使います。":
+    "keep_alive sent to Ollama (e.g. 5m, 30m, -1). Used for explicit loads and local thread turns.",
   "検出済みのランタイムをアプリから起動・停止し、モデルの取得・ロード・削除を行えます。":
     "Start and stop detected runtimes, and pull, load or delete models from here.",
   "再検出": "Rescan",
   "アプリ起動": "App-managed",
-  "起動": "Start",
   "アプリを開く": "Open app",
   "ログ": "Logs",
   "モデル名（例: qwen3:8b）": "Model name (e.g. qwen3:8b)",
@@ -1116,7 +948,7 @@ export const en: Record<string, string> = {
   "Skill を削除しますか？": "Delete this skill?",
 
   // MCP
-  "MCP サーバはまだありません": "No MCP servers yet",
+  "MCP サーバーはまだありません": "No MCP servers yet",
   "接続を追加して「すべて接続」を押すと agent が使える tool として公開されます。":
     "Add a connection and press Connect all to publish its tools to the agent.",
   "すべて接続": "Connect all",
@@ -1125,10 +957,10 @@ export const en: Record<string, string> = {
   "未接続": "Not connected",
   "ツール数": "Tools",
   "状態": "Status",
-  "MCP サーバを追加": "Add an MCP server",
+  "MCP サーバーを追加": "Add an MCP server",
   "起動コマンド (例: npx -y @modelcontextprotocol/server-filesystem /workspace)":
     "Launch command (e.g. npx -y @modelcontextprotocol/server-filesystem /workspace)",
-  "登録済みサーバ": "Registered servers",
+  "保存済みサーバー": "Saved servers",
   "{count} 個の MCP tool を agent から使えます。":
     "{count} MCP tools are now available to the agent.",
   "ブラウザでサインインを完了してください。アプリがリダイレクトを受け取ります。":
@@ -1142,12 +974,8 @@ export const en: Record<string, string> = {
   "の設定を再利用します": " settings will be reused",
   "の設定を再利用します（キーを入力してください）":
     " settings will be reused (enter a key)",
-  "直接接続": "Direct",
   "ゲートウェイ": "Gateway",
-  "ローカル": "Local",
   "国内": "Japan",
-  "OpenAI互換": "OpenAI compatible",
-  "表示名": "Display name",
   "保存済み": "Saved",
   "能力を確認": "Verify",
   "プロバイダーを検索": "Search providers",
@@ -1181,28 +1009,25 @@ export const en: Record<string, string> = {
   "有効としてマーク": "Mark as still valid",
   "編集せずに検索": "Search instead of editing",
   "改訂履歴": "Revision history",
-  "まだ改訂がありません。": "No revisions yet.",
+  "まだ改訂がありません": "No revisions yet",
   "復元する": "restore",
   "検証する": "verify",
-  "ピン留め": "Pin",
   "コンテキスト": "Context",
   "推論": "Reasoning",
   "ストレージ": "Storage",
   "シークレット (Keychain)": "Secrets (Keychain)",
   "エンジン": "Engine",
   "件数": "Counts",
-  "メモリー": "Memories",
   "実行中のRun": "Active Runs",
   "データベースの暗号化": "Database Encryption",
   "保存時の暗号化": "At-rest encryption",
-  "このビルドでは未対応です。データベースは平文SQLiteのため、OSのディスク暗号化（FileVault / BitLocker / LUKS）で保護してください。APIキーなどの秘密情報はマスター鍵（OSのKeychain）で暗号化してローカルに保存されます。":
-    "Not available in this build. The database is plain SQLite, so protect it with OS disk encryption (FileVault / BitLocker / LUKS). Secrets such as API keys are encrypted on disk with a master seed kept in the OS keychain.",
-  "SQLCipher対応は今後のバージョンで提供予定です。":
-    "SQLCipher support is planned for a future release.",
+  "このビルドでは未対応です。データベースは平文SQLite（Codexの既定値と同じOFF）のため、OSのディスク暗号化（FileVault / BitLocker / LUKS）で保護してください。APIキーなどの秘密情報はマスター鍵（OSのKeychain）で暗号化してローカルに保存されます。":
+    "Not available in this build. The database is plain SQLite (off by default, same as Codex), so protect it with OS disk encryption (FileVault / BitLocker / LUKS). Secrets such as API keys are encrypted on disk with a master seed kept in the OS keychain.",
+  "Codexと互換なのは既定値（暗号化OFF）のみです。SQLCipher対応は今後のバージョンで提供予定です。":
+    "Only the default (encryption off) matches Codex. SQLCipher support is planned for a future release.",
   "保存時は暗号化済み": "Encrypted at rest",
   "未暗号化（平文SQLite）": "Not encrypted (plain SQLite)",
   "暗号化済み": "Encrypted",
-  "未対応": "Unsupported",
   "暗号化用キーはKeychainに準備済み（未使用）":
     "Encryption key is staged in the Keychain (unused)",
   "暗号化用キーは未作成": "Encryption key has not been created",
@@ -1218,10 +1043,7 @@ export const en: Record<string, string> = {
   "score {n}": "score {n}",
   "weight {w}": "weight {w}",
   "coactivation {n}": "coactivation {n}",
-  "完了": "Completed",
-  "実行されたツール": "Executed tools",
   "ファイルメンション": "File mention",
-  "ファイルをメンション (@)": "Mention file (@)",
   "一致するファイルがありません": "No matching files",
   "クイックコマンド": "Quick commands",
   "テストを実行しエラーを自己修復": "Run tests and self-repair errors",
@@ -1238,27 +1060,20 @@ export const en: Record<string, string> = {
   "の未コミット変更を破棄します。元に戻せません。":
     "will lose its uncommitted changes. This cannot be undone.",
   "元に戻す": "Discard",
-  "変更を破棄": "Discard changes",
-  "「{path}」の変更を元に戻しますか？": 'Discard changes in "{path}"?',
-  "差分パネルで開く": "Open in changes panel",
-  "差分パネル": "Changes panel",
-  "破棄": "Discard",
-  "チャットに入力 (@{path})": "Add to chat (@{path})",
-  "チャットに入力": "Add to chat",
+  "スレッドに入力 (@{path})": "Add to thread (@{path})",
+  "スレッドに入力": "Add to thread",
 
   // Diagnostics and Safety
   "システム診断": "System Diagnostics",
   "最近のログ": "Recent logs",
   "ログを隠す": "Hide logs",
   "診断をコピー": "Copy diagnostics",
-  "コピー完了": "Copied",
-  "書き出し": "Export",
   "最近の実行ログ": "Recent execution logs",
-  "ログ読み込み中...": "Loading logs...",
+  "ログ読み込み中…": "Loading logs...",
   "ログはありません": "No logs recorded",
   "ローカル実行と安全設計": "Local Execution & Safety First",
-  "会話履歴や設定はあなたの端末ローカルに安全に保存されます。ファイルの編集やシェル実行などの操作は、必ず事前に承認を求める安全設計になっています。":
-    "Your conversations and settings are stored safely on your local device. Operations such as file edits and shell executions are designed to require your approval beforehand.",
+  "スレッド履歴や設定はあなたの端末ローカルに安全に保存されます。ファイルの編集やシェル実行などの操作は、必ず事前に承認を求める安全設計になっています。":
+    "Your thread history and settings are stored safely on your local device. Operations such as file edits and shell executions are designed to require your approval beforehand.",
 
   // UI Polish & Docking
   "右側に固定表示": "Dock to side",
@@ -1266,17 +1081,12 @@ export const en: Record<string, string> = {
   "最新のメッセージへスクロール": "Scroll to latest message",
   "生成中… 最新へ": "Generating… Jump to latest",
   "ファイルをドロップして添付": "Drop files to attach",
-
-  // Run lifecycle and approvals
-  "停止しました": "Stopped",
   "再実行": "Run again",
-  "回答を再生成": "Regenerate answer",
   "この回答を破棄して再生成": "Discard this answer and regenerate",
   "このメッセージから分岐": "Fork from this message",
   "回答を高く評価": "Rate this answer highly",
   "回答を低く評価": "Rate this answer poorly",
   "評価を保存できませんでした": "Could not save your rating",
-  "再送信": "Send again",
   "期限切れ（拒否されます）": "Expired (will be denied)",
   "残り {time}": "{time} left",
   "この時刻を過ぎると自動的に拒否されます。":
@@ -1302,8 +1112,8 @@ export const en: Record<string, string> = {
   "このフォルダでエージェントを始める": "Start the agent in this folder",
   "使用中": "In use",
   "バックアップを復元しますか？": "Restore this backup?",
-  "選択したバックアップを検証して復元の準備をします。再起動すると現在の会話・設定・記憶は復元時点の内容に置き換わります。復元後に作成したデータは元に戻せません。":
-    "The selected backup will be verified and prepared for restore. After restarting, current conversations, settings and memories are replaced by the backup; anything created after it cannot be recovered.",
+  "選択したバックアップを検証して復元の準備をします。再起動すると現在のスレッド・設定・記憶は復元時点の内容に置き換わります。復元後に作成したデータは元に戻せません。":
+    "The selected backup will be verified and prepared for restore. After restarting, current threads, settings and memories are replaced by the backup; anything created after it cannot be recovered.",
   "復元を適用して再起動しますか？": "Restart and apply the restore?",
   "現在のデータはバックアップの内容に置き換わります。この操作は元に戻せません。":
     "Current data will be replaced by the backup. This cannot be undone.",
@@ -1312,14 +1122,10 @@ export const en: Record<string, string> = {
   // Naming: agent profile vs. agent workspace / run mode
   "変更を確認": "Review changes",
   "{count}件失敗": "{count} failed",
-  "設定を検索": "Search settings",
-  "一致する設定がありません": "No matching settings",
-  "ファイル": "Files",
   "ファイルを検索": "Search files",
   "検索結果": "Search results",
   "{name} を編集": "Edit {name}",
   "ジョブを編集": "Edit job",
-  "今すぐ実行": "Run now",
   "{name} を今すぐ実行": "Run {name} now",
   "{name} を今すぐ実行しました。": "Started {name}.",
   "「常に許可」は、このプロジェクト内でこのツールの同種の操作を記憶します。":
@@ -1331,18 +1137,13 @@ export const en: Record<string, string> = {
     "No runtime has been detected yet. Run “Detect again”.",
 
   // Workspace / mode naming
-  "コーディング": "Coding",
-  "チャットの履歴": "Chat history",
-  "コーディングの履歴": "Coding history",
-  "チャットの履歴を検索": "Search chat history",
-  "コーディングの履歴を検索": "Search coding history",
-  "チャットの履歴を検索（全履歴は ⌘K）":
-    "Search chat history (⌘K searches everything)",
-  "コーディングの履歴を検索（全履歴は ⌘K）":
-    "Search coding history (⌘K searches everything)",
-  "一致するコーディングがありません": "No matching coding threads",
-  "コーディング履歴がありません": "No coding history yet",
-  "新しいコーディングを始めましょう": "Start a new coding thread",
+  "スレッド履歴": "Thread history",
+  "スレッド履歴を検索": "Search thread history",
+  "スレッド履歴を検索（全履歴は {shortcut}）":
+    "Search thread history ({shortcut} searches everything)",
+  "一致するスレッドがありません": "No matching threads",
+  "スレッド履歴がありません": "No thread history yet",
+  "新しいスレッドを始めましょう": "Start a new thread",
   "{label}の履歴を見る": "View {label} history",
   "ファイル編集とターミナルを使うワークスペース。":
     "A workspace for file edits and terminal work",
@@ -1381,8 +1182,8 @@ export const en: Record<string, string> = {
   "プロンプト履歴を消去 ({count})": "Clear prompt history ({count})",
   "下書きを消去 ({count})": "Clear drafts ({count})",
   "プロンプト履歴を消去しますか？": "Clear prompt history?",
-  "入力欄で矢印キーを押したときに出る、過去の入力履歴を削除します。会話そのものは削除されません。":
-    "Removes the past prompts shown with the arrow keys in the composer. Conversations themselves are not deleted.",
+  "入力欄で矢印キーを押したときに出る、過去の入力履歴を削除します。スレッドそのものは削除されません。":
+    "Removes the past prompts shown with the arrow keys in the composer. Threads themselves are not deleted.",
   "下書きを消去しますか？": "Clear drafts?",
   "まだ送信していない入力内容を、すべてのスレッドから削除します。元に戻せません。":
     "Removes unsent text from every thread. This cannot be undone.",
@@ -1394,14 +1195,14 @@ export const en: Record<string, string> = {
   "診断を開く": "Open diagnostics",
 
   // Composer / Markdown
-  "プロジェクトを選択するとファイルをメンションできます":
-    "Select a project to mention files",
+  "@ でファイル・スキル・エージェント・メモリを参照できます":
+    "Use @ to reference files, skills, agents and memories",
   "外部リンクのみ開けます": "Only external links can be opened",
 
   // Verification / formatting / sandbox / run steering
   "モデル（任意）": "Model (optional)",
-  "空欄なら親の会話と同じモデルを使います。例: openai:gpt-5-mini":
-    "Empty uses the same model as the parent conversation. Example: openai:gpt-5-mini",
+  "空欄なら親のスレッドと同じモデルを使います。例: openai:gpt-5-mini":
+    "Empty uses the same model as the parent thread. Example: openai:gpt-5-mini",
   "検証と整形": "Verification and formatting",
   "検証コマンド": "Verification command",
   "編集後に実行する確認コマンドです。空欄の場合、検証ゲートは無効になります。":
@@ -1419,7 +1220,6 @@ export const en: Record<string, string> = {
   "シェルをサンドボックス内で実行": "Run the shell in a sandbox",
   "シェルからのネットワーク通信も拒否":
     "Also deny network access from the shell",
-  "実行中に追加指示を送る": "Send guidance while the run is working",
   "このセッションで許可": "Allow for this session",
   "実行の取り消し": "Revert this run",
   "このRunが edit / files で変更したファイルを、実行前の内容に戻します。ターミナル経由の変更は対象外です。":
@@ -1446,8 +1246,8 @@ export const en: Record<string, string> = {
   "ログイン時に起動": "Launch at login",
   "OS のログイン時に MIX-agent をトレイ常駐で起動します。スケジュールをアプリ未起動のまま実行するために必要です。":
     "Starts MIX-agent in the tray when you log in. Required for schedules to run while the app is closed.",
-  "ウィンドウを閉じてもトレイに残り、スケジュールと実行中のタスクは継続します。完全に終了するにはトレイメニューの「Quit」を使います。":
-    "Closing the window keeps the app in the tray so schedules and running tasks continue. Use Quit in the tray menu to exit completely.",
+  "ウィンドウを閉じてもトレイに残り、スケジュールと実行中のRunは継続します。完全に終了するにはトレイメニューの「Quit」を使います。":
+    "Closing the window keeps the app in the tray so schedules and running runs continue. Use Quit in the tray menu to exit completely.",
   "アプリを終了している間はスケジュールが実行されません。":
     "Schedules do not run while the app is closed.",
   "{count} 件の実行が中断されています": "{count} run(s) were interrupted",
@@ -1455,14 +1255,13 @@ export const en: Record<string, string> = {
   "ステップ {step}": "Step {step}",
   "再開中…": "Resuming…",
   "ほか {count} 件": "{count} more",
-  "チェックポイントから再開": "Resume from checkpoint",
   "再開できるチェックポイントがありません":
     "No checkpoint is available to resume from",
   "プロジェクトを選ばない場合、アプリ専用の一時領域で実行されます。":
     "Without a project, the run uses an app-private scratch workspace.",
   "実行を停止": "Stop the run",
   "{count} 件実行中": "{count} running",
-  "チャットに戻る": "Back to chat",
+  "スレッドに戻る": "Back to thread",
   "コスト管理": "Cost control",
   "月次予算 (USD)": "Monthly budget (USD)",
   "無制限": "Unlimited",
@@ -1475,7 +1274,7 @@ export const en: Record<string, string> = {
   "サポート用バンドル": "Support bundle",
   "再起動して更新": "Restart and update",
   "再起動しています…": "Restarting…",
-  "実行中のタスクがあります": "A task is still running",
+  "実行中のRunがあります": "A run is still running",
   "{count} 件の実行が進行中です。終了すると実行は中断され、次回起動時にチェックポイントから再開できます。":
     "{count} run(s) are still in progress. Quitting interrupts them; they can be resumed from a checkpoint on the next launch.",
   "実行を停止して終了": "Stop the runs and quit",
@@ -1483,15 +1282,18 @@ export const en: Record<string, string> = {
   "承認待ちの保持時間（分）": "Approval prompt lifetime (minutes)",
   "エージェントが承認を待つ時間です。この時間を過ぎると自動的に拒否されます。離席することが多い場合は長めにしてください（1〜10080分）。":
     "How long the agent waits for an approval before the request is denied automatically. Increase it if you often step away (1–10080 minutes).",
+  "承認一覧を開く": "View approvals",
   "ログイン時に起動を有効にする": "Enable launch at login",
   "bubblewrap (bwrap) を使い、ワークスペースとビルドキャッシュ以外への書き込みを拒否します。次に起動するシェルから適用されます。":
     "Uses bubblewrap (bwrap) to deny writes outside the workspace and build caches. Applies to shells started afterwards.",
-  "Job Object でシェルとその子プロセスを束ね、プロセス数の上限とアプリ終了時の一括停止を強制します。ファイルシステムの書き込み隔離はOSレベルでは未対応です。":
-    "Groups the shell and its children in a Job Object, enforcing a process limit and killing the tree when the app exits. Filesystem write isolation is not enforced at the OS level.",
+  "Job Object でシェルとその子プロセスを束ね、プロセス数の上限とアプリ終了時の一括停止を強制します。ワークスペース外への明示的な書き込みはコマンド文字列で検出して拒否しますが、OSレベルではファイル書き込みを隔離できません。実行時に組み立てるパスはすり抜けるため、完全な隔離には別ユーザー実行や WSL2 / Docker の利用が必要です。":
+    "Groups the shell and its children in a Job Object, enforcing a process limit and killing the tree when the app exits. Explicit writes outside the workspace are rejected by a command-text check, but filesystem writes are not isolated at the OS level. Paths built at runtime can bypass it; use a separate low-privilege user or WSL2 / Docker for full isolation.",
   "macOS では sandbox-exec を使い、ワークスペースと一時ディレクトリ以外への書き込みを拒否します。次に起動するシェルから適用されます。":
     "On macOS, sandbox-exec denies writes outside the workspace and temp directories. Applies to shells started afterwards.",
   "この環境ではサンドボックスを利用できません。":
     "The sandbox is unavailable on this machine.",
+  "起動時のセキュリティ検査で問題が見つかりました":
+    "The startup security check found a problem",
   "パッケージ導入やテストが通らなくなるため既定はOFFです。信頼できないコードを動かすときだけ有効にしてください。":
     "Off by default because package installs and tests need the network. Enable it only when running untrusted code.",
   "このRunの変更をGitのスナップショットまで戻します。edit / files に加え、ターミナルが作成・変更したファイルも対象です。Run終了後に手で加えた変更も失われます。":
@@ -1500,11 +1302,11 @@ export const en: Record<string, string> = {
   "Spotlight": "Spotlight",
   "macOS Spotlight": "macOS Spotlight",
   "Spotlightに索引を提供": "Publish to Spotlight",
-  "会話・プロジェクト・ナレッジのタイトルをmacOSのSpotlight検索結果に表示します。":
-    "Show conversation, project, and knowledge titles in macOS Spotlight results.",
+  "スレッド・プロジェクト・ナレッジのタイトルをmacOSのSpotlight検索結果に表示します。":
+    "Show thread, project, and knowledge titles in macOS Spotlight results.",
   "本文も索引に含める": "Index body text too",
-  "会話とナレッジの本文も検索対象にします。ツール出力・添付ファイル・認証情報は含まれません。":
-    "Include conversation and knowledge body text in search. Tool output, attachments, and credentials are excluded.",
+  "スレッドとナレッジの本文も検索対象にします。ツール出力・添付ファイル・認証情報は含まれません。":
+    "Include thread and knowledge body text in search. Tool output, attachments, and credentials are excluded.",
   "索引はこのMacのローカルにのみ保存されます。アプリを削除しても索引が残る場合があります。":
     "The index is stored locally on this Mac. It may remain after the app is uninstalled.",
   "この環境ではSpotlight索引を利用できません":
@@ -1534,7 +1336,6 @@ export const en: Record<string, string> = {
   "閲覧データを削除": "Clear browsing data",
   "スレッドを開始すると使えます。": "Start a thread to use it.",
   "ネイティブブラウザを読み込んでいます…": "Loading the native browser…",
-  "危険": "Dangerous",
   "危険なコマンドです": "This command is dangerous",
   "確認を推奨するコマンドです": "Review this command before running it",
   "この操作は取り消せない可能性があります。内容を確認してから許可してください。":
@@ -1543,8 +1344,6 @@ export const en: Record<string, string> = {
     "I understand. Run this command.",
   "危険なコマンドは「常に許可」に保存できません。実行のたびに確認します。":
     "Dangerous commands cannot be saved as “Always allow”; you will be asked every time.",
-  "警告を確認してから許可してください": "Review the warning, then allow it",
-  "確認して許可": "Review and allow",
   "再帰的な削除": "Recursive delete",
   "ディスク・デバイスへの書き込み": "Write to a disk or device",
   "ワークスペース外への書き込み": "Write outside the workspace",
@@ -1598,4 +1397,7 @@ export const en: Record<string, string> = {
   "セーフモードで起動しています": "Running in safe mode",
   "MCP・ブラウザ・スケジュール・ローカルランタイムの自動起動は無効です。設定を確認したら通常どおり起動し直してください。":
     "MCP, the browser, schedules and local-runtime auto-start are disabled. Restart normally after checking the configuration.",
+  "ターミナルのサンドボックスが無効です": "The terminal sandbox is off",
+  "MIXD_UNSANDBOXED_TERMINAL が設定されています。新しく起動するシェルは OS の書き込み隔離なしで実行されます。":
+    "MIXD_UNSANDBOXED_TERMINAL is set. Newly started shells run without OS write isolation.",
 };

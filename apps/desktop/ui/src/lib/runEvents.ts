@@ -3,7 +3,19 @@
 /// exactly the same logic.
 
 import type { RunEventPayload } from "./api";
+import {
+  BUSY_RUN_STATUSES,
+  TERMINAL_RUN_STATUSES,
+} from "./runStatus.generated";
 import type { RunUsage } from "./types";
+
+export {
+  ACTIVE_RUN_STATUSES,
+  BUSY_RUN_STATUSES,
+  RUN_STATUSES,
+  TERMINAL_RUN_STATUSES,
+  type RunStatus,
+} from "./runStatus.generated";
 
 export interface ToolActivity {
   id: string;
@@ -196,24 +208,13 @@ export function createTimeline(runId: string): RunTimeline {
   };
 }
 
-export const TERMINAL_STATUSES = [
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-];
-
-/** A Run that is still doing something, including the two states where it is
- * waiting on the user rather than on the model. */
-export const BUSY_STATUSES = [
-  "queued",
-  "running",
-  "waiting_approval",
-  "budget_extension_pending",
-];
+// Kept as aliases for existing call sites; both lists now come from the
+// shared run-status contract (`scripts/sync-run-status.py`).
+export const TERMINAL_STATUSES = TERMINAL_RUN_STATUSES;
+export const BUSY_STATUSES = BUSY_RUN_STATUSES;
 
 export function isTerminal(status: string): boolean {
-  return TERMINAL_STATUSES.includes(status);
+  return (TERMINAL_STATUSES as readonly string[]).includes(status);
 }
 
 /** Whether a Run is in flight.
@@ -223,11 +224,34 @@ export function isTerminal(status: string): boolean {
  * `idle` (which is not a RunStatus at all) and so could hang on "thinking…"
  * forever, while the composer ignored `waiting_approval` and let the user send
  * into a run that was blocked on an approval card. One list, one meaning.
+ *
+ * A user-paused Run is still active (it owns a row and can resume) but not
+ * busy, which is why the contract keeps `active` and `busy` separate.
  */
 export function isBusy(status: string): boolean {
-  return BUSY_STATUSES.includes(status);
+  return (BUSY_STATUSES as readonly string[]).includes(status);
 }
 
+/** One element of a terminal argv to display text. Objects become JSON so a
+ *  structured arg never renders as `[object Object]`; unserializable values
+ *  fall back to `String()`. */
+function argvToString(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint"
+  ) {
+    return String(value);
+  }
+  if (value === null || value === undefined) return "";
+  try {
+    const json = JSON.stringify(value);
+    return json ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
 /** Narrow `unknown` event/argument payloads to a plain record. Exported so
  *  renderers share this guard instead of repeating ad-hoc `typeof` checks
  *  (see `ActivityPanel`, `BrowserPane`, `McpPane`). */
@@ -552,7 +576,7 @@ export function describeToolCall(tool: ToolActivity): string {
       return [
         str("command"),
         ...(Array.isArray(args.args)
-          ? (args.args as unknown[]).map(String)
+          ? (args.args as unknown[]).map(argvToString)
           : []),
       ]
         .filter(Boolean)
@@ -705,4 +729,117 @@ export function buildTrajectory(events: RunEventPayload[]): TrajectoryPoint[] {
         detail,
       };
     });
+}
+
+/**
+ * Short transcript labels for tool calls ("9 読み込み、Shell、Grep" rows).
+ * The desktop engine names (`terminal`, `edit`, `files`, …) differ from the
+ * web API names, so this maps them separately from the web side.
+ */
+export function shortToolLabel(tool: ToolActivity): string {
+  const args = record(tool.arguments);
+  switch (tool.name) {
+    case "terminal":
+      return "Shell";
+    case "edit":
+      return "編集";
+    case "files":
+      return args.action === "write" ? "書き込み" : "読み込み";
+    case "grep":
+    case "glob":
+    case "symbols":
+      return "Grep";
+    case "search":
+      return "検索";
+    case "web_fetch":
+      return "読み込み";
+    case "browser":
+      return "ブラウザ";
+    case "todo":
+      return "計画";
+    default:
+      return tool.name;
+  }
+}
+
+/**
+ * One-line, user-safe preview of a tool call's arguments: the command for a
+ * terminal call, the path for file calls, the pattern/query otherwise.
+ * Contents, diffs and results are never included.
+ */
+export function toolPreview(tool: ToolActivity): string | undefined {
+  const args = record(tool.arguments);
+  const str = (key: string): string | undefined =>
+    typeof args[key] === "string" && (args[key] as string).length > 0
+      ? (args[key] as string)
+      : undefined;
+  switch (tool.name) {
+    case "terminal": {
+      const parts = [
+        str("command"),
+        ...(Array.isArray(args.args)
+          ? (args.args as unknown[]).map(argvToString)
+          : []),
+      ].filter(Boolean);
+      const command = parts.join(" ").trim();
+      return command ? command.slice(0, 500) : undefined;
+    }
+    case "files":
+    case "edit": {
+      const path = str("path");
+      return path ? path.slice(0, 300) : undefined;
+    }
+    case "grep":
+      return (
+        [str("pattern"), str("path")].filter(Boolean).join(" in ") || undefined
+      );
+    case "glob":
+    case "symbols":
+      return str("pattern");
+    case "search":
+      return str("query") ?? str("url");
+    case "web_fetch":
+      return str("url");
+    case "browser":
+      return str("selector") ?? str("url");
+    default:
+      return undefined;
+  }
+}
+
+export type ToolGroup = {
+  tools: ToolActivity[];
+  /** 1-based number of the first call, shown as "4 編集" の "4". */
+  startIndex: number;
+};
+
+/** Group burst-adjacent calls into one row. Mirrors the web transcript. */
+export function groupTools(tools: ToolActivity[]): ToolGroup[] {
+  const BURST_MS = 10_000;
+  const sorted = [...tools].sort((a, b) => {
+    const ta = a.startedAt ? Date.parse(a.startedAt) : Number.NaN;
+    const tb = b.startedAt ? Date.parse(b.startedAt) : Number.NaN;
+    if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return ta - tb;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  const groups: ToolGroup[] = [];
+  for (const [index, tool] of sorted.entries()) {
+    const last = groups.at(-1);
+    const prev = last?.tools.at(-1);
+    if (last && prev) {
+      // gap判定不能時 (どちらかの startedAt 欠損) は隣接バーストとみなし
+      // 同一グループへ畳む。ソート順は維持される。
+      if (!prev.startedAt || !tool.startedAt) {
+        last.tools.push(tool);
+        continue;
+      }
+      const gap = Date.parse(tool.startedAt) - Date.parse(prev.startedAt);
+      if (Number.isFinite(gap) && gap >= 0 && gap <= BURST_MS) {
+        last.tools.push(tool);
+        continue;
+      }
+    }
+    groups.push({ tools: [tool], startIndex: index + 1 });
+  }
+  return groups;
 }

@@ -57,6 +57,9 @@ fn push_sandbox_subpath(profile: &mut String, path: &std::path::Path) -> bool {
 /// Sensitive home paths denied for *reads* by the opt-in strict profile.
 /// `.env` in the workspace is included as well: credentials are often checked
 /// in under that name, and a read grant there defeats the whole point.
+/// This is the macOS sandbox's own list; the tool-level path deny lives in
+/// `crate::permission::is_secret_path` and the shell-command grade in
+/// `crate::risk`. Keep the three vocabularies aligned.
 #[cfg(target_os = "macos")]
 fn strict_read_denials(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = vec![root.join(".env")];
@@ -383,12 +386,16 @@ pub(crate) fn sandboxed_exec(
 // ---------------------------------------------------------------------------
 //
 // A Job Object cannot express "write only under the workspace" without an
-// AppContainer token, and portable-pty does not expose the process-creation
-// attributes needed to create one. What it *can* enforce without a helper
-// process is process-tree containment: every descendant belongs to the job,
-// the tree is killed when the app closes, and a runaway command cannot spawn
-// an unbounded fork bomb. That is the isolation Windows gets here; the UI
-// states the limitation rather than claiming full filesystem confinement.
+// AppContainer/restricted token, and portable-pty 0.8 always spawns via
+// `CreateProcessW`: `CommandBuilder` has no token or attribute-list hook, so a
+// restricted token would mean reimplementing ConPTY here (and granting the
+// token write access to the workspace via ACLs, which mutates user files).
+// The kernel layers actually available are therefore:
+//   1. process-tree containment (this Job Object), and
+//   2. the best-effort command gate below (`windows_write_gate`), which
+//      rejects literally spelled writes outside the workspace.
+// Neither is a filesystem sandbox; the UI and docs say so explicitly and
+// point at a separate low-privilege user / WSL2 / Docker for real isolation.
 
 #[cfg(windows)]
 pub(crate) struct SandboxJob {
@@ -462,6 +469,38 @@ pub(crate) fn attach_job_object(
             handle: job as isize,
         })
     }
+}
+
+// Workspace roots of currently sandboxed shells, keyed by session id. A
+// session has no field for the boundary (the struct lives in `terminal.rs`),
+// so the Job Object spawn registers it here and the shell-side command gate
+// looks it up. Entries are removed when a session is killed; a stale id can
+// only make the gate miss a write, never reject a legitimate one.
+#[cfg(windows)]
+static WINDOWS_SANDBOX_ROOTS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::path::PathBuf>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+pub(crate) fn register_windows_sandbox_root(session_id: &str, root: &std::path::Path) {
+    let registry = WINDOWS_SANDBOX_ROOTS.get_or_init(Default::default);
+    let mut registry = registry.lock().unwrap_or_else(|err| err.into_inner());
+    registry.insert(session_id.to_string(), root.to_path_buf());
+}
+
+#[cfg(windows)]
+pub(crate) fn unregister_windows_sandbox_root(session_id: &str) {
+    if let Some(registry) = WINDOWS_SANDBOX_ROOTS.get() {
+        let mut registry = registry.lock().unwrap_or_else(|err| err.into_inner());
+        registry.remove(session_id);
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_sandbox_root_for(session_id: &str) -> Option<std::path::PathBuf> {
+    let registry = WINDOWS_SANDBOX_ROOTS.get()?;
+    let registry = registry.lock().unwrap_or_else(|err| err.into_inner());
+    registry.get(session_id).cloned()
 }
 
 #[cfg(windows)]
@@ -624,6 +663,209 @@ pub(crate) fn windows_sandbox_denies_command(command: &str) -> Option<&'static s
         .map(|(_, reason)| *reason)
 }
 
+/// Best-effort workspace write gate for Windows shells.
+///
+/// This complements (never replaces) the Job Object and the dangerous-path
+/// deny list above. It rejects commands that *explicitly* write to an absolute
+/// path outside the workspace — shell redirections (`>`, `>>`, `of=`), write
+/// commands (`rm`, `Set-Content`, `Copy-Item`, …) and their Git Bash `/c/...`
+/// spellings. Reads outside the workspace stay allowed because toolchains live
+/// in `%USERPROFILE%\.cargo` / `.npm`, just like the macOS and Linux profiles.
+///
+/// It is a text check on the command before the shell evaluates it: a path
+/// assembled at runtime (`p="C:\\..."; rm "$p"`), a binary writing through its
+/// own handle, or a symlink can bypass it. That is why it is described in the
+/// UI as a guardrail, not as OS-level filesystem confinement.
+#[cfg(any(windows, test))]
+mod windows_write_gate {
+    #![allow(dead_code)] // helpers are shared with cross-platform unit tests
+
+    const REASON: &str = "writes outside the workspace are denied by the terminal sandbox (best-effort command check, not OS-level confinement)";
+
+    /// Split a command into tokens without breaking quoted paths that contain
+    /// spaces. Redirection operators become their own tokens so both
+    /// `> C:\out` and `>C:\out` are recognised as write targets.
+    fn command_tokens(command: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut current: Option<String> = None;
+        let mut quote: Option<char> = None;
+        for ch in command.chars() {
+            if let Some(mark) = quote {
+                if ch == mark {
+                    if let Some(buf) = current.take() {
+                        out.push(buf);
+                    }
+                    quote = None;
+                } else {
+                    current.get_or_insert_with(String::new).push(ch);
+                }
+                continue;
+            }
+            match ch {
+                '"' | '\'' | '`' => {
+                    if let Some(buf) = current.take() {
+                        out.push(buf);
+                    }
+                    quote = Some(ch);
+                }
+                '>' | '<' => {
+                    if let Some(buf) = current.take() {
+                        out.push(buf);
+                    }
+                    out.push(ch.to_string());
+                }
+                ch if ch.is_whitespace() || matches!(ch, ';' | '|' | '&' | '(' | ')' | ',') => {
+                    if let Some(buf) = current.take() {
+                        out.push(buf);
+                    }
+                }
+                ch => current.get_or_insert_with(String::new).push(ch),
+            }
+        }
+        if let Some(buf) = current.take() {
+            out.push(buf);
+        }
+        out
+    }
+
+    /// Normalise a drive / UNC / Git Bash path to a lowercase comparable form.
+    /// Anything relative (or a device path) is not a gate candidate.
+    fn normalize_path(raw: &str) -> Option<String> {
+        let mut path = raw.trim().replace('/', "\\");
+        if let Some(rest) = path.strip_prefix("\\\\?\\") {
+            if let Some(prefix) = rest.get(..4) {
+                if prefix.eq_ignore_ascii_case("unc\\") {
+                    path = format!("\\\\{}", &rest[4..]);
+                } else {
+                    path = rest.to_string();
+                }
+            } else {
+                path = rest.to_string();
+            }
+        }
+        let bytes = path.as_bytes();
+        // MSYS/Git Bash `/c/Users/...` became `\c\Users\...` above.
+        if bytes.len() >= 3
+            && bytes[0] == b'\\'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b'\\'
+        {
+            path = format!("{}:{}", &path[1..2], &path[2..]);
+        }
+        let bytes = path.as_bytes();
+        let drive = bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\';
+        let unc = path.starts_with("\\\\") && !path.starts_with("\\\\.");
+        if !drive && !unc {
+            return None;
+        }
+        let trimmed = path.trim_end_matches('\\');
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(trimmed.to_ascii_lowercase())
+    }
+
+    fn is_inside(path: &str, root: &str) -> bool {
+        path == root || path.starts_with(&format!("{root}\\"))
+    }
+
+    pub(crate) fn denies(command: &str, workspace: &std::path::Path) -> Option<&'static str> {
+        let root = normalize_path(&workspace.to_string_lossy())?;
+        let tokens = command_tokens(command);
+        let lowered: Vec<String> = tokens
+            .iter()
+            .map(|token| token.to_ascii_lowercase())
+            .collect();
+        // Commands whose absolute-path operands are all write targets.
+        const DESTRUCTIVE: &[&str] = &[
+            "rm",
+            "del",
+            "erase",
+            "rmdir",
+            "rd",
+            "mkdir",
+            "md",
+            "touch",
+            "truncate",
+            "shred",
+            "unlink",
+            "remove-item",
+            "ri",
+            "new-item",
+            "set-content",
+            "add-content",
+            "out-file",
+            "clear-content",
+            "set-item",
+            "new-itemproperty",
+            "set-itemproperty",
+            "ren",
+            "rename-item",
+        ];
+        // Commands that write their *last* operand (sources may be outside).
+        const COPY_LIKE: &[&str] = &[
+            "cp",
+            "copy",
+            "copy-item",
+            "mv",
+            "move",
+            "move-item",
+            "tee",
+            "install",
+            "dd",
+        ];
+        let destructive = lowered
+            .iter()
+            .position(|token| DESTRUCTIVE.contains(&token.as_str()));
+        let copy_like = lowered
+            .iter()
+            .position(|token| COPY_LIKE.contains(&token.as_str()));
+        let api_write = lowered.iter().any(|token| {
+            token.contains("::writealltext")
+                || token.contains("::writeallbytes")
+                || token.contains("::delete")
+        });
+        let copy_destination = copy_like.map(|start| {
+            lowered
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(index, token)| *index > start && !token.starts_with('-'))
+                .map(|(index, _)| index)
+        });
+        let mut paths: Vec<(usize, String)> = Vec::new();
+        for (index, token) in lowered.iter().enumerate() {
+            let candidate = token.strip_prefix("of=").unwrap_or(token.as_str());
+            if let Some(path) = normalize_path(candidate) {
+                paths.push((index, path));
+            }
+        }
+        for (position, path) in &paths {
+            let raw = lowered[*position].as_str();
+            let redirected =
+                raw.starts_with('>') || (*position > 0 && lowered[*position - 1] == ">");
+            let after_verb = destructive.is_some_and(|start| *position > start);
+            if (redirected
+                || raw.starts_with("of=")
+                || api_write
+                || after_verb
+                || copy_destination.flatten() == Some(*position))
+                && !is_inside(path, &root)
+            {
+                return Some(REASON);
+            }
+        }
+        None
+    }
+}
+
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(unused_imports))]
+pub(crate) use windows_write_gate::denies as windows_write_outside_workspace;
+
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub(crate) fn sandboxed_shell_config(
     _config: &ShellLaunchConfig,
@@ -687,6 +929,7 @@ mod tests {
 
 #[cfg(all(test, not(target_os = "macos")))]
 mod cross_platform_tests {
+    use super::windows_write_outside_workspace;
     use super::{normalize_sandbox_path, sandbox_path_is_printable};
 
     #[test]
@@ -774,6 +1017,46 @@ mod cross_platform_tests {
         ] {
             assert!(
                 windows_sandbox_denies_command(command).is_none(),
+                "{command} must be allowed"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_outside_workspace_writes_are_denied() {
+        let root = std::path::Path::new(r"C:\Users\dev\project");
+        for command in [
+            "echo hi > C:\\Users\\dev\\outside\\note.txt",
+            "echo hi >> C:\\Users\\dev\\outside\\note.txt",
+            "echo hi>C:\\Users\\dev\\outside\\note.txt",
+            "echo hi > /c/Users/dev/outside/note.txt",
+            "echo hi > \"C:\\Users\\dev\\outside\\my notes.txt\"",
+            "Remove-Item 'C:\\Users\\dev\\outside\\note.txt'",
+            "Set-Content -Path C:\\Users\\dev\\outside\\note.txt -Value x",
+            "cp a.txt C:\\Users\\dev\\outside\\a.txt",
+            "Copy-Item -Path a.txt -Destination C:\\Users\\dev\\outside\\a.txt",
+            "dd if=a.bin of=C:\\Users\\dev\\outside\\img.bin",
+            "[IO.File]::WriteAllText('C:\\Users\\dev\\outside\\x', 'y')",
+        ] {
+            assert!(
+                windows_write_outside_workspace(command, root).is_some(),
+                "{command} must be denied"
+            );
+        }
+        // Reads outside stay allowed (toolchains live outside the project), as
+        // do writes inside the workspace and relative-path writes.
+        for command in [
+            "Get-Content C:\\Users\\dev\\outside\\note.txt",
+            "cargo build",
+            "echo hi > C:\\Users\\dev\\project\\note.txt",
+            "echo hi > /c/Users/dev/project/note.txt",
+            "echo hi > \"C:\\Users\\dev\\project\\my notes.txt\"",
+            "Remove-Item .\\note.txt",
+            "cp C:\\Users\\dev\\outside\\a.txt .\\a.txt",
+            "Get-ChildItem C:\\Users\\dev\\mix-project",
+        ] {
+            assert!(
+                windows_write_outside_workspace(command, root).is_none(),
                 "{command} must be allowed"
             );
         }

@@ -48,9 +48,6 @@ impl Tool for AskUserTool {
     fn name(&self) -> &str {
         "Ask user"
     }
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
-    }
     fn description(&self) -> &str {
         "Ask the user a structured question mid-Run. Returns the card; the engine waits for the user's answer and returns it as the tool result."
     }

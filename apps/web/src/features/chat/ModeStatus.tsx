@@ -7,6 +7,7 @@ export function ModeStatus({
   model,
   agent,
   budget: runBudget,
+  reasoningEffort,
 }: {
   mode: string;
   model?: Row;
@@ -16,6 +17,7 @@ export function ModeStatus({
     max_steps?: number | null;
     max_tool_calls?: number | null;
   };
+  reasoningEffort?: string;
 }) {
   const caps = { ...model?.data.capabilities, ...model?.data.overrides };
   const canThink = caps.reasoning === true && !!model?.data.reasoning_control;
@@ -32,8 +34,15 @@ export function ModeStatus({
         ? { seconds: 2700, steps: 24, calls: 24 }
         : { seconds: 5400, steps: 300, calls: 750 };
   const agentData = agent?.data as
-    | { max_seconds?: number; max_steps?: number; max_tool_calls?: number }
+    | {
+        max_seconds?: number;
+        max_steps?: number;
+        max_tool_calls?: number;
+        model_settings?: { reasoning_effort?: string };
+      }
     | undefined;
+  const presetEffort = agentData?.model_settings?.reasoning_effort || "";
+  const effectiveEffort = reasoningEffort || presetEffort || "";
   const seconds =
     runBudget?.max_seconds ??
     (mode === "agent"
@@ -72,6 +81,16 @@ export function ModeStatus({
           {t(
             "計画・バックグラウンド処理・再開・自動Skill学習は agent 専用です。",
           )}
+        </span>
+      )}
+      {mode === "thinking" && (
+        <span>
+          {t("思考の深さ:")} {effectiveEffort || t("未設定（モデル既定）")}
+          {model && !canThink
+            ? t("（現在は通常推論で実行）")
+            : presetEffort && reasoningEffort
+              ? t("（今回のみ上書き）")
+              : ""}
         </span>
       )}
       {model && mode !== "agent" && !canThink && (

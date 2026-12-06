@@ -4,15 +4,17 @@ import {
   Brain,
   Clock3,
   Compass,
+  Download,
   Keyboard,
   Lock,
   ServerCog,
   Trash2,
+  Upload,
   Zap,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { ErrorBadge } from "@/components/shared";
-import { t, tf } from "@/lib/i18n";
+import { getLanguage, t, tf, useLanguage } from "@/lib/i18n";
 import { modKey } from "@/lib/platform";
 import { useUi } from "@/lib/ui";
 import { useOnboardingGate } from "@/features/onboarding/useOnboardingGate";
@@ -20,6 +22,7 @@ import { Card, Field, Row, Section } from "@/components/layout";
 import { ToggleRow } from "@/components/common";
 import { Input, Select } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
 import { useConfirm } from "@/components/ui/dialog";
 import { Segmented, SegmentedOption } from "@/components/ui/segmented";
 import { ModelPicker } from "@/features/chat/ModelPicker";
@@ -29,7 +32,58 @@ import { clearPromptHistory, promptHistoryCount } from "@/lib/promptHistory";
 import { clearComposerDrafts, countComposerDrafts } from "@/lib/drafts";
 import { NetworkSettings } from "./NetworkSettings";
 
+// New, id-keyed copy for the memory-pack controls. `t()` keys are Japanese
+// literals; keeping these here avoids a second dictionary edit while still
+// translating both languages (the pattern `lib/i18n.ts` recommends for new
+// features that are not yet in the shared table).
+const PACK_COPY = {
+  saveTitle: { ja: "メモリパックの保存先", en: "Save memory pack" },
+  saveCanceled: {
+    ja: "保存先が選択されなかったため、エクスポートを中止しました。",
+    en: "Export canceled: no destination was selected.",
+  },
+  exported: {
+    ja: "{items} 件のメモリと {links} 件のリンクをエクスポートしました。",
+    en: "Exported {items} memories and {links} links.",
+  },
+  truncated: {
+    ja: "メモリが上限を超えているため、一部のみエクスポートしました。",
+    en: "Only part of the store was exported: the pack item limit was reached.",
+  },
+  openTitle: { ja: "読み込むメモリパックを選択", en: "Choose a memory pack" },
+  openCanceled: {
+    ja: "ファイルが選択されなかったため、読み込みを中止しました。",
+    en: "Import canceled: no file was selected.",
+  },
+  preview: {
+    ja: "dry run: 新規 {created} 件 / 既存を強化 {reinforced} 件 / リンク {links} 件。書き込みは行われていません。",
+    en: "Dry run: {created} new / {reinforced} reinforced / {links} links. Nothing was written.",
+  },
+  description: {
+    ja: "Memory を共有パック（JSON）としてエクスポートしたり、読み込んだりできます。読み込みはまず dry run で内容を確認します。",
+    en: "Export your memories as a shareable JSON pack, or preview one before importing it.",
+  },
+  exportButton: { ja: "メモリパックを書き出す", en: "Export memory pack" },
+  importButton: {
+    ja: "メモリパックを読み込む（dry run）",
+    en: "Import memory pack (dry run)",
+  },
+} as const;
+
+function packText(
+  key: keyof typeof PACK_COPY,
+  params?: Record<string, string | number>,
+): string {
+  let out: string = PACK_COPY[key][getLanguage()];
+  for (const [name, value] of Object.entries(params ?? {})) {
+    out = out.split(`{${name}}`).join(String(value));
+  }
+  return out;
+}
+
 export function GeneralSettings() {
+  // Subscribe so the pack copy repaints when the display language changes.
+  useLanguage();
   const { data, patch } = useSettingsForm();
   const onboarding = useOnboardingGate();
   const models = useModels();
@@ -65,6 +119,78 @@ export function GeneralSettings() {
   const modifierSendLabel = tf("{shortcut}+Enter で送信 (Enter で改行)", {
     shortcut: modKey(),
   });
+  // B10: the pack controls keep their own notice instead of a toast, so the
+  // dry-run warnings (lifecycle demotion, skipped links) stay on screen until
+  // the user acts on them.
+  const [packNotice, setPackNotice] = useState<{
+    tone: "info" | "warning" | "danger";
+    text: string;
+  } | null>(null);
+  const [packBusy, setPackBusy] = useState(false);
+
+  const exportMemoryPack = async () => {
+    setPackBusy(true);
+    try {
+      const pack = await api.exportMemoryPack();
+      const path = await api.pickSaveFile({
+        title: packText("saveTitle"),
+        defaultName: "memory-pack.json",
+        filters: [{ name: "Memory pack", extensions: ["json"] }],
+      });
+      if (!path) {
+        setPackNotice({ tone: "info", text: packText("saveCanceled") });
+        return;
+      }
+      await api.saveTextFile(path, pack.json);
+      setPackNotice({
+        tone: "info",
+        text:
+          packText("exported", { items: pack.items, links: pack.links }) +
+          (pack.truncated ? ` ${packText("truncated")}` : ""),
+      });
+    } catch (err) {
+      setPackNotice({ tone: "danger", text: String(err) });
+    } finally {
+      setPackBusy(false);
+    }
+  };
+
+  const importMemoryPack = async () => {
+    setPackBusy(true);
+    try {
+      const paths = await api.pickOpenFile({
+        title: packText("openTitle"),
+        filters: [
+          { name: "Memory pack", extensions: ["json", "memory-pack.json"] },
+        ],
+        multiple: false,
+      });
+      const path = paths[0];
+      if (!path) {
+        setPackNotice({ tone: "info", text: packText("openCanceled") });
+        return;
+      }
+      // Preview only: writing requires a second, explicit decision.
+      const view = await api.importMemoryPack({
+        path,
+        trust: false,
+        dry_run: true,
+      });
+      const lines = [
+        packText("preview", {
+          created: view.report.created,
+          reinforced: view.report.reinforced,
+          links: view.report.links_restored,
+        }),
+        ...view.warnings,
+      ];
+      setPackNotice({ tone: "warning", text: lines.join("\n") });
+    } catch (err) {
+      setPackNotice({ tone: "danger", text: String(err) });
+    } finally {
+      setPackBusy(false);
+    }
+  };
 
   const clearHistory = async () => {
     if (historyCount === 0) return;
@@ -72,7 +198,7 @@ export function GeneralSettings() {
       await confirm({
         title: t("プロンプト履歴を消去しますか？"),
         description: t(
-          "入力欄で矢印キーを押したときに出る、過去の入力履歴を削除します。会話そのものは削除されません。",
+          "入力欄で矢印キーを押したときに出る、過去の入力履歴を削除します。スレッドそのものは削除されません。",
         ),
         confirmLabel: t("消去"),
         tone: "danger",
@@ -189,7 +315,7 @@ export function GeneralSettings() {
         )}
         <p className="m-0 text-xs text-muted">
           {t(
-            "ウィンドウを閉じてもトレイに残り、スケジュールと実行中のタスクは継続します。完全に終了するにはトレイメニューの「Quit」を使います。",
+            "ウィンドウを閉じてもトレイに残り、スケジュールと実行中のRunは継続します。完全に終了するにはトレイメニューの「Quit」を使います。",
           )}
         </p>
         <Field
@@ -225,7 +351,7 @@ export function GeneralSettings() {
                 )
               : sandbox.data?.platform === "windows"
                 ? t(
-                    "Job Object でシェルとその子プロセスを束ね、プロセス数の上限とアプリ終了時の一括停止を強制します。ファイルシステムの書き込み隔離はOSレベルでは未対応です。",
+                    "Job Object でシェルとその子プロセスを束ね、プロセス数の上限とアプリ終了時の一括停止を強制します。ワークスペース外への明示的な書き込みはコマンド文字列で検出して拒否しますが、OSレベルではファイル書き込みを隔離できません。実行時に組み立てるパスはすり抜けるため、完全な隔離には別ユーザー実行や WSL2 / Docker の利用が必要です。",
                   )
                 : t(
                     "macOS では sandbox-exec を使い、ワークスペースと一時ディレクトリ以外への書き込みを拒否します。次に起動するシェルから適用されます。",
@@ -259,6 +385,11 @@ export function GeneralSettings() {
           <p className="m-0 text-xs text-danger">
             {sandbox.data.reason ??
               t("この環境ではサンドボックスを利用できません。")}
+          </p>
+        )}
+        {sandbox.data?.warning && (
+          <p className="m-0 text-xs text-warning" role="status">
+            {sandbox.data.warning}
           </p>
         )}
       </Card>
@@ -399,7 +530,7 @@ export function GeneralSettings() {
         <Field
           label={t("Ollama の keep_alive")}
           hint={t(
-            "Ollama に送る keep_alive（例: 5m, 30m, -1）。ロード時とローカルチャットの両方に使います。",
+            "Ollama に送る keep_alive（例: 5m, 30m, -1）。ロード時とローカルスレッドの両方に使います。",
           )}
         >
           <Input
@@ -457,6 +588,28 @@ export function GeneralSettings() {
           }
         />
         <p className="m-0 text-xs text-muted">{t("既定はオフです。")}</p>
+        <p className="m-0 text-xs text-muted">{packText("description")}</p>
+        <Row>
+          <Button
+            size="sm"
+            onClick={() => void exportMemoryPack()}
+            disabled={packBusy}
+          >
+            <Download size={12} /> {packText("exportButton")}
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => void importMemoryPack()}
+            disabled={packBusy}
+          >
+            <Upload size={12} /> {packText("importButton")}
+          </Button>
+        </Row>
+        {packNotice && (
+          <Alert tone={packNotice.tone} className="whitespace-pre-line text-xs">
+            {packNotice.text}
+          </Alert>
+        )}
       </Card>
 
       <Card title={t("ローカルデータ")} icon={<Trash2 size={13} />}>
@@ -489,14 +642,16 @@ export function GeneralSettings() {
         <ToggleRow
           label={t("保存時の暗号化")}
           hint={t(
-            "このビルドでは未対応です。データベースは平文SQLiteのため、OSのディスク暗号化（FileVault / BitLocker / LUKS）で保護してください。APIキーなどの秘密情報はマスター鍵（OSのKeychain）で暗号化してローカルに保存されます。",
+            "このビルドでは未対応です。データベースは平文SQLite（Codexの既定値と同じOFF）のため、OSのディスク暗号化（FileVault / BitLocker / LUKS）で保護してください。APIキーなどの秘密情報はマスター鍵（OSのKeychain）で暗号化してローカルに保存されます。",
           )}
           checked={false}
           disabled
           onChange={() => {}}
         />
         <p className="m-0 text-xs text-muted">
-          {t("SQLCipher対応は今後のバージョンで提供予定です。")}
+          {t(
+            "Codexと互換なのは既定値（暗号化OFF）のみです。SQLCipher対応は今後のバージョンで提供予定です。",
+          )}
         </p>
       </Card>
 

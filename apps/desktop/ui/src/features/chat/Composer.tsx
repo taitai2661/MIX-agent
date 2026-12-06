@@ -89,9 +89,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 
   const placeholder =
     mode === "plan"
-      ? t("計画したいタスクを入力…（読み取り専用）")
+      ? t("計画したい内容を入力…（読み取り専用）")
       : mode === "agent"
-        ? t("エージェントにタスクを指示… (ターミナル実行・ファイル編集が可能)")
+        ? t("エージェントへの指示を入力… (ターミナル実行・ファイル編集が可能)")
         : mode === "thinking"
           ? t("深く考えてほしいことを入力…")
           : t("MIX-agent に話しかける…");
@@ -144,12 +144,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           />
 
           <div className="relative">
-            {state.mentionQuery !== null && rootPath && (
+            {state.mentionQuery !== null && (
               <MentionPopover
                 rootPath={rootPath}
                 query={state.mentionQuery}
                 onSelect={state.onSelectMention}
-                onClose={() => state.setMentionQuery(null)}
                 selectedIndex={state.mentionIndex}
                 setSelectedIndex={state.setMentionIndex}
               />
@@ -226,7 +225,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             onScreenshot={state.captureScreenshot}
             screenshotAvailable={state.screenshotAvailable}
             onInsertMention={state.onInsertMention}
-            rootPath={rootPath}
             temporaryMode={state.temporaryMode}
             onTemporaryModeChange={state.setTemporaryMode}
             allowTools={state.allowTools}

@@ -79,13 +79,16 @@ python3 scripts/check-async-db.py       # async ルートが同期 DB 操作で�
 python3 scripts/check-memory-parity.py
 python3 scripts/check-error-i18n.py
 python3 scripts/check-greeting-parity.py
+python3 scripts/sync-greeting.py --check      # 共通カレンダー/翻訳の生成物が最新か
+python3 scripts/sync-i18n.py --check          # 共通英語辞書の生成物が最新か
 python3 scripts/check-browser-parity.py
 python3 scripts/check-run-event-parity.py
+python3 scripts/sync-run-status.py --check    # Run status 語彙の生成物が最新か
 python3 scripts/check-chatgpt-parity.py
 python3 scripts/check-skill-parity.py
 python3 scripts/check-snapshot-parity.py
 python3 scripts/check-doc-links.py
-node scripts/check-release-notes.mjs --tag v0.5.8
+node scripts/check-release-notes.mjs --tag vX.Y.Z   # 対象のリリースタグに置き換える
 ```
 
 API 仕様（FastAPI ルート）を変更した場合は、`scripts/export-openapi.py` を実行して `docs/openapi.json` を更新し、`pnpm generate:api` で TypeScript 型定義を再生成してください。新しい HTTP エラーを追加した場合は、`mix_agent/api/error_codes.py` と `apps/web/src/app/errorCodes.ts` の両方に登録してください（`python3 scripts/check-error-i18n.py` が検査します）。新規コードは `HTTPException` ではなく `APIError(status, code)` を使うと、日本語文言の変更で機械可読コードが変わらなくなります。
@@ -102,6 +105,10 @@ pnpm desktop:ui:build
 cargo clippy --workspace --all-targets --manifest-path apps/desktop/Cargo.toml -- -D warnings
 cargo fmt --all --manifest-path apps/desktop/Cargo.toml -- --check
 cargo test --workspace --manifest-path apps/desktop/Cargo.toml
+
+# CI と同じゲート（カバレッジ床 60% / サンドボックス必須の実機テスト）
+cargo llvm-cov --workspace --manifest-path apps/desktop/Cargo.toml --fail-under-lines 60
+MIXD_REQUIRE_SANDBOX=1 cargo test --workspace --manifest-path apps/desktop/Cargo.toml
 
 # （任意）デスクトップアプリのローカルビルド確認
 pnpm desktop:build:dmg      # macOS の場合
@@ -120,12 +127,17 @@ pnpm desktop:build          # Linux の場合（AppImage + deb）
 ### 5. Pull Request の作成
 - `git diff --check` で不要な空白・フォーマットエラーがないか確認します。
 - PR の概要には、変更理由・対象エディション・検証結果・既知の制限事項を明記してください。
+- コミットメッセージは「何を・なぜ」が分かる単位で書きます。`update` だけのコミットを避け、1 コミット 1 目的に分割してください。例:
+  - `storage: zeroize master keys and secret payloads`
+  - `desktop-ui: consolidate approval entry points`
+  - `docs: record known desktop limitations`
+- 挙動を変えるコミットには、実行したテスト（`cargo test` / `pnpm ui:test` など）を本文に残してください。
 
 ---
 
 ## セキュリティ報告
 
-API Key、パスワード、認証トークンなどの秘密情報を Issue や Pull Request に貼り付けないでください。脆弱性等の報告は公開 Issue ではなく、リポジトリ管理者へ非公開の方法でご連絡ください。
+API Key、パスワード、認証トークンなどの秘密情報を Issue や Pull Request に貼り付けないでください。脆弱性の報告は公開 Issue ではなく、[GitHub のプライベート脆弱性報告](https://github.com/taitai2661/MIX-agent/security/advisories/new)（[SECURITY.md](SECURITY.md) と同じ導線）をご利用ください。
 
 ---
 

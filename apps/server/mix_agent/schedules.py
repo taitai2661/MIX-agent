@@ -5,8 +5,10 @@ an occurrence has already been claimed.
 """
 
 import calendar
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
@@ -14,8 +16,15 @@ from sqlalchemy.exc import IntegrityError
 
 from mix_agent.db.models import Notification, ScheduledJob, ScheduledRun, now
 
-try:  # Optional fast jump for valid expressions; the bounded search is the fallback.
-    from croniter import croniter as _croniter
+# Optional fast jump for valid expressions; the bounded search is the fallback.
+# `croniter` is not a declared dependency, so import it lazily and type the
+# alias as an optional callable instead of silencing pyright with ignores.
+_CroniterType = Callable[..., Any] | None
+_croniter: _CroniterType
+try:
+    from croniter import croniter as _croniter_impl  # type: ignore[import-not-found]
+
+    _croniter = _croniter_impl
 except ImportError:  # pragma: no cover - not a declared dependency in this image
     _croniter = None
 

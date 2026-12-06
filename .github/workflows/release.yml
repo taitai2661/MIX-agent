@@ -43,6 +43,12 @@ jobs:
         target: [init, app, execution, browser-runner, browser-provisioner, mcp, mcp-runtime, egress]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # All eight stages derive from the pinned official node/python
+      # bookworm-slim bases, which publish linux/arm64 manifests. Emulate only
+      # arm64; amd64 runs natively. Digests/tags stay single multi-arch refs.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: linux/arm64
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -54,12 +60,25 @@ jobs:
           context: .
           file: deploy/docker/Dockerfile
           target: ${{ matrix.target }}
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ghcr.io/taitai2661/mix-agent-${{ matrix.target }}:${{ github.ref_name }}
           labels: |
             org.opencontainers.image.source=https://github.com/taitai2661/MIX-agent
             org.opencontainers.image.version=${{ github.ref_name }}
+      # Scan the exact multi-arch ref consumers pull, not a local cache key.
+      # Changes with a fix at HIGH/CRITICAL block publication; advisories with
+      # no available patch are ignored so a distro backlog cannot stall a
+      # release indefinitely. No extra credentials: docker/login-action above
+      # gives Trivy the GITHUB_TOKEN-based GHCR credentials.
+      - name: Scan the pushed image for HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/taitai2661/mix-agent-${{ matrix.target }}:${{ github.ref_name }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
 
   zimaos-store:
     needs: images

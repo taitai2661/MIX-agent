@@ -1,39 +1,13 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useState } from "react";
-import {
-  Activity,
-  Check,
-  CircleAlert,
-  Download,
-  Folder,
-  FolderTree,
-  Gauge,
-  GitCompareArrows,
-  Globe,
-  Keyboard,
-  PanelLeft,
-  PanelRight,
-  Search,
-  ShieldAlert,
-} from "lucide-react";
-import { useUi, type View } from "./lib/ui";
+import { useUi } from "./lib/ui";
 import { canFullView } from "./lib/panelTabs";
 import { cn } from "./lib/cn";
-import { t, tf, useLanguage } from "./lib/i18n";
-import { chord, detectPlatformFromUa } from "./lib/platform";
+import { t, useLanguage } from "./lib/i18n";
+import { detectPlatformFromUa } from "./lib/platform";
 import { normalizeTheme, storedTheme } from "./lib/theme";
-import {
-  useConversation,
-  useGitStatus,
-  useProjects,
-  usePendingApprovals,
-} from "./lib/queries";
-import { useHealth } from "./lib/health";
+import { useConversation, useGitStatus, useProjects } from "./lib/queries";
 import { useSettingsAutosave, useSettingsForm } from "./lib/settings";
-import {
-  useUpdateBootstrap,
-  useUpdateCheck,
-  useUpdateStore,
-} from "./lib/updates";
+import { useUpdateBootstrap } from "./lib/updates";
 import { markOnce } from "./lib/perf";
 
 // The chat pane itself is split as well: the shell (sidebar, title bar,
@@ -77,13 +51,15 @@ const ApprovalDrawer = lazy(() =>
 );
 import { Sidebar } from "./features/shell/Sidebar";
 import { RightPanel } from "./features/shell/RightPanel";
+import { PanelTabStrip } from "./features/shell/PanelTabStrip";
+import { Titlebar, VIEW_TITLES } from "./features/shell/Titlebar";
 const CommandPalette = lazy(() =>
   import("./features/shell/CommandPalette").then((m) => ({
     default: m.CommandPalette,
   })),
 );
 import { HealthBanner } from "./features/shell/HealthBanner";
-import { ActiveRunsIndicator } from "./features/shell/ActiveRunsIndicator";
+import { SandboxBanner } from "./features/shell/SandboxBanner";
 import { QuitGuard } from "./features/shell/QuitGuard";
 import { RecoveryBanner } from "./features/shell/RecoveryBanner";
 const ShortcutHelp = lazy(() =>
@@ -91,8 +67,6 @@ const ShortcutHelp = lazy(() =>
     default: m.ShortcutHelp,
   })),
 );
-import { SurfaceSwitcher } from "./features/shell/SurfaceSwitcher";
-import { WindowControls } from "./features/shell/WindowControls";
 import { usePanelCap } from "./features/shell/usePanelCap";
 const Onboarding = lazy(() =>
   import("./features/onboarding/Onboarding").then((m) => ({
@@ -105,19 +79,8 @@ import {
   useNewThread,
   useShellEvents,
 } from "./features/shell/useShellEvents";
-import { Button } from "./components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "./components/ui/dropdown-menu";
-import { Kbd } from "./components/layout";
 import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
 import { Spinner } from "./components/ui/spinner";
-import { StatusDot } from "./components/ui/status";
 import { Toaster } from "./components/ui/toast";
 
 /** Fallback while a code-split pane loads (see the `lazy` imports above). */
@@ -133,138 +96,6 @@ function PaneFallback() {
   );
 }
 
-const VIEW_TITLES: Record<View, string> = {
-  chat: "チャット",
-  agents: "エージェント設定",
-  projects: "プロジェクト",
-  schedules: "スケジュール",
-  settings: "設定",
-};
-
-function StatusMenu({ autoCheck }: { autoCheck: boolean }) {
-  const openSettings = useUi((s) => s.openSettings);
-  const setShortcutsOpen = useUi((s) => s.setShortcutsOpen);
-  const health = useHealth();
-  const check = useUpdateCheck(autoCheck);
-  const pending = useUpdateStore((s) => s.pending);
-  const phase = useUpdateStore((s) => s.phase);
-  const update = check.data;
-  const state = health.isError
-    ? "error"
-    : health.data?.status === "ok"
-      ? "ok"
-      : "unknown";
-  const label =
-    state === "ok"
-      ? t("正常")
-      : state === "error"
-        ? t("接続エラー")
-        : t("確認中");
-  const updateLabel = pending
-    ? tf("v{version} を適用待ち", { version: pending.version })
-    : phase === "downloading"
-      ? t("更新をダウンロード中…")
-      : update
-        ? tf("v{version} が利用可能です", { version: update.version })
-        : "";
-  const hasUpdate = updateLabel.length > 0;
-  const summary = hasUpdate
-    ? `${t("ヘルス")}: ${label} · ${updateLabel}`
-    : `${t("ヘルス")}: ${label}`;
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="relative"
-          title={summary}
-          aria-label={summary}
-        >
-          <StatusDot
-            tone={
-              state === "ok"
-                ? "success"
-                : state === "error"
-                  ? "danger"
-                  : "warning"
-            }
-            label={`${t("ヘルス")}: ${label}`}
-            className="px-1"
-          />
-          {hasUpdate && (
-            <span
-              aria-hidden="true"
-              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-brand"
-            />
-          )}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
-        <DropdownMenuLabel>{t("ステータス")}</DropdownMenuLabel>
-        <div className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-fg">
-          <StatusDot
-            tone={
-              state === "ok"
-                ? "success"
-                : state === "error"
-                  ? "danger"
-                  : "warning"
-            }
-            label=""
-          />
-          <span className="flex-1">
-            {t("ヘルス")}: {label}
-          </span>
-        </div>
-        <DropdownMenuItem onSelect={() => openSettings("diagnostics")}>
-          <ShieldAlert size={13} className="text-muted" aria-hidden="true" />
-          <span className="flex-1">{t("診断を開く")}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>
-          <Keyboard size={13} className="text-muted" aria-hidden="true" />
-          <span className="flex-1">{t("ショートカット一覧")}</span>
-        </DropdownMenuItem>
-        {hasUpdate && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => openSettings("updates")}>
-              <Download size={13} className="text-brand" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">{updateLabel}</span>
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** Header chip that makes a blocked run visible from any view. */
-function ApprovalIndicator() {
-  const approvalsOpen = useUi((s) => s.approvalsOpen);
-  const setApprovalsOpen = useUi((s) => s.setApprovalsOpen);
-  const approvals = usePendingApprovals();
-  const count = approvals.data?.length ?? 0;
-  if (!count) return null;
-  const label = tf("承認待ちが{count}件あります", { count });
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      onClick={() => setApprovalsOpen(!approvalsOpen)}
-      title={label}
-      aria-label={label}
-      aria-pressed={approvalsOpen}
-      className="gap-1 border border-warning/40 bg-warning-soft text-warning hover:bg-warning/20"
-    >
-      <ShieldAlert size={14} aria-hidden="true" />
-      <span className="tabular-nums">{count}</span>
-      <span className="hidden sm:inline">{t("承認待ち")}</span>
-    </Button>
-  );
-}
-
 export function App() {
   // `t()` is a module-level lookup; subscribing here re-renders the whole tree
   // when the user changes the display language in Settings (previously only
@@ -272,17 +103,10 @@ export function App() {
   useLanguage();
   const view = useUi((s) => s.view);
   const setView = useUi((s) => s.setView);
-  const sidebarOpen = useUi((s) => s.sidebarOpen);
-  const toggleSidebar = useUi((s) => s.toggleSidebar);
   const rightPanel = useUi((s) => s.rightPanel);
-  const setRightPanel = useUi((s) => s.setRightPanel);
-  const openBrowserPanel = useUi((s) => s.openBrowserPanel);
-  const dismissBrowserPanel = useUi((s) => s.dismissBrowserPanel);
   const sidePanelMode = useUi((s) => s.sidePanelMode);
   const setSidePanelMode = useUi((s) => s.setSidePanelMode);
   const fileTreeOpen = useUi((s) => s.fileTreeOpen);
-  const toggleFileTree = useUi((s) => s.toggleFileTree);
-  const setPaletteOpen = useUi((s) => s.setPaletteOpen);
   const openSettings = useUi((s) => s.openSettings);
   const setTheme = useUi((s) => s.setTheme);
   const setLocale = useUi((s) => s.setLocale);
@@ -452,252 +276,17 @@ export function App() {
       >
         {t("メインコンテンツへ移動")}
       </a>
-      <header
-        className="app-titlebar relative z-20 flex h-titlebar shrink-0 items-center gap-1.5 border-b border-line bg-bg/85 px-3 backdrop-blur-md"
-        data-tauri-drag-region="deep"
-      >
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={toggleSidebar}
-          title={`${t("サイドバーの表示切り替え")} · ${chord("Mod", "B")}`}
-          aria-label={t("サイドバーの表示切り替え")}
-          aria-pressed={sidebarOpen}
-        >
-          <PanelLeft size={16} className={sidebarOpen ? "" : "rotate-180"} />
-        </Button>
-        <SurfaceSwitcher />
-        <span className="mx-0.5 h-4 w-px shrink-0 bg-line" aria-hidden="true" />
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-fg">
-          {view === "chat"
-            ? (threadTitle ??
-              (agentSurface ? t("コーディング") : t("チャット")))
-            : t(VIEW_TITLES[view])}
-          {view === "chat" &&
-            agentSurface &&
-            (activeProject ? (
-              <button
-                type="button"
-                onClick={() => setView("projects")}
-                className="ms-2 hidden max-w-48 truncate align-middle text-xs font-normal text-faint hover:text-fg hover:bg-hover px-1.5 py-0.5 rounded-md transition-colors sm:inline-flex items-center gap-1"
-                title={`${t("プロジェクトを変更")}: ${activeProject.rootPath ?? activeProject.name}`}
-              >
-                <span className="text-line">·</span>
-                <Folder size={11} className="text-muted shrink-0" />
-                <span className="truncate">{activeProject.name}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setView("projects")}
-                className="ms-2 hidden truncate align-middle text-2xs font-normal text-warning hover:text-warning/80 hover:bg-warning-soft px-1.5 py-0.5 rounded-md border border-warning/30 transition-colors sm:inline-flex items-center gap-1"
-                title={t("プロジェクトを選択")}
-              >
-                <span className="text-line">·</span>
-                <span>{t("プロジェクト未選択")}</span>
-              </button>
-            ))}
-        </h1>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            aria-label={t("スレッド・メッセージ・コマンドを検索…")}
-            aria-keyshortcuts="meta+k ctrl+k"
-            title={`${t("コマンドパレット")} · ${chord("Mod", "K")}`}
-            className={
-              "flex h-7 min-w-7 items-center gap-2 rounded-lg border border-line bg-surface px-2 " +
-              "text-xs text-faint shadow-xs transition-colors duration-100 hover:border-line-strong hover:text-muted " +
-              "md:min-w-44 md:px-2.5"
-            }
-          >
-            <Search size={13} aria-hidden="true" />
-            <span className="hidden flex-1 text-start md:inline">
-              {t("検索")}
-            </span>
-            <Kbd className="hidden md:inline-flex">{chord("Mod", "K")}</Kbd>
-          </button>
-
-          <ActiveRunsIndicator />
-          <StatusMenu autoCheck={settings.data?.auto_check_updates === true} />
-          <ApprovalIndicator />
-
-          {view === "chat" && (
-            <div className="flex items-center gap-1 border-s border-line ps-1.5">
-              {agentSurface && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={toggleFileTree}
-                  title={`${t("ファイルツリー")} · ${chord("Mod", "Shift", "E")}`}
-                  aria-label={t("ファイルツリー")}
-                  aria-pressed={fileTreeOpen}
-                >
-                  <FolderTree size={16} />
-                </Button>
-              )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="relative"
-                    title={t("表示パネル")}
-                    aria-label={t("表示パネル")}
-                  >
-                    <PanelRight size={16} />
-                    {agentSurface && changedFiles > 0 && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute -top-0.5 -right-0.5 grid min-w-3.5 place-items-center rounded-full bg-brand px-0.5 font-mono text-3xs leading-none text-on-solid"
-                      >
-                        {changedFiles > 99 ? "99+" : changedFiles}
-                      </span>
-                    )}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-52">
-                  <DropdownMenuLabel>{t("表示パネル")}</DropdownMenuLabel>
-                  {agentSurface && (
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        setRightPanel(
-                          rightPanel === "changes" ? "none" : "changes",
-                        )
-                      }
-                    >
-                      <GitCompareArrows
-                        size={13}
-                        className="text-muted"
-                        aria-hidden="true"
-                      />
-                      <span className="flex-1">{t("変更")}</span>
-                      {changedFiles > 0 && (
-                        <span className="font-mono text-2xs text-faint">
-                          {changedFiles > 99 ? "99+" : changedFiles}
-                        </span>
-                      )}
-                      {rightPanel === "changes" && (
-                        <Check
-                          size={13}
-                          className="text-brand"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </DropdownMenuItem>
-                  )}
-                  {agentSurface && (
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        setRightPanel(
-                          rightPanel === "problems" ? "none" : "problems",
-                        )
-                      }
-                    >
-                      <CircleAlert
-                        size={13}
-                        className="text-muted"
-                        aria-hidden="true"
-                      />
-                      <span className="flex-1">{t("問題")}</span>
-                      {rightPanel === "problems" && (
-                        <Check
-                          size={13}
-                          className="text-brand"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      setRightPanel(rightPanel === "usage" ? "none" : "usage")
-                    }
-                  >
-                    <Gauge
-                      size={13}
-                      className="text-muted"
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1">{t("使用状況")}</span>
-                    {rightPanel === "usage" && (
-                      <Check
-                        size={13}
-                        className="text-brand"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </DropdownMenuItem>
-                  {agentSurface && (
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        rightPanel === "browser"
-                          ? dismissBrowserPanel()
-                          : openBrowserPanel("user")
-                      }
-                    >
-                      <Globe
-                        size={13}
-                        className="text-muted"
-                        aria-hidden="true"
-                      />
-                      <span className="flex-1">{t("ブラウザ")}</span>
-                      {rightPanel === "browser" && (
-                        <Check
-                          size={13}
-                          className="text-brand"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      setRightPanel(
-                        rightPanel === "activity" ? "none" : "activity",
-                      )
-                    }
-                  >
-                    <Activity
-                      size={13}
-                      className="text-muted"
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1">{t("アクティビティ")}</span>
-                    {rightPanel === "activity" && (
-                      <Check
-                        size={13}
-                        className="text-brand"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </DropdownMenuItem>
-                  {rightPanel !== "none" &&
-                    rightPanel !== "changes" &&
-                    rightPanel !== "usage" &&
-                    rightPanel !== "activity" &&
-                    rightPanel !== "browser" && (
-                      <DropdownMenuItem onSelect={() => setRightPanel("none")}>
-                        <PanelRight
-                          size={13}
-                          className="text-muted"
-                          aria-hidden="true"
-                        />
-                        <span className="flex-1">
-                          {t("サイドパネルを閉じる")}
-                        </span>
-                      </DropdownMenuItem>
-                    )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          )}
-          <WindowControls />
-        </div>
-      </header>
+      <Titlebar
+        autoCheck={settings.data?.auto_check_updates === true}
+        threadTitle={threadTitle}
+        agentSurface={agentSurface}
+        activeProject={activeProject}
+        changedFiles={changedFiles}
+      />
+      <PanelTabStrip changedFiles={changedFiles} />
 
       <HealthBanner />
+      <SandboxBanner />
       <RecoveryBanner />
       <QuitGuard />
 
@@ -708,7 +297,8 @@ export function App() {
           tabIndex={-1}
           aria-label={
             view === "chat"
-              ? (threadTitle ?? t("チャット"))
+              ? (threadTitle ??
+                (agentSurface ? t("エージェント") : t("チャット")))
               : t(VIEW_TITLES[view])
           }
           className={cn(

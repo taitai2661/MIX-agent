@@ -6,15 +6,25 @@
 /// turn. The Tauri API surface is mocked; the real react-query cache, ui
 /// store and run store drive the flow.
 
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setLanguage } from "@/lib/i18n";
 import { useUi } from "@/lib/ui";
 import { useRunEvents } from "@/lib/runStore";
+import { createTimeline } from "@/lib/runEvents";
 import { api } from "@/lib/api";
-import type { MessageView } from "@/lib/types";
+import { DEFAULT_SETTINGS, SETTINGS_QUERY_KEY } from "@/lib/settings";
+import type { MessageView, SettingsView } from "@/lib/types";
 import { ChatPane } from "./ChatPane";
 
 vi.mock("@/lib/api", () => ({
@@ -37,6 +47,7 @@ vi.mock("@/lib/api", () => ({
     editMessage: vi.fn(),
     cancelRun: vi.fn(),
     deleteConversation: vi.fn(),
+    getSettings: vi.fn(),
   },
 }));
 
@@ -93,15 +104,32 @@ function runView(id: string, error: string | null = null) {
   };
 }
 
-function renderPane() {
+async function renderPane(
+  overrides: Partial<SettingsView> = {},
+  seedSettings = true,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={client}>
-      <ChatPane />
-    </QueryClientProvider>,
-  );
+  // Seed the shared settings cache so other consumers of the row see a
+  // resolved value. Pass `seedSettings: false` to observe the loading state.
+  if (seedSettings) {
+    client.setQueryData(SETTINGS_QUERY_KEY, {
+      ...DEFAULT_SETTINGS,
+      ...overrides,
+    });
+  }
+  let result!: ReturnType<typeof render>;
+  // Queries resolve on microtasks after mount; flushing them inside `act`
+  // keeps React's async updates out of the test runner's stderr.
+  await act(async () => {
+    result = render(
+      <QueryClientProvider client={client}>
+        <ChatPane />
+      </QueryClientProvider>,
+    );
+  });
+  return { ...result, client };
 }
 
 // jsdom reports en-US; pin the language so the labels are deterministic.
@@ -110,28 +138,40 @@ beforeAll(() => setLanguage("ja"));
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
-  useUi.setState({
-    conversationId: "conv-1",
-    modelId: "auto",
-    mode: "chat",
-    surface: "chat",
-    activeProjectId: null,
-    newThreadDraft: false,
+  // Store writes notify mounted components from the previous test. Wrap them
+  // so the reset cannot produce act(...) warnings in the next test.
+  act(() => {
+    useUi.setState({
+      conversationId: "conv-1",
+      modelId: "auto",
+      mode: "chat",
+      surface: "chat",
+      activeProjectId: null,
+      newThreadDraft: false,
+    });
+    useRunEvents.getState().clear();
   });
-  useRunEvents.getState().clear();
   mocked.listMessages.mockResolvedValue([]);
   mocked.listRuns.mockResolvedValue([]);
   mocked.latestConversation.mockResolvedValue(null);
   mocked.listModels.mockResolvedValue([]);
   mocked.listProviders.mockResolvedValue([]);
   mocked.listProjects.mockResolvedValue([]);
+  mocked.getSettings.mockResolvedValue(DEFAULT_SETTINGS);
+});
+
+afterEach(() => {
+  act(() => useRunEvents.getState().clear());
+  // The loading-state test installs a never-resolving implementation; restore
+  // it so the order in which these tests run cannot affect the next one.
+  mocked.getSettings.mockResolvedValue(DEFAULT_SETTINGS);
 });
 
 describe("ChatPane send/edit/retry", () => {
   it("sends the composer draft through sendMessage and adopts the run", async () => {
     mocked.sendMessage.mockResolvedValue({ run_id: "run-1" });
     const user = userEvent.setup();
-    renderPane();
+    await renderPane();
 
     const box = await screen.findByPlaceholderText("MIX-agent に話しかける…");
     await user.type(box, "こんにちは{Enter}");
@@ -155,7 +195,7 @@ describe("ChatPane send/edit/retry", () => {
     ]);
     mocked.editMessage.mockResolvedValue({ run_id: "run-2" });
     const user = userEvent.setup();
-    renderPane();
+    await renderPane();
 
     await user.click(
       await screen.findByRole("button", { name: "メッセージを編集" }),
@@ -181,7 +221,7 @@ describe("ChatPane send/edit/retry", () => {
       .mockRejectedValueOnce(new Error("provider exploded"))
       .mockResolvedValueOnce({ run_id: "run-2" });
     const user = userEvent.setup();
-    renderPane();
+    await renderPane();
 
     const box = await screen.findByPlaceholderText("MIX-agent に話しかける…");
     await user.type(box, "送り直す{Enter}");
@@ -207,7 +247,7 @@ describe("ChatPane send/edit/retry", () => {
     mocked.listRuns.mockResolvedValue([runView("run-9", "provider exploded")]);
     mocked.editMessage.mockResolvedValue({ run_id: "run-10" });
     const user = userEvent.setup();
-    renderPane();
+    await renderPane();
 
     // The orphan run error renders under the user turn that started it.
     const retry = await screen.findByRole("button", { name: "再試行" });
@@ -227,7 +267,7 @@ describe("ChatPane send/edit/retry", () => {
     );
     mocked.sendMessage.mockResolvedValue({ run_id: "run-new" });
     const user = userEvent.setup();
-    renderPane();
+    await renderPane();
 
     // New chat opens a blank draft. The pane must not immediately adopt the
     // newest existing thread, or the next message would be appended there.
@@ -254,7 +294,7 @@ describe("ChatPane send/edit/retry", () => {
 
   it("shows the empty state instead of a skeleton for a new chat", async () => {
     mocked.latestConversation.mockResolvedValue(conversationSummary("conv-1"));
-    const { container } = renderPane();
+    const { container } = await renderPane();
 
     await screen.findByPlaceholderText("MIX-agent に話しかける…");
     act(() => useUi.getState().startNewThread());
@@ -275,7 +315,7 @@ describe("ChatPane send/edit/retry", () => {
     );
     mocked.sendMessage.mockRejectedValue(new Error("provider exploded"));
     const user = userEvent.setup();
-    renderPane();
+    await renderPane();
 
     act(() => useUi.getState().startNewThread());
     await waitFor(() => expect(useUi.getState().newThreadDraft).toBe(true));
@@ -290,5 +330,47 @@ describe("ChatPane send/edit/retry", () => {
     // would adopt `conv-1`, making the retry jump to an unrelated thread.
     expect(useUi.getState().newThreadDraft).toBe(true);
     expect(useUi.getState().conversationId).toBeNull();
+  });
+});
+
+describe("ChatPane approval surface", () => {
+  function setWaitingApproval() {
+    const timeline = createTimeline("run-1");
+    Object.assign(timeline, {
+      status: "waiting_approval",
+      approval: {
+        approvalId: "approval-1",
+        toolCallId: "tool-1",
+        name: "terminal",
+        arguments: {},
+      },
+    });
+    act(() => {
+      useRunEvents.setState({
+        liveRunId: "run-1",
+        conversationId: "conv-1",
+        byConversation: { "conv-1": { runId: "run-1", timeline } },
+      });
+    });
+  }
+
+  it("offers one approval entry in the status bar alongside the in-flow card", async () => {
+    setWaitingApproval();
+    await renderPane();
+    expect(
+      await screen.findByRole("button", { name: "承認一覧を開く" }),
+    ).toBeInTheDocument();
+    // The card stays for context and for dangerous-command acknowledgement,
+    // but it is not a second entry point.
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("shows the status-bar action without waiting on the settings row", async () => {
+    setWaitingApproval();
+    await renderPane({}, false);
+    expect(
+      await screen.findByRole("button", { name: "承認一覧を開く" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 });

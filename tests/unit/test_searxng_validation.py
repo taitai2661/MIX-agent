@@ -1,5 +1,4 @@
 import pytest
-
 from mix_agent.api.helpers.searxng import validate_searxng_url
 
 

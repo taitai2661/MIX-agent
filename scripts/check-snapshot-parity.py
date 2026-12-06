@@ -13,9 +13,9 @@ Usage: ``python3 scripts/check-snapshot-parity.py``
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _contract import ROOT
+
 DOCKERFILE = ROOT / "deploy/docker/Dockerfile"
 CANONICAL = "packages/tool_contracts/snapshots.py"
 REQUIRED_COPY = f"COPY {CANONICAL} /app/snapshots.py"

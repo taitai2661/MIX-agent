@@ -3,10 +3,9 @@
 
 from pathlib import Path
 
+from _contract import ROOT
 from PIL import Image, ImageDraw
 
-
-ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "apps/web/public"
 DESKTOP = ROOT / "apps/desktop/app/icons"
 SCALE = 4

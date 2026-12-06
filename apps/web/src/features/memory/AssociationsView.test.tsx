@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { AssociationList, type AssociationEdge } from "./AssociationsView";
+
+beforeEach(() => setLanguage("ja"));
 
 const OLD = "11111111-2222-3333-4444-555555555555";
 const NEW = "aaaaaaa1-bbbb-cccc-dddd-eeeeeeeeeeee";

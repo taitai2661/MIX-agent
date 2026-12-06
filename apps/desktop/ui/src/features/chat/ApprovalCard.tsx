@@ -189,7 +189,9 @@ export const ApprovalCard = memo(function ApprovalCard({
               title={t("承認の期限を延長します")}
             >
               <Clock3 size={12} aria-hidden="true" />
-              {t("+5分")}
+              {/* The menu offers 5/15/60 minutes; naming the trigger "+5分"
+                  promised a fixed duration the button does not apply. */}
+              {t("期限を延長")}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -209,7 +211,7 @@ export const ApprovalCard = memo(function ApprovalCard({
           disabled={busy || !approval.approvalId || expired}
           onClick={() => void decide(false, false)}
         >
-          {t("拒否")}
+          {t("許可しない")}
         </Button>
         {!dangerous && (
           <>

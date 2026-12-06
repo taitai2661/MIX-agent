@@ -5,14 +5,12 @@ import hashlib
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from starlette.concurrency import run_in_threadpool
-
 from mix_agent import config
 from mix_agent.api.common import audit, context, own, public
 from mix_agent.api.message_context import (
     _build_history_payload,
+)
+from mix_agent.api.message_context import (
     _model_window_info as _model_window_info,  # re-exported for api.routes
 )
 from mix_agent.api.message_idempotency import find_existing_run
@@ -43,6 +41,9 @@ from mix_agent.routing import effective_capabilities, select_auto_model
 from mix_agent.runs.engine import launch
 from mix_agent.runs.state import NON_TERMINAL_STATES
 from mix_agent.storage.cleanup import _doomed_messages
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 
 router = APIRouter(prefix="/api/v1")
 
@@ -88,6 +89,15 @@ async def _create_message_run(
     if body.research_mode and mode != "agent":
         raise HTTPException(422, "調査モードはAgentモードで実行してください")
     agent = own(db, Agent, requested_agent_id, s.owner_id).data if requested_agent_id else {}
+    # Per-message thinking depth wins over the assistant preset for this run.
+    if getattr(body, "reasoning_effort", None):
+        agent = {
+            **agent,
+            "model_settings": {
+                **agent.get("model_settings", {}),
+                "reasoning_effort": body.reasoning_effort,
+            },
+        }
     artifacts = [own(db, Artifact, artifact_id, s.owner_id) for artifact_id in body.artifact_ids]
     artifact_mimes = [artifact.data["mime"] for artifact in artifacts]
     tool_ids = resolve_tool_ids(agent, requested_agent_id, mode, temporary_mode, body, settings)
@@ -125,7 +135,11 @@ async def _create_message_run(
         allowed_ids = settings.data.get("auto_model_ids", [])
         if not allowed_ids:
             raise HTTPException(422, "Autoで使用可能なモデルを設定してください")
-        task_content = body.content + ("\n" + agent.get("system_prompt", "") if mode == "agent" else "")
+        # The task is the user's request.  The agent's system prompt is part of
+        # the token budget, but not part of the task: concatenating it here made
+        # every Agent run look like coding because the prompt mentions tools/code.
+        task_content = body.content
+        system_text = agent.get("system_prompt", "") if mode == "agent" else ""
         # Confirm unknown Tool Calling support before Auto filters candidates, so
         # a capable model is not excluded just because it was never checked.
         if tools_required:
@@ -150,6 +164,9 @@ async def _create_message_run(
             request_key,
             sum(a.data.get("size", 0) for a in artifacts),
             priority=settings.data.get("auto_priority", "balanced"),
+            request_kind="initial",
+            intent_text=body.content,
+            system_text=system_text,
         )
         if not model:
             raise HTTPException(422, auto_selection["reason"])
@@ -204,7 +221,8 @@ async def _create_message_run(
     auto_routing = (
         {
             "allowed_ids": allowed_ids,
-            "content": body.content + ("\n" + agent.get("system_prompt", "") if mode == "agent" else ""),
+            "content": body.content,
+            "system_text": agent.get("system_prompt", "") if mode == "agent" else "",
             "mode": mode,
             "artifact_mimes": artifact_mimes,
             "tools_required": tools_required,

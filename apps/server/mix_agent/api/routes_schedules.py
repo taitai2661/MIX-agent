@@ -1,12 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-
 from mix_agent.api.common import (
     audit,
     context,
     own,
     public,
 )
+from mix_agent.api.helpers.scheduling import enqueue_scheduled_run
 from mix_agent.api.schemas import (
     ScheduledJobInput,
 )
@@ -19,8 +18,7 @@ from mix_agent.db.models import (
     now,
 )
 from mix_agent.runs.engine import launch
-
-from mix_agent.api.helpers.scheduling import enqueue_scheduled_run
+from sqlalchemy import select
 
 router = APIRouter(prefix="/api/v1")
 

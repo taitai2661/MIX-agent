@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Cloud, MonitorCog, Plug } from "lucide-react";
+import { Cloud, ExternalLink, MonitorCog, Plug } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { t, tf } from "@/lib/i18n";
+import { useApplySettings } from "@/lib/settings";
 import {
   MODELS_QUERY_KEY,
   PROVIDERS_QUERY_KEY,
@@ -19,7 +20,12 @@ import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { Segmented, SegmentedOption } from "@/components/ui/segmented";
 import { Spinner } from "@/components/ui/spinner";
+import type { SettingsView } from "@/lib/types";
 import { LocalRuntimeScan } from "@/features/providers/LocalRuntimeScan";
+import {
+  ChatGptLoginCard,
+  type ChatGptLogin,
+} from "@/features/providers/ChatGptPanel";
 
 /**
  * Step 1: connect a model provider.
@@ -92,6 +98,7 @@ function StepProviderLocal({ onDone }: { onDone: () => void }) {
  * and it is the only thing that makes a freshly added provider usable. */
 function StepProviderCloud({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
+  const applySettings = useApplySettings();
   const presets = useProviderPresets();
   const providers = useProviders();
   const models = useModels();
@@ -150,6 +157,10 @@ function StepProviderCloud({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="flex flex-col gap-3">
+      {/* A subscription login is a credential-free path into the cloud route,
+          so it leads the form instead of hiding in Settings. */}
+      <StepProviderChatGpt applySettings={applySettings} onDone={onDone} />
+
       <Alert tone="info">
         {t(
           "API キーのマスター鍵は OS の資格情報ストレージ（macOS Keychain / Windows Credential Manager）に保存され、API キー本体は AES-256-GCM で暗号化してローカルに保存されます。設定画面には表示されません。",
@@ -244,6 +255,104 @@ function StepProviderCloud({ onDone }: { onDone: () => void }) {
         )}
       </Row>
 
+      {error && <ErrorBox error={error} />}
+    </div>
+  );
+}
+
+/**
+ * Credential-free cloud route: enable the (unofficial) ChatGPT integration,
+ * create its provider and run the device-code login right here in the wizard.
+ * The card is deliberately shown above the API-key form so someone with a
+ * subscription never has to find Settings first.
+ */
+function StepProviderChatGpt({
+  applySettings,
+  onDone,
+}: {
+  applySettings: (patch: Partial<SettingsView>) => Promise<void>;
+  onDone: () => void;
+}) {
+  const [login, setLogin] = useState<ChatGptLogin | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const start = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await applySettings({ chatgpt_enabled: true });
+      const provider = await api.chatgptEnsure();
+      const started = await api.chatgptDeviceStart(provider.id);
+      setLogin({ ...started, providerId: provider.id, status: "pending" });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const complete = async () => {
+    const current = login;
+    setLogin(null);
+    if (!current) return;
+    try {
+      await api.connectProvider(current.providerId);
+      onDone();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  const cancel = () => {
+    const current = login;
+    setLogin(null);
+    if (current) {
+      void api.chatgptDeviceCancel(current.login_id).catch(() => undefined);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-start gap-2.5 rounded-xl border border-line bg-surface p-3.5">
+        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
+          <ExternalLink size={13} aria-hidden="true" />
+        </span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-xs font-medium text-fg">
+            {t("ChatGPT ログイン（非公式）")}
+          </span>
+          <span className="text-2xs leading-5 text-muted">
+            {t(
+              "API キーなしでログインできます。ブラウザでワンタイムコードを入力します。",
+            )}
+          </span>
+        </div>
+      </div>
+      {!login && (
+        <Row>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => void start()}
+          >
+            {busy ? <Spinner size={12} /> : <ExternalLink size={12} />}
+            {t("ChatGPT でログイン")}
+          </Button>
+        </Row>
+      )}
+      {login && (
+        <ChatGptLoginCard
+          login={login}
+          onComplete={() => void complete()}
+          onFailed={(message) => {
+            setError(message);
+            setLogin(null);
+          }}
+          onCancel={cancel}
+        />
+      )}
       {error && <ErrorBox error={error} />}
     </div>
   );

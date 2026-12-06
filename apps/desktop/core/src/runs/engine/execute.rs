@@ -2,6 +2,13 @@ use super::execute_turn::TurnResult;
 use super::helpers::*;
 use super::*;
 
+/// Bounded retries for a pinned model on a transient provider failure.
+///
+/// Docker allows four; three keeps a dead provider from turning one step into
+/// a long stall while still riding out a momentary 429/503. Auto runs retry via
+/// their fallback chain instead, so this only applies when no fallback is left.
+const MAX_PINNED_RETRIES: u32 = 3;
+
 impl RunEngine {
     pub async fn execute(self: &Arc<Self>, mut request: RunRequest) -> anyhow::Result<RunOutcome> {
         let run_id = request.run_id;
@@ -31,6 +38,9 @@ impl RunEngine {
             budget = Budget::from_json_with_base(&stored, base);
         }
 
+        // Resolved by the app layer (which owns the Keychain) and cached for
+        // this run. `None` leaves every recall on the lexical path.
+        let embedding = self.embedding_for(run_id).await;
         let mut messages: Vec<Message> = request
             .resume_from
             .as_ref()
@@ -53,8 +63,12 @@ impl RunEngine {
             // is that this exchange leaves no trace, and a memory written from
             // it would do exactly the opposite.
             if !request.temporary {
-                match crate::retrieval::retrieve_all(self.storage.as_ref(), &request.user_message)
-                    .await
+                match crate::retrieval::retrieve_all_with_source(
+                    self.storage.as_ref(),
+                    &request.user_message,
+                    embedding.as_ref(),
+                )
+                .await
                 {
                     Ok(block) => {
                         // A skipped unindexed full scan is not the same as an
@@ -150,6 +164,9 @@ impl RunEngine {
         // `stagnation.observe`, so the ProviderUnstable branch never saw a
         // signal. Carry the count into the *next* observed turn instead.
         let mut pending_provider_errors: u32 = 0;
+        // Turn-level retries spent on transient provider failures, bounded per
+        // Run so a permanently failing endpoint cannot multiply every step.
+        let mut provider_retries: u32 = 0;
         // How many extra turns the agent has been given to verify an
         // unconfirmed destructive call. Bounded so a model that never reads
         // anything back cannot loop forever.
@@ -165,7 +182,7 @@ impl RunEngine {
         // Last checklist emitted, so the UI only gets an event when it changes.
         let mut last_todos: Vec<mixd_tools::todo::TodoItem> = Vec::new();
         let mut summary = crate::context::TieredSummary::new();
-        let task_state = crate::context::TaskState {
+        let mut task_state = crate::context::TaskState {
             goal: request
                 .user_message
                 .chars()
@@ -173,6 +190,51 @@ impl RunEngine {
                 .collect(),
             ..Default::default()
         };
+        // A resumed run rehydrates the in-memory layers that cannot live in the
+        // request. Request-level settings (generation params, Auto candidates,
+        // tier models) were already restored by `resume_run`.
+        if let Some(state) = self.restored_checkpoint(run_id).await {
+            verification.restore_from(
+                state.verification.outstanding.clone().into_iter().collect(),
+                state.verification.confirmed.clone(),
+                state.verification.root.clone(),
+                state.verification.last_reason.clone(),
+                state.verification.verify_command.clone(),
+                state.verification.unverified.clone(),
+                crate::runs::verification::VerificationLedger::parse_provenance(
+                    state.verification.verified_by.as_deref(),
+                ),
+            );
+            stagnation.restore(
+                state.stagnation.window.clone(),
+                state.stagnation.seen_reads.clone(),
+            );
+            let restored_todos: Vec<mixd_tools::todo::TodoItem> = state
+                .todos
+                .iter()
+                .map(|item| mixd_tools::todo::TodoItem {
+                    id: item.id,
+                    content: item.content.clone(),
+                    status: match item.status.as_str() {
+                        "in_progress" => mixd_tools::todo::TodoStatus::InProgress,
+                        "completed" => mixd_tools::todo::TodoStatus::Completed,
+                        _ => mixd_tools::todo::TodoStatus::Pending,
+                    },
+                })
+                .collect();
+            self.tools
+                .read()
+                .await
+                .todos
+                .restore(run_id, restored_todos)
+                .await;
+            pending_provider_errors = state.counters.pending_provider_errors;
+            unverified_repair_turns = state.counters.unverified_repair_turns;
+            auto_verified = state.counters.auto_verified;
+            plan_approved = state.counters.plan_approved;
+            summary = state.tier.summary.clone();
+            task_state = state.tier.task_state.clone();
+        }
         // The skill catalogue belongs in the system prompt, not in the history:
         // it is the same on every turn and the adapters cache it there.
         //
@@ -326,9 +388,20 @@ impl RunEngine {
                 budget.token_pressure(),
                 request.monthly_pressure,
             );
+            let latest_user = request
+                .history
+                .iter()
+                .rev()
+                .find(|message| message.role == "user" && !message.content.trim().is_empty())
+                .map(|message| message.content.as_str())
+                .unwrap_or(request.user_message.as_str());
+            // Bound the classifier input: a pasted log or dump in the history
+            // must not make every turn pay for a megabyte of keyword scanning.
+            let bounded_user: String = latest_user.chars().take(2000).collect();
+            let task = crate::auto::task_type(&bounded_user);
             let mut tier_switched = false;
             if let Some(target) =
-                crate::routing::select_tier_model(decision.tier, &request.step_models)
+                crate::routing::select_tier_model(decision.tier, &request.step_models, task)
             {
                 if target.provider_id != serving.provider_id || target.model_id != serving.model_id
                 {
@@ -367,6 +440,8 @@ impl RunEngine {
                 serde_json::json!({
                     "tier": decision.tier.as_str(),
                     "baseTier": decision.base.as_str(),
+                    "requestKind": decision.request_kind.as_str(),
+                    "task": task,
                     "pressure": decision.pressure,
                     "switched": tier_switched,
                     "modelId": serving.model_id,
@@ -449,10 +524,13 @@ impl RunEngine {
                 // the summary never duplicates the tail kept verbatim. The
                 // history and the summary are moved in and handed straight
                 // back, so an ordinary (uncompressed) step allocates nothing.
-                let outcome = crate::context::compress_with_budget(
+                let outcome = crate::context::compress_with_budget_and_tools(
                     std::mem::take(&mut current),
                     std::mem::take(&mut summary),
-                    request.context_window,
+                    (
+                        request.context_window,
+                        crate::context::estimate_tool_schema_tokens(&request.tools),
+                    ),
                     |older| async move {
                         summarize_turns(summary_provider.as_ref(), &summary_model, &older).await
                     },
@@ -485,7 +563,16 @@ impl RunEngine {
             // `running` and the `active`/`steering` entries pinned forever.
             // Turning it into a failed turn means the normal error branch
             // below reaches `finish_run(Failed, …)` and `release_run`.
-            let turn = match self
+            // Keep the request messages only for a pinned run, which is the
+            // one case that may re-request the same model after a transient
+            // failure. Auto runs go to their fallback chain instead and do
+            // not pay for another copy of the whole conversation.
+            let retry_messages = if request.auto_fallbacks.is_empty() {
+                Some(current.clone())
+            } else {
+                None
+            };
+            let mut turn = match self
                 .run_turn(
                     run_id,
                     provider.as_ref(),
@@ -516,6 +603,7 @@ impl RunEngine {
                             failure_kind: Some(ProviderErrorKind::from_error(err.as_ref())),
                         },
                         error: Some(err.to_string()),
+                        retried_stream: false,
                     }
                 }
             };
@@ -545,6 +633,144 @@ impl RunEngine {
                         steps,
                     )
                     .await;
+            }
+
+            // Pinned-model retry for transient provider failures.
+            //
+            // Auto runs have a fallback chain; a run pinned to one model used
+            // to go straight to Failed on the first 429/503/timeout, including
+            // failures that arrived before a single token. Re-request the same
+            // model at most MAX_PINNED_RETRIES times, only when nothing was
+            // emitted, and only while the wall-clock budget can afford the
+            // backoff. An attempt that produced no content is not a step.
+            while !turn.retried_stream
+                && provider_retries < MAX_PINNED_RETRIES
+                && request.auto_fallbacks.is_empty()
+                && turn.error.is_some()
+                && turn
+                    .perf
+                    .failure_kind
+                    .is_some_and(|kind| kind.is_retryable())
+                && turn.text.is_empty()
+                && turn.reasoning.is_empty()
+                && turn.tool_calls.is_empty()
+                && turn.native_items.is_empty()
+            {
+                let kind = turn
+                    .perf
+                    .failure_kind
+                    .expect("the loop condition checked for a failure kind");
+                let wall_clock = Duration::from_secs(budget.wall_clock_minutes as u64 * 60);
+                let remaining = wall_clock.saturating_sub(budget.started_at.elapsed());
+                if remaining.is_zero() {
+                    break;
+                }
+                // Exponential backoff, but never past the run's wall clock:
+                // waiting longer than the budget leaves no room for the retry
+                // itself and defeats the purpose of bounding the wait.
+                let wait = mixd_providers::reliability::backoff(provider_retries).min(remaining);
+                let mut cancelled = false;
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled_signal() => cancelled = true,
+                    _ = tokio::time::sleep(wait) => {}
+                }
+                if cancelled {
+                    return self
+                        .finish_cancelled(
+                            run_id,
+                            request.conversation_id,
+                            &serving.model_id,
+                            final_text,
+                            final_reasoning,
+                            all_tool_calls,
+                            last_usage,
+                            totals.clone(),
+                            last_finish,
+                            steps,
+                        )
+                        .await;
+                }
+
+                provider_retries += 1;
+                self.emit(
+                    run_id,
+                    "provider_retry",
+                    serde_json::json!({
+                        "reason": "transient_provider_failure",
+                        "failureKind": kind.as_str(),
+                        "attempt": provider_retries,
+                        "modelId": serving.model_id,
+                        "providerId": serving.provider_id,
+                    }),
+                )
+                .await;
+                // `steps` was already incremented for this turn before the
+                // first attempt, and the retry replaces that same attempt
+                // rather than starting a new one. Do not spend another step
+                // (or refund one): the successful attempt consumes exactly the
+                // single increment made at the top of the loop.
+                tracing::warn!(
+                    %run_id,
+                    attempt = provider_retries,
+                    ?kind,
+                    "retrying pinned model after a transient provider failure"
+                );
+                turn = match self
+                    .run_turn(
+                        run_id,
+                        provider.as_ref(),
+                        &request,
+                        &serving,
+                        retry_messages
+                            .as_ref()
+                            .expect("pinned retries keep their request messages")
+                            .clone(),
+                        &system,
+                    )
+                    .await
+                {
+                    Ok(turn) => turn,
+                    Err(err) => {
+                        tracing::error!(%run_id, %err, "retried turn failed; reporting it as a failed turn");
+                        TurnResult {
+                            text: String::new(),
+                            reasoning: String::new(),
+                            tool_calls: Vec::new(),
+                            native_items: Vec::new(),
+                            usage: None,
+                            finish_reason: None,
+                            perf: TurnPerformance {
+                                model_id: serving.model_id.clone(),
+                                provider_id: serving.provider_id.clone(),
+                                ttft_ms: None,
+                                duration_ms: 0,
+                                input_tokens: None,
+                                output_tokens: None,
+                                failure_kind: Some(ProviderErrorKind::from_error(err.as_ref())),
+                            },
+                            error: Some(err.to_string()),
+                            retried_stream: false,
+                        }
+                    }
+                };
+                turn_performances.push(turn.perf.clone());
+                if cancellation.is_cancelled() {
+                    return self
+                        .finish_cancelled(
+                            run_id,
+                            request.conversation_id,
+                            &serving.model_id,
+                            turn.text,
+                            turn.reasoning,
+                            all_tool_calls,
+                            last_usage,
+                            totals.clone(),
+                            last_finish,
+                            steps,
+                        )
+                        .await;
+                }
             }
 
             // Auto fallback: only before any content or tool call reached the
@@ -629,14 +855,25 @@ impl RunEngine {
             // *latest* turn's usage, which the UI shows per turn; the budget
             // and the Usage panel need the running total.
             if let Some(usage) = &turn.usage {
-                budget.record_usage(usage.input_tokens, usage.output_tokens);
+                budget.record_usage_with_cache(
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.cache_read_tokens,
+                    usage.cache_write_tokens,
+                );
                 totals.record(usage);
                 // Price the cumulative totals, not the last turn: a Run that
                 // made ten cheap turns must not report only the final one.
+                // Cache hits/writes use the provider's own rates, not the plain
+                // input rate.
                 totals.estimated_cost_usd = if provider.billing() == BillingMode::Subscription {
                     Some(0.0)
                 } else {
-                    crate::pricing::estimate_cost_usd(serving.wire_model(), &totals.as_usage())
+                    crate::pricing::estimate_cost_usd_for(
+                        &serving.provider_id,
+                        serving.wire_model(),
+                        &totals.as_usage(),
+                    )
                 };
                 self.emit(
                     run_id,
@@ -669,7 +906,11 @@ impl RunEngine {
             }
             pending_provider_errors = 0;
             if self.policy.stagnation_detection {
-                if let Some(report) = stagnation.observe(turn_signals) {
+                // `observe_at_step` still feeds every signal into the detector,
+                // but suppresses a repeat of the same kind/text for a few steps
+                // so the model is not re-injected with the identical repair hint
+                // on every following turn.
+                if let Some(report) = stagnation.observe_at_step(steps, turn_signals) {
                     self.emit(
                         run_id,
                         "stagnation_detected",
@@ -680,8 +921,12 @@ impl RunEngine {
                     // Phase 8.2: Turn-level re-retrieval on stagnation
                     if !request.temporary {
                         let query = format!("{} {}", request.user_message, report.hint);
-                        if let Ok(block) =
-                            crate::retrieval::retrieve_all(self.storage.as_ref(), &query).await
+                        if let Ok(block) = crate::retrieval::retrieve_all_with_source(
+                            self.storage.as_ref(),
+                            &query,
+                            embedding.as_ref(),
+                        )
+                        .await
                         {
                             if block.degraded {
                                 self.emit(
@@ -814,8 +1059,12 @@ impl RunEngine {
                     // Phase 8.2: Turn-level re-retrieval on verification checkpoint
                     if !request.temporary {
                         let query = format!("{} verify fix repair", request.user_message);
-                        if let Ok(block) =
-                            crate::retrieval::retrieve_all(self.storage.as_ref(), &query).await
+                        if let Ok(block) = crate::retrieval::retrieve_all_with_source(
+                            self.storage.as_ref(),
+                            &query,
+                            embedding.as_ref(),
+                        )
+                        .await
                         {
                             if block.degraded {
                                 self.emit(
@@ -1301,13 +1550,70 @@ impl RunEngine {
                     tool_calls: total_tool_calls,
                     messages: messages.iter().map(message_to_history).collect(),
                 };
+                // Start from the state this module can capture (head + undo),
+                // then add the layers that only the run loop owns.
+                let mut state = super::captured_checkpoint_state(run_id).await;
+                state.verification = crate::runs::engine::VerificationCheckpoint {
+                    outstanding: verification.outstanding_map().into_iter().collect(),
+                    confirmed: verification.confirmed(),
+                    root: verification.root(),
+                    last_reason: verification.last_reason(),
+                    verify_command: verification.verify_command().map(str::to_owned),
+                    unverified: verification.unverified(),
+                    verified_by: verification.provenance_label().map(str::to_owned),
+                };
+                state.stagnation = crate::runs::engine::StagnationCheckpoint {
+                    window: stagnation.snapshot_window(),
+                    seen_reads: stagnation.snapshot_reads(),
+                };
+                state.todos = self
+                    .tools
+                    .read()
+                    .await
+                    .todos
+                    .snapshot(run_id)
+                    .await
+                    .into_iter()
+                    .map(|item| crate::runs::engine::TodoCheckpoint {
+                        id: item.id,
+                        content: item.content,
+                        status: match item.status {
+                            mixd_tools::todo::TodoStatus::InProgress => "in_progress",
+                            mixd_tools::todo::TodoStatus::Completed => "completed",
+                            mixd_tools::todo::TodoStatus::Pending => "pending",
+                        }
+                        .to_string(),
+                    })
+                    .collect();
+                state.generation = crate::runs::engine::GenerationCheckpoint {
+                    temperature: request.temperature,
+                    reasoning: request.reasoning,
+                    max_tokens: request.max_tokens,
+                    keep_alive: request.keep_alive.clone(),
+                };
+                state.auto_fallbacks = request.auto_fallbacks.clone();
+                state.tier.step_models = request
+                    .step_models
+                    .iter()
+                    .map(crate::runs::engine::TierModelCheckpoint::new)
+                    .collect();
+                state.tier.summary = summary.clone();
+                state.tier.task_state = task_state.clone();
+                state.counters = crate::runs::engine::CounterCheckpoint {
+                    pending_provider_errors,
+                    unverified_repair_turns,
+                    auto_verified,
+                    plan_approved,
+                    summary_failures: 0,
+                };
                 match self
                     .checkpoints
-                    .save(
+                    .save_with_state(
                         run_id,
                         steps,
                         total_tool_calls,
                         &snapshot,
+                        &state,
                         self.storage.as_ref(),
                     )
                     .await
@@ -1349,6 +1655,8 @@ impl RunEngine {
                 "usage": last_usage,
                 "totals": totals,
                 "tokensUsed": budget.tokens_used,
+                "cacheReadTokens": budget.cache_read_tokens,
+                "cacheWriteTokens": budget.cache_write_tokens,
                 "tokenLimit": budget.token_limit,
                 // Cumulative, matching the last `usage` event. Keeping the
                 // per-turn estimate here made a finished Run look cheaper than

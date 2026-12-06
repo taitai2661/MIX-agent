@@ -1,8 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
-
 from mix_agent import config, egress_policy
 from mix_agent.api.common import (
     audit,
@@ -35,6 +33,7 @@ from mix_agent.runs.state import NON_TERMINAL_STATES
 from mix_agent.tools.execute import runner_request
 from mix_agent.tools.network import validate_domain
 from mix_agent.tools.registry import call_scope, fingerprint, registry
+from sqlalchemy import func, select
 
 router = APIRouter(prefix="/api/v1")
 

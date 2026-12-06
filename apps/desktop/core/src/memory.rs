@@ -6,6 +6,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::embeddings::{self, EmbeddingTable};
 use crate::retrieval::{retrieve_memories, retrieve_memories_hybrid, EmbeddingSource, MemoryHit};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1452,36 +1453,28 @@ impl MemoryService {
         model: &str,
         embedding: &[f64],
     ) -> anyhow::Result<()> {
-        let values = serde_json::to_string(embedding)?;
-        sqlx::query(
-            "UPDATE memories SET data = json_set(data, '$.embedding', json(?1), \
-             '$.embedding_model', ?2) WHERE id = ?3",
-        )
-        .bind(&values)
-        .bind(model)
-        .bind(id)
-        .execute(storage.pool())
-        .await?;
-        Ok(())
+        // Shared with Knowledge so the JSON shape and the FTS-trigger
+        // behaviour cannot drift between the two stores.
+        embeddings::write_embedding(storage, EmbeddingTable::Memories, id, model, embedding).await
     }
 
     /// Embed `text` and store it against row `id`.
     ///
     /// Returns `Ok(false)` when embedding is unavailable — unsupported
-    /// transport, rejected request, timeout — and leaves the row untouched so
-    /// it keeps ranking lexically. Only storage failures surface as `Err`:
-    /// "no vector right now" is a supported state, not a broken one.
+    /// transport, rejected request, timeout, or another task already claiming
+    /// this row — and leaves the row untouched so it keeps ranking lexically.
+    /// Only storage failures surface as `Err`: "no vector right now" is a
+    /// supported state, not a broken one.
     pub async fn embed_text(
         storage: &mixd_storage::Storage,
         source: &EmbeddingSource,
         id: &str,
         text: &str,
     ) -> anyhow::Result<bool> {
-        let Some(embedding) = source.embed(text).await else {
-            return Ok(false);
-        };
-        Self::write_embedding(storage, id, &source.model, &embedding).await?;
-        Ok(true)
+        // Claim the id across both the provider call and the write so a
+        // concurrent post-ingest/backfill cannot overwrite a fresh vector
+        // with a stale one (the same path Knowledge uses).
+        embeddings::embed_and_write_one(storage, EmbeddingTable::Memories, source, id, text).await
     }
 
     /// Re-embed one row from its title and content.
@@ -1512,63 +1505,54 @@ impl MemoryService {
         storage: &mixd_storage::Storage,
         source: &EmbeddingSource,
     ) -> anyhow::Result<usize> {
-        use sqlx::Row;
-        /// Bulk embedding gets a longer leash than an interactive query.
-        const BATCH: usize = 16;
-        const BACKFILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+        const PAGE: i64 = 256;
 
         // Same lifecycle set retrieval scans (spec §2
         // `retrievable_lifecycles` + §3's pinned exemption): rows outside it
         // can never be ranked, so embedding them would spend quota on nothing.
+        // The `embedding_model` filter uses a generated column, and keyset
+        // paging keeps a large store from being materialised (vectors
+        // included) all at once.
+        let predicate = crate::memory::retrievable_predicate();
         let query = format!(
-            "SELECT id, data FROM memories WHERE {}",
-            crate::memory::retrievable_predicate()
+            "SELECT id, data FROM memories \
+             WHERE {predicate} AND id > ?1 AND json_valid(data) \
+               AND (embedding_model IS NULL OR embedding_model <> ?2 \
+                    OR json_extract(data, '$.embedding') IS NULL) \
+             ORDER BY id LIMIT ?3"
         );
-        let rows = sqlx::query(&query).fetch_all(storage.pool()).await?;
-
-        let mut pending: Vec<(String, String)> = Vec::new();
-        for row in rows {
-            let Ok(id) = row.try_get::<String, _>("id") else {
-                continue;
-            };
-            let Ok(raw) = row.try_get::<String, _>("data") else {
-                continue;
-            };
-            let Ok(data) = serde_json::from_str::<serde_json::Value>(&raw) else {
-                continue;
-            };
-            // Already current: a vector for this exact model, nothing to do.
-            if data.get("embedding_model").and_then(|v| v.as_str()) == Some(source.model.as_str())
-                && data.get("embedding").is_some()
-            {
-                continue;
-            }
-            let (Some(title), Some(content)) = (
-                data.get("title").and_then(|v| v.as_str()),
-                data.get("content").and_then(|v| v.as_str()),
-            ) else {
-                continue;
-            };
-            pending.push((id, Self::embedding_text(title, content)));
-        }
-        if pending.is_empty() {
-            return Ok(0);
-        }
-
-        let source = source.clone().with_timeout(BACKFILL_TIMEOUT);
+        let mut after = String::new();
         let mut written = 0usize;
-        for chunk in pending.chunks(BATCH) {
-            let texts: Vec<String> = chunk.iter().map(|(_, text)| text.clone()).collect();
-            let Some(vectors) = source.embed_batch(&texts).await else {
-                tracing::warn!(
-                    written,
-                    "memory embedding backfill stopped; the remaining rows rank lexically"
-                );
-                return Ok(written);
+        loop {
+            let rows: Vec<(String, String)> = sqlx::query_as(&query)
+                .bind(&after)
+                .bind(&source.model)
+                .bind(PAGE)
+                .fetch_all(storage.pool())
+                .await?;
+            let Some((last_id, _)) = rows.last() else {
+                break;
             };
-            for ((id, _), vector) in chunk.iter().zip(vectors) {
-                Self::write_embedding(storage, id, &source.model, &vector).await?;
-                written += 1;
+            after = last_id.clone();
+            let mut pending: Vec<(String, String)> = Vec::new();
+            for (id, raw) in rows {
+                let Ok(data) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                    continue;
+                };
+                let (Some(title), Some(content)) = (
+                    data.get("title").and_then(|v| v.as_str()),
+                    data.get("content").and_then(|v| v.as_str()),
+                ) else {
+                    continue;
+                };
+                pending.push((id, Self::embedding_text(title, content)));
+            }
+            let progress =
+                embeddings::embed_pending(storage, EmbeddingTable::Memories, source, pending)
+                    .await?;
+            written += progress.written;
+            if progress.stopped {
+                break;
             }
         }
         Ok(written)

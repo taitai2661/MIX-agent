@@ -76,11 +76,11 @@ describe("ApprovalCard", () => {
     );
   });
 
-  it("extends the deadline by five minutes from the card", async () => {
+  it("extends the deadline from a neutral trigger from the card", async () => {
     const live = riskyTimeline("ap-1", "echo hello");
     render(<ApprovalCard live={live} />);
 
-    fireEvent.pointerDown(screen.getByRole("button", { name: "+5分" }), {
+    fireEvent.pointerDown(screen.getByRole("button", { name: "期限を延長" }), {
       button: 0,
       ctrlKey: false,
     });
@@ -96,7 +96,7 @@ describe("ApprovalCard", () => {
     });
 
     // The preset menu offers longer windows than the old fixed five minutes.
-    fireEvent.pointerDown(screen.getByRole("button", { name: "+5分" }), {
+    fireEvent.pointerDown(screen.getByRole("button", { name: "期限を延長" }), {
       button: 0,
       ctrlKey: false,
     });

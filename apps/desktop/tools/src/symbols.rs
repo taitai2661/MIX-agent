@@ -50,10 +50,6 @@ impl Tool for SymbolsTool {
          before exploring individual files."
     }
 
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
-    }
-
     fn parameters(&self) -> serde_json::Value {
         serde_json::json!({
             "type": "object",

@@ -1,7 +1,6 @@
 """Add privacy-minimal per-call token usage history for cost reporting."""
 
 from alembic import op
-
 from mix_agent.db.models import ModelUsageEvent
 
 revision = "0019"

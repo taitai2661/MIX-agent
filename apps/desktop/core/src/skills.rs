@@ -827,6 +827,12 @@ impl SkillService {
 /// Name, description and permitted tools only: the procedure itself is fetched
 /// on demand through [`skill_detail_prompt`], so a library of twenty skills
 /// costs a few hundred tokens rather than twenty documents.
+///
+/// The `allowed-tools` clause is not just documentation: loading a skill via
+/// the tools crate's `skill` tool activates those names as a per-run allowlist,
+/// and `ToolRegistry::dispatch` refuses every other tool until the skill is
+/// reset. Names must therefore be tool ids the registry knows (`files`,
+/// `terminal`, …), not the display names of another agent's tool catalogue.
 pub fn catalogue_prompt(skills: &[Skill]) -> String {
     if skills.is_empty() {
         return String::new();

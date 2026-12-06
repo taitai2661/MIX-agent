@@ -797,7 +797,7 @@ export function UsagePanel({ embedded = false }: { embedded?: boolean } = {}) {
 
         {hasUsage && (
           <Card
-            title={t("会話合計")}
+            title={t("スレッド合計")}
             icon={<Coins size={13} />}
             action={
               <span className="text-2xs text-faint">

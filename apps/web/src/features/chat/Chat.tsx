@@ -3,6 +3,7 @@ import { t } from "@/app/i18n";
 import { PromptModal } from "@/components/modal";
 import { useRows } from "@/components/shared";
 import { useToast } from "@/components/toast";
+import { safeStorage } from "@/lib/storage";
 import { useSettings } from "@/lib/queries";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -64,6 +65,12 @@ export function Chat({ workspace }: { workspace: WorkspaceSnapshot | null }) {
     [temporaryMode, setTemporaryMode] = useState(false),
     [allowTools, setAllowTools] = useState(false),
     [mode, setMode] = useState<ChatMode>("chat"),
+    [reasoningEffort, setReasoningEffort] = useState(() => {
+      const stored = safeStorage.get("mix-agent-thinking-effort") || "";
+      return ["", "low", "medium", "high", "xhigh", "max"].includes(stored)
+        ? stored
+        : "";
+    }),
     [researchMode, setResearchMode] = useState(false),
     [selectedProject, setSelectedProject] = useState(projectId || ""),
     [agent, setAgent] = useState(""),
@@ -290,6 +297,7 @@ export function Chat({ workspace }: { workspace: WorkspaceSnapshot | null }) {
       hasNoProviders,
       model,
       mode,
+      reasoningEffort,
       researchMode,
       agent,
       temporaryMode,
@@ -578,6 +586,11 @@ export function Chat({ workspace }: { workspace: WorkspaceSnapshot | null }) {
               onModelChange={setModel}
               mode={mode}
               onModeChange={handleModeChange}
+              reasoningEffort={reasoningEffort}
+              onReasoningEffortChange={(value) => {
+                setReasoningEffort(value);
+                safeStorage.set("mix-agent-thinking-effort", value);
+              }}
               researchMode={researchMode}
               onResearchModeChange={handleResearchModeChange}
               agent={agent}

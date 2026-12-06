@@ -59,10 +59,10 @@ export function Tour({ onClose }: { onClose: () => void }) {
   const Icon = step.icon;
 
   return (
-    <div className="mcp-install-backdrop" role="presentation">
+    <div className="modal-backdrop" role="presentation">
       <div
         ref={panelRef}
-        className="card mcp-install-panel"
+        className="card modal-panel"
         style={{ maxWidth: 480, padding: 32 }}
         role="dialog"
         aria-modal="true"

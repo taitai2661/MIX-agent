@@ -74,6 +74,81 @@ pub fn allow_exit() {
     ALLOW_EXIT.store(true, Ordering::SeqCst);
 }
 
+/// Run the A5 startup checks exactly once per process: apply the policy file's
+/// retention window and verify the audit chain when `[audit] verify_on_startup`
+/// requests it.
+///
+/// A broken chain must not be a silent `tracing::warn!` in a file the user never
+/// opens: the error is logged *and* kept in the Diagnostics warning channel so
+/// the UI can show it after the WebView mounts. The check is intentionally
+/// best-effort — it never blocks startup with an error — but it is wired into
+/// both real startup paths (`main` before the Tauri app, and `serve::execute`
+/// right after `Storage::open`).
+pub(crate) async fn verify_startup_security(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    data_dir: &std::path::Path,
+) {
+    static STARTUP_CHECK_DONE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if STARTUP_CHECK_DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    run_startup_security_check(pool, data_dir).await;
+}
+
+/// GUI entry-point hook. Called from `main` before the Tauri builder starts so
+/// a tampered audit trail is reported even if the WebView never appears.
+///
+/// A missing policy file means no check was requested, so the database is not
+/// opened a second time. A present file gets the real `Storage::open` (matching
+/// the app's own path) followed by the check; the storage handle is dropped
+/// before `run()` opens the app's instance.
+pub fn run_startup_security_check_blocking() {
+    let data_dir = cli::data_dir();
+    if !mixd_storage::policy::policy_path(&data_dir).is_file() {
+        return;
+    }
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            tracing::error!(%err, "could not start the startup audit-check runtime");
+            return;
+        }
+    };
+    runtime.block_on(async {
+        match mixd_storage::Storage::open(&data_dir).await {
+            Ok(storage) => {
+                verify_startup_security(storage.pool(), &data_dir).await;
+            }
+            Err(err) => {
+                let message = format!(
+                    "Audit chain could not be verified at startup because storage failed to open: \
+                     {err}. Check the data directory permissions and the log file."
+                );
+                commands::diagnostics::record_startup_warning(message);
+            }
+        }
+    });
+}
+
+/// The check itself, without the once-per-process guard. Kept separate so the
+/// wiring can be tested even when another test has already consumed the guard.
+async fn run_startup_security_check(pool: &sqlx::Pool<sqlx::Sqlite>, data_dir: &std::path::Path) {
+    let report =
+        mixd_storage::policy::verify_on_startup(pool, &mixd_storage::policy::policy_path(data_dir))
+            .await;
+    if let Some(reason) = report.failure {
+        let message = format!(
+            "Audit log verification failed at startup: {reason}. \
+             The audit trail may have been altered; export diagnostics and review the log."
+        );
+        commands::diagnostics::record_startup_warning(message);
+    }
+}
+
 /// Ask the app to quit, but give the user a chance to see what would be lost.
 ///
 /// Called by the tray (and any future native menu item that bypasses
@@ -102,6 +177,60 @@ mod app_run;
 mod providers;
 mod startup;
 mod state;
+#[cfg(test)]
+mod startup_security_tests {
+    use super::*;
+
+    /// The startup wiring must turn a tampered chain into a visible warning,
+    /// not just a log line nobody reads. Mirrors the storage-layer tamper test
+    /// and exercises the app-level hook as well.
+    #[tokio::test]
+    async fn tampered_audit_chain_reaches_the_diagnostics_channel() {
+        let dir = std::env::temp_dir().join(format!("mixd-startup-audit-{}", uuid::Uuid::new_v4()));
+        let storage = mixd_storage::Storage::open(&dir)
+            .await
+            .expect("open storage");
+        mixd_storage::audit::append_entry(
+            storage.pool(),
+            mixd_storage::records::SINGLE_USER_ID,
+            "run",
+            "call",
+            None,
+            "terminal",
+            &serde_json::json!({}),
+            "succeeded",
+        )
+        .await
+        .expect("append audit entry");
+        // Bypass the append-only guard so verification has something to find.
+        sqlx::query("DROP TRIGGER audit_log_no_update")
+            .execute(storage.pool())
+            .await
+            .expect("drop guard");
+        sqlx::query("UPDATE audit_log SET entry_hash = 'tampered'")
+            .execute(storage.pool())
+            .await
+            .expect("tamper");
+        let policy_dir = dir.join(".mix");
+        std::fs::create_dir_all(&policy_dir).expect("create .mix");
+        std::fs::write(
+            policy_dir.join("policy.toml"),
+            "version = 1\n[audit]\nverify_on_startup = true\n",
+        )
+        .expect("write policy");
+
+        run_startup_security_check(storage.pool(), &dir).await;
+        assert!(
+            commands::diagnostics::startup_warnings()
+                .iter()
+                .any(|warning| warning.contains("Audit log verification failed")),
+            "a failed startup check must be visible in Diagnostics"
+        );
+
+        drop(storage);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
 #[cfg(test)]
 mod tests;
 

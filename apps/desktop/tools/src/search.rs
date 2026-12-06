@@ -201,11 +201,6 @@ impl Tool for GlobTool {
     fn id(&self) -> &str {
         "glob"
     }
-    /// `glob` only lists filenames the workspace already has. It cannot change
-    /// anything, so it does not need to interrupt the user.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
-    }
     fn name(&self) -> &str {
         "Glob"
     }
@@ -263,6 +258,7 @@ impl Tool for GlobTool {
         let matcher = glob::Pattern::new(&pattern)
             .map_err(|e| anyhow::anyhow!("invalid glob pattern {pattern:?}: {e}"))?;
 
+        let walk_root = workspace_root.clone();
         let (hits, truncated) = tokio::task::spawn_blocking(move || {
             let mut found: Vec<GlobMatch> = Vec::new();
             let mut truncated = false;
@@ -271,6 +267,11 @@ impl Tool for GlobTool {
             // hide a file the agent just created.
             let files = cached_files(&start, hidden);
             for path in files.iter() {
+                // Credential paths are Deny for file-targeting tools; listing
+                // their names is the same leak one step removed.
+                if crate::permission::is_secret_path(&relative_to(&walk_root, path)) {
+                    continue;
+                }
                 let name = path
                     .file_name()
                     .map(|value| value.to_string_lossy().to_string())
@@ -346,11 +347,6 @@ impl Tool for GrepTool {
     fn id(&self) -> &str {
         "grep"
     }
-    /// `grep` only reads. Asking permission for it would make the first thing an
-    /// agent does impossible without a click.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
-    }
     fn name(&self) -> &str {
         "Grep"
     }
@@ -421,6 +417,7 @@ impl Tool for GrepTool {
             .unwrap_or(0)
             .min(5) as usize;
 
+        let walk_root = workspace_root.clone();
         let (hits, truncated, files_scanned) = tokio::task::spawn_blocking(move || {
             let file_matcher = match file_glob
                 .as_deref()
@@ -441,6 +438,12 @@ impl Tool for GrepTool {
                 cached_files(&start, false).as_ref().clone()
             };
             'files: for path in entries {
+                // A search rooted at the workspace must not read files that
+                // the tool denies by name; `decision_for` only sees the root
+                // of the walk, not the files discovered inside it.
+                if crate::permission::is_secret_path(&relative_to(&walk_root, &path)) {
+                    continue;
+                }
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string());
                 if let (Some(matcher), Some(name)) = (file_matcher.as_ref(), name.as_deref()) {
                     if !matcher.matches(name) {
@@ -642,6 +645,42 @@ mod tests {
             matches[0]
         );
         assert_eq!(matches[0]["after"][0]["text"], "}");
+    }
+
+    #[tokio::test]
+    async fn grep_and_glob_skip_credential_files_inside_the_walk() {
+        let dir = fixture("secrets");
+        std::fs::create_dir_all(dir.join("deploy")).unwrap();
+        std::fs::write(dir.join("deploy/secrets.yaml"), "api_key: SENTINEL\n").unwrap();
+        invalidate_walk_cache();
+        let ctx = ToolContext {
+            run_id: uuid::Uuid::new_v4(),
+            workspace_id: uuid::Uuid::new_v4(),
+            root_path: Some(dir.to_string_lossy().to_string()),
+            additional_paths: Vec::new(),
+            approval_token: None,
+        };
+        let grep = GrepTool
+            .invoke(ctx, serde_json::json!({"pattern": "SENTINEL", "path": "."}))
+            .await
+            .expect("grep");
+        assert_eq!(grep.content["matches"].as_array().map(Vec::len), Some(0));
+
+        let glob = GlobTool
+            .invoke(
+                ToolContext {
+                    run_id: uuid::Uuid::new_v4(),
+                    workspace_id: uuid::Uuid::new_v4(),
+                    root_path: Some(dir.to_string_lossy().to_string()),
+                    additional_paths: Vec::new(),
+                    approval_token: None,
+                },
+                serde_json::json!({"pattern": "*.yaml", "path": "deploy"}),
+            )
+            .await
+            .expect("glob");
+        assert_eq!(glob.content["matches"].as_array().map(Vec::len), Some(0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

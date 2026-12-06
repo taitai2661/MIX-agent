@@ -23,9 +23,9 @@ mixd-providers = { workspace = true }
 mixd-tools = { workspace = true }
 mixd-storage = { workspace = true }
 mixd-mcp = { workspace = true }
-futures-util = "0.3"
-async-stream = "0.3"
-regex = "1.10"
+futures-util.workspace = true
+async-stream.workspace = true
+regex.workspace = true
 sqlx.workspace = true
 dirs.workspace = true
 base64.workspace = true

@@ -131,19 +131,26 @@ export function Section({
  *
  *  Without a label it is a plain `<div>`: several callers use this purely for
  *  the gap, and a wrapping label with no text would swallow the control's name
- *  rather than supply it. */
+ *  rather than supply it.
+ *
+ *  `mode="group"` is for controls that are not labelable (a `radiogroup`, for
+ *  example): the wrapper is a `<div>` and the visible text becomes the child's
+ *  `aria-labelledby` instead of an implicit `<label>` association. */
 export function Field({
   label,
   hint,
   children,
   className,
+  mode = "label",
 }: {
   label?: string;
   hint?: string;
   children: ReactNode;
   className?: string;
+  mode?: "label" | "group";
 }) {
   const hintId = useId();
+  const labelId = useId();
   // A hint next to a control is invisible to screen readers unless it is
   // referenced from the control. Safety-related hints (sandbox, budget,
   // approval TTL) live here, so this cannot be left to visual proximity.
@@ -166,16 +173,47 @@ export function Field({
           : child,
       )
     : children;
-  const control = label ? (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-muted select-none">
-        {label}
-      </span>
-      {described}
-    </label>
-  ) : (
-    described
-  );
+  const labelled =
+    mode === "group" && label
+      ? Children.map(described, (child) =>
+          isValidElement(child)
+            ? cloneElement(
+                child as ReactElement<{ "aria-labelledby"?: string }>,
+                {
+                  "aria-labelledby": [
+                    (child.props as { "aria-labelledby"?: string })[
+                      "aria-labelledby"
+                    ],
+                    labelId,
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                },
+              )
+            : child,
+        )
+      : described;
+  const control =
+    label && mode === "group" ? (
+      <div className="flex flex-col gap-1.5">
+        <span
+          id={labelId}
+          className="text-xs font-medium text-muted select-none"
+        >
+          {label}
+        </span>
+        {labelled}
+      </div>
+    ) : label ? (
+      <label className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-muted select-none">
+          {label}
+        </span>
+        {labelled}
+      </label>
+    ) : (
+      labelled
+    );
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
       {control}

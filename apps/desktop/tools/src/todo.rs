@@ -92,6 +92,18 @@ impl TodoStore {
         self.runs.lock().await.remove(&run_id);
         self.next_ids.lock().await.remove(&run_id);
     }
+
+    /// Reinstall a checklist captured in a checkpoint, keeping id allocation
+    /// above the largest restored id so new items cannot collide with old ones.
+    pub async fn restore(&self, run_id: Uuid, items: Vec<TodoItem>) {
+        let next = items.iter().map(|item| item.id + 1).max().unwrap_or(1);
+        let map: BTreeMap<usize, TodoItem> =
+            items.into_iter().map(|item| (item.id, item)).collect();
+        let mut runs = self.runs.lock().await;
+        runs.insert(run_id, map);
+        drop(runs);
+        self.next_ids.lock().await.insert(run_id, next);
+    }
 }
 
 pub struct TodoTool {
@@ -110,11 +122,6 @@ impl Default for TodoTool {
 impl Tool for TodoTool {
     fn id(&self) -> &str {
         "todo"
-    }
-    /// The checklist is in-memory and scoped to the run; nothing outside the
-    /// session can observe it.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
     }
     fn name(&self) -> &str {
         "Todo"

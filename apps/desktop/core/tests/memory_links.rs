@@ -5,7 +5,7 @@
 //! evidence — plus `delete`, which §4's writer contract covers and §9's
 //! `forget` path has to honour. Everything runs against a temporary SQLite
 //! file and never touches the network. The contract of record is
-//! `desktop/docs/memory-spec.md` §4.
+//! `docs/memory-spec.md` §4.
 
 use mixd_core::memory::{
     apply_extraction, ExtractedMemory, MemoryCreate, MemoryItem, MemoryService,

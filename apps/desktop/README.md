@@ -177,31 +177,33 @@ Desktop 版の Agent は、ローカルマシンでの作業を最大限効率�
 
 | ツール名 | 概要 | 既定権限 |
 | :--- | :--- | :--- |
-| `files` | ファイルの read / write / list / search / delete。大容量ファイルはページング対応 | 読み取り: allow / 書き込み: ask |
-| `edit` | 最小差分の文字列置換・新規作成・追記。曖昧なアンカーは拒否 | ask |
+| `files` | ファイルの read / write / list / search / delete。大容量ファイルはページング対応 | allow（read/list/search）/ ask（write/delete）/ deny（秘密ファイル） |
+| `edit` | 最小差分の文字列置換・新規作成・追記。曖昧なアンカーは拒否 | allow（秘密ファイルは deny） |
 | `glob` | `.gitignore` を考慮した glob パターンによるファイルパス検索 | allow |
 | `grep` | 高速な正規表現マッチングによるファイル内容検索 | allow |
 | `symbols` | `map`（リポジトリ全体の構造マップ）/ `outline`（ファイル内の定義一覧）/ `references`（シンボル参照検索） | allow |
-| `lsp` | 実言語サーバーによる `diagnostics`（型エラー・lint）と `definition`（宣言へジャンプ）。rust-analyzer / typescript-language-server / pyright・pylsp / gopls を自動検出 | allow |
+| `lsp` | 実言語サーバーによる `diagnostics`（型エラー・lint）と `definition`（宣言へジャンプ）。rust-analyzer / typescript-language-server / pyright・pylsp / gopls を自動検出 | ask（起動時にリポジトリのコードを実行しうるため） |
 | `git` | 読み取り専用の `status` / `diff` / `log` / `show` / `blame` | allow |
-| `terminal` | **永続 PTY シェル**。`cd` によるカレントディレクトリ移動や環境変数が引き継がれる。`action: "send"` で実行中の REPL やプロンプトへ入力できる。右パネルの「ターミナル」から同じシェルを直接操作でき、出力は実行中からストリーミング表示、`Ctrl-C` で停止できる | ask |
+| `terminal` | **永続 PTY シェル**。`cd` によるカレントディレクトリ移動や環境変数が引き継がれる。`action: "send"` で実行中の REPL やプロンプトへ入力できる。右パネルの「ターミナル」から同じシェルを直接操作でき、出力は実行中からストリーミング表示、`Ctrl-C` で停止できる | allow（危険コマンドは ask） |
 | `workspace_check` | シェルなしで git status, git diff, python syntax を安全に確認 | allow |
-| `knowledge` | SQLite + FTS5 によるドキュメントの登録・全文検索・Web クリップ保存 | 検索: allow / 書込: ask |
+| `knowledge` | SQLite + FTS5 によるドキュメントの登録・全文検索・Web クリップ保存 | allow |
 | `todo` | 複数ステップ作業のためのチェックリスト。ターン毎に AI へ自動注入 | allow |
 | `skill` | 保存された `SKILL.md` の指示手順を読み取り | allow |
 | `skill_resource` | Skill に同梱された `scripts/` / `references/` / `assets/` を一覧・読み取り（実行はしない） | allow |
-| `agent` | 保存済みサブエージェントプロファイルへの処理委任。`tasks` で並列実行、`isolate: true` で使い捨て Git worktree に分離し、差分を受け取る | ask |
-| `web_search` | DuckDuckGo による Web 検索 | allow |
-| `web_fetch` | URL からのコンテンツ取得（egress 制御 & プライベート IP 拒否） | ask |
-| `web_fetch_pdf` | Web 上の PDF からテキスト抽出 | ask |
+| `agent` | 保存済みサブエージェントプロファイルへの処理委任。`tasks` で並列実行、`isolate: true` で使い捨て Git worktree に分離し、差分を受け取る | allow |
+| `web_search` | DuckDuckGo による Web 検索（クエリが外部エンジンへ送られるため承認制、egress 許可リストも適用） | ask |
+| `web_fetch` | URL からのコンテンツ取得（egress 制御 & プライベート IP 拒否） | allow |
+| `web_fetch_pdf` | Web 上の PDF からテキスト抽出 | allow |
 | `browser` | アプリ内のネイティブ WebView を操作（snapshot + ref、クリック/入力、タブ、スクショ等）。localhost は「ブラウザのローカルアクセス」を ON にした場合のみ | ask |
 | `mcp__<conn>__<tool>` | 接続された外部 MCP サーバーのツール | ask |
 
 ### 権限ゲート（Permission Gate）とスコープ制限
 
 - **呼び出し単位の判定**: 単に「ファイル書き込み全体」を一括許可するのではなく、「どのパスへの書き込みか」「どのコマンドの実行か」といった**操作対象のスコープ**に絞って許可ルールが保存されます。
-- **安全な既定値**: 読み取りや検索は即座に実行（`allow`）されますが、ファイル変更・シェル実行・ブラウザ操作は常にユーザーの確認（`ask`）を挟みます。
+- **許可寄りの既定値**: 保存済みの `permission_rules` や `.mix/policy.toml` の明示ルール／`[defaults] decision` が無い場合に限り、読み取り・検索・`edit` による差分編集・通常のシェルコマンド・Web 取得は `allow` で即座に実行されます。`files` の `write` / `delete`、永続メモリへの書き込み（`memory` の `remember` / `forget`）、`lsp`、`web_search`、`user_plan`（Plan モード解除のゲート）、ブラウザ／MCP などレジストリ外のツールは `ask` です。後から設定の許可ルールで個別に `ask` / `deny` へ戻せます。
+- **認証情報パスはツール側で deny（ベストエフォート）**: `files` / `edit` が直接触れる `.env*`・`.ssh`・`.aws`・`.gnupg`・`id_rsa` / `id_ed25519` の既知のセットは拒否され、保存ルールやポリシーファイルで上書きできないハードフロアとして扱います。ただし既知の名前を弾くベストエフォートの拒否リストであり、OS 権限やサンドボックスの代わりになる硬性な境界ではありません。リネームや間接的な読み出しまで必ず遮断できるわけではありません。
 - **危険なコマンドの二段階承認**: `terminal` のコマンドは実行前に分類され、`rm -rf /`・`curl … | sh`・`sudo`・`git push --force`・認証情報の読み出しなどは **危険** と判定されます。危険なコマンドは「常に許可」に保存できず、警告と「内容を理解しました」のチェックを経ないと実行できません。`rm -rf node_modules` のようなビルドディレクトリの掃除は「確認を推奨」に留めます。
+- **承認の表示方法（単一の導線）**: 保留中の操作は画面下の実行状況バーの「承認」アクション、またはタイトルバーの承認インジケーターから開く承認一覧（ドロワー）で判断します。会話中の承認カードは内容の確認と危険なコマンドの二段階承認に使いますが、もう一つの入口ではありません。旧バージョンの `approval_display: "banner"` は読み取り時に `status` へ正規化され、次回保存で書き換えられます（設定画面に切り替え項目はありません）。
 
 ### ChatGPT（非公式・専用連携）
 
@@ -226,3 +228,30 @@ Desktop 版の Agent は、ローカルマシンでの作業を最大限効率�
 - サイドバーは 50 件ずつのカーソルページング（`updated_at` + `id`）で読み込み、下端までスクロールすると次のページを取得します。
 - 40 メッセージを超えるトランスクリプトは `@tanstack/react-virtual` で可視領域だけを描画します。
 - コンテキスト圧縮が起きた Run には「履歴を圧縮しました」マーカーを表示し、保持件数・退避したツール結果を確認できます。
+
+---
+
+## 既知の制限（導入前に読む）
+
+これは初期開発版です。以下は**現時点で未対応または意図的に弱い**保護です。過大な期待を避けるため、ここに集約します。
+
+### データ保護
+- **DB は平文 SQLite**です（WAL + 所有者限定 `0600`）。SQLCipher の接続配線は未実装で、設定画面・診断・`--doctor` も「未対応」と表示します。保存時の保護は OS のディスク暗号化（FileVault / BitLocker / LUKS）に依存します。
+- 秘密情報（API キー等）は AES-256-GCM で暗号化し、マスター seed は **macOS / Linux では `.master_seed`（0600）ファイル**、Windows では Credential Manager に置きます。macOS の ad-hoc 署名では Keychain が毎回プロンプトを出すため、既定はファイル方式です。`MIX_SECRET_BACKEND=keychain-seed` で切り替えられます。
+- バックアップ（`MIXBAK`）はパスワード由来の Argon2id + AES-256-GCM で暗号化されますが、**API キーは含みません**。復元後に再入力が必要です。
+
+### ターミナル / ブラウザの隔離
+- ターミナル隔離は既定OFFです。設定画面から有効化すると、macOS は `sandbox-exec`、Linux は `bubblewrap`（なければ `firejail`）で書き込みをワークスペース等に制限します。**Windows は Job Object によるプロセスツリー隔離のみ**で、ファイルシステムの書き込み隔離は未対応です（コマンド文字列によるベストエフォート検出のみ）。
+- `MIXD_UNSANDBOXED_TERMINAL=1` を設定するとサンドボックスを無効化できます。`--doctor` と設定画面に警告が出ますが、実行は止めません。信頼できないコードを安全に実行する用途には使わないでください。
+- ブラウザは Chromium を同梱せず OS の WebView を使います。JS ラッパーによる private IP 遮断はベストエフォートで、DNS rebinding・リダイレクト後の再解決・JS を通らないサブリソースは完全には塞げません。スクリーンショットは macOS のみ実装、Windows / Linux は未実装です。
+
+### 配布 / 更新
+- macOS は Developer ID 署名・公証を行わず **ad-hoc 署名のみ**、Windows インストーラーは**未署名**です。初回起動時に Gatekeeper / SmartScreen の確認が必要です。
+- アプリ内更新は macOS / Windows / Linux AppImage に対応します。**Linux の `.deb` は手動更新**です。更新は終了時に適用され、再起動は手動です。
+
+### 機能差
+- Knowledge 検索は FTS5（trigram）の語彙検索に加え、埋め込みが利用できる場合はベクトル項を混ぜた hybrid 検索を行います。埋め込みは ingest 後にバックグラウンドで生成され、未生成のチャンクは語彙検索へフォールバックします。
+- ChatGPT 連携は OpenAI 公式 API ではなく Codex の非公開バックエンドを利用する**非公式機能**です。規約・アカウント制限のリスクがあります。
+- Spotlight 索引は macOS のみ、LSP は PATH 上の言語サーバーがある場合のみ動作します。
+
+最新の診断は `MIX-agent Desktop --doctor --json` で確認できます（`sandbox` と `secrets` を含みます）。

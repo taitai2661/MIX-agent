@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Info, Search, Sparkles, Zap } from "lucide-react";
 import { api } from "@/lib/api";
@@ -68,8 +68,13 @@ export function ModelsPane() {
     }
   };
 
-  const providerLabel = (id: string) =>
-    providers.data?.find((p) => p.id === id)?.label ?? id;
+  // Stable lookup for the filter and the group headers. It closes over the
+  // providers query, so it is memoized and listed as a dep below instead of
+  // being inlined (which would force the disable comment back).
+  const providerLabel = useCallback(
+    (id: string) => providers.data?.find((p) => p.id === id)?.label ?? id,
+    [providers.data],
+  );
 
   const groups = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -88,8 +93,7 @@ export function ModelsPane() {
       else byProvider.set(model.provider_id, [model]);
     }
     return [...byProvider.entries()];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [models.data, providerFilter, providers.data, query]);
+  }, [models.data, providerFilter, providerLabel, query]);
 
   const total = models.data?.length ?? 0;
   const autoCount = (models.data ?? []).filter((m) => m.auto_candidate).length;

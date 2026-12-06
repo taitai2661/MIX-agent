@@ -488,6 +488,7 @@ async fn step_routing_serves_the_turn_with_the_configured_tier_model() {
         provider_id: "p2".to_string(),
         context_window: 4096,
         keep_alive: None,
+        ..Default::default()
     }];
 
     let outcome = harness.engine.execute(request).await.expect("run");
@@ -562,6 +563,7 @@ async fn budget_pressure_downgrades_the_serving_tier() {
         provider_id: "p2".to_string(),
         context_window: 4096,
         keep_alive: None,
+        ..Default::default()
     }];
 
     let outcome = harness.engine.execute(request).await.expect("run");
@@ -2389,6 +2391,38 @@ async fn a_dangerous_command_overrides_an_always_allow_rule() {
     assert!(
         outcome.tool_calls.is_empty() || outcome.tool_calls.iter().all(|call| call.error.is_some()),
         "the denied command must not have run"
+    );
+}
+
+#[tokio::test]
+async fn an_always_allow_rule_cannot_re_enable_a_credential_path() {
+    // A stored rule is user configuration: it may tighten a tool, but a tool
+    // returning `Deny` for a credential path is a hard floor in dispatch_tool.
+    let harness = Harness::new(vec![
+        tool_turn("c1", "files", r#"{"action":"read","path":".env"}"#),
+        text_turn("stopped"),
+    ])
+    .await;
+    allow_tool(&harness, "files").await;
+    let request = harness.request().await;
+    sqlx::query(
+        "INSERT INTO runs (id, owner_id, data, conversation_id, status, request_key) \
+         VALUES (?, ?, '{}', ?, 'running', ?)",
+    )
+    .bind(request.run_id.to_string())
+    .bind(mixd_storage::records::SINGLE_USER_ID)
+    .bind(request.conversation_id.to_string())
+    .bind("test-credential-deny")
+    .execute(harness.storage.pool())
+    .await
+    .expect("seed run row");
+    let _drain = spawn_event_drain(&harness.engine);
+
+    let outcome = harness.engine.execute(request).await.expect("run");
+    assert!(
+        !outcome.tool_calls.is_empty()
+            && outcome.tool_calls.iter().all(|call| call.error.is_some()),
+        "the `.env` read must be denied even with an always-allow rule"
     );
 }
 

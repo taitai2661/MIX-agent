@@ -9,8 +9,6 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
-from sqlalchemy import select
-
 from mix_agent import config
 from mix_agent.auth.security import read_secret, store_secret
 from mix_agent.db.models import Agent, Artifact, Conversation, MCPConnection, ScheduledJob, Settings, now
@@ -21,6 +19,7 @@ from mix_agent.memory import tools as memory_tools
 from mix_agent.memory.service import RESULT_LIMIT_DEFAULT
 from mix_agent.skills import service as skills
 from mix_agent.tools.network import fetch_public, fetch_public_bytes, request_public
+from sqlalchemy import select
 
 LOGGER = logging.getLogger(__name__)
 

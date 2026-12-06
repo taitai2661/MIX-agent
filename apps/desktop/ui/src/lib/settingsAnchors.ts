@@ -154,13 +154,13 @@ export const SETTINGS_ANCHORS: readonly SettingsAnchor[] = [
   {
     id: "mcp-add",
     tab: "mcp",
-    label: "MCP サーバを追加",
+    label: "MCP サーバーを追加",
     keywords: ["mcp", "server", "stdio"],
   },
   {
     id: "skills-import",
     tab: "skills",
-    label: "取り込む",
+    label: "インポート",
     keywords: ["skill"],
   },
   {
@@ -172,7 +172,7 @@ export const SETTINGS_ANCHORS: readonly SettingsAnchor[] = [
   {
     id: "knowledge-import",
     tab: "knowledge",
-    label: "取り込む",
+    label: "インポート",
     keywords: ["knowledge", "document", "rag"],
   },
 
@@ -217,6 +217,15 @@ export const SETTINGS_ANCHORS: readonly SettingsAnchor[] = [
     keywords: ["logs", "run", "error"],
   },
 ];
+
+/** i18n keys that reach `t()` through a constant instead of a literal call.
+ *
+ *  The scanner for literal translation arguments in `lib/i18n.keys.test.ts`
+ *  cannot see these;
+ *  that test checks this list explicitly instead. */
+export const SETTINGS_ANCHOR_KEYS: readonly string[] = SETTINGS_ANCHORS.map(
+  (anchor) => anchor.label,
+);
 
 /** Anchors whose label or keywords match `query` (case-insensitive). */
 export function matchSettingsAnchors(

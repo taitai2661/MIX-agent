@@ -67,7 +67,7 @@ export const QuestionCard = memo(function QuestionCard({
         // resend it instead of silently dropping the answer.
         setError(
           t(
-            "実行が終了したため回答は届きませんでした。チャット欄から送信し直してください。",
+            "実行が終了したため回答は届きませんでした。入力欄から送信し直してください。",
           ),
         );
       }

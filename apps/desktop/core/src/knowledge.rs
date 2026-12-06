@@ -4,6 +4,9 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::embeddings::{self, EmbeddingTable};
+use crate::retrieval::EmbeddingSource;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnowledgeDoc {
     pub doc_id: String,
@@ -113,19 +116,15 @@ impl KnowledgeService {
         doc_id: &str,
     ) -> anyhow::Result<usize> {
         use sqlx::Row;
-        let rows = sqlx::query("SELECT id, data FROM knowledge")
+        // `doc_id` is a generated column over `$.docId` with an index, so the
+        // lookup uses it instead of parsing every row's `data` blob.
+        let rows = sqlx::query("SELECT id FROM knowledge WHERE doc_id = ?")
+            .bind(doc_id)
             .fetch_all(storage.pool())
             .await?;
         let mut ids = Vec::new();
         for row in rows {
-            let data: serde_json::Value = row
-                .try_get::<String, _>("data")
-                .ok()
-                .and_then(|raw| serde_json::from_str(&raw).ok())
-                .unwrap_or_default();
-            if data.get("docId").and_then(|v| v.as_str()) == Some(doc_id) {
-                ids.push(row.try_get::<String, _>("id").unwrap_or_default());
-            }
+            ids.push(row.try_get::<String, _>("id").unwrap_or_default());
         }
         for id in &ids {
             sqlx::query("DELETE FROM knowledge WHERE id = ?")
@@ -134,6 +133,97 @@ impl KnowledgeService {
                 .await?;
         }
         Ok(ids.len())
+    }
+
+    /// Embed the chunks of one document that have no vector for `source`'s
+    /// model yet. Runs after ingest without making the caller wait.
+    pub async fn embed_doc(
+        storage: &mixd_storage::Storage,
+        source: &EmbeddingSource,
+        doc_id: &str,
+    ) -> anyhow::Result<usize> {
+        use sqlx::Row;
+        // `doc_id` is a generated column over `$.docId` with an index, so this
+        // does not scan the whole Knowledge table for every ingest.
+        let rows = sqlx::query("SELECT id, data FROM knowledge WHERE doc_id = ?")
+            .bind(doc_id)
+            .fetch_all(storage.pool())
+            .await?;
+        let mut pending = Vec::new();
+        for row in rows {
+            let Ok(id) = row.try_get::<String, _>("id") else {
+                continue;
+            };
+            let Ok(raw) = row.try_get::<String, _>("data") else {
+                continue;
+            };
+            let Ok(data) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            if data.get("embedding_model").and_then(|v| v.as_str()) == Some(source.model.as_str())
+                && data.get("embedding").is_some()
+            {
+                continue;
+            }
+            let Some(text) = data.get("text").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            pending.push((id, text.to_string()));
+        }
+        let progress =
+            embeddings::embed_pending(storage, EmbeddingTable::Knowledge, source, pending).await?;
+        Ok(progress.written)
+    }
+
+    /// Embed every chunk that has no vector yet, or one written by a different
+    /// model. Returns how many rows were written.
+    ///
+    /// Read in keyset pages rather than materialising the whole table: a chunk
+    /// blob carries its embedding, so `fetch_all` would hold the entire
+    /// Knowledge base (vectors included) in memory at once.
+    pub async fn backfill_embeddings(
+        storage: &mixd_storage::Storage,
+        source: &EmbeddingSource,
+    ) -> anyhow::Result<usize> {
+        const PAGE: i64 = 256;
+        let mut after = String::new();
+        let mut written = 0usize;
+        loop {
+            let rows: Vec<(String, String)> = sqlx::query_as(
+                "SELECT id, data FROM knowledge \
+                 WHERE id > ?1 AND json_valid(data) \
+                   AND (embedding_model IS NULL OR embedding_model <> ?2 \
+                        OR json_extract(data, '$.embedding') IS NULL) \
+                 ORDER BY id LIMIT ?3",
+            )
+            .bind(&after)
+            .bind(&source.model)
+            .bind(PAGE)
+            .fetch_all(storage.pool())
+            .await?;
+            let Some((last_id, _)) = rows.last() else {
+                break;
+            };
+            after = last_id.clone();
+            let mut pending = Vec::new();
+            for (id, raw) in rows {
+                let Ok(data) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                    continue;
+                };
+                let Some(text) = data.get("text").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                pending.push((id, text.to_string()));
+            }
+            let progress =
+                embeddings::embed_pending(storage, EmbeddingTable::Knowledge, source, pending)
+                    .await?;
+            written += progress.written;
+            if progress.stopped {
+                break;
+            }
+        }
+        Ok(written)
     }
 }
 
@@ -252,5 +342,32 @@ mod tests {
         let text = format!("{}{}", "あ".repeat(3), "b".repeat(50));
         let chunks = split_into_chunks(&text, 1);
         assert_eq!(chunks.concat(), text);
+    }
+
+    /// `delete_doc` must use the indexed `knowledge.doc_id` column while
+    /// removing exactly one document's chunks.
+    #[tokio::test]
+    async fn delete_doc_removes_only_the_requested_document() {
+        let dir = std::env::temp_dir().join(format!("mixd-delete-doc-{}", uuid::Uuid::new_v4()));
+        let storage = mixd_storage::Storage::open(&dir)
+            .await
+            .expect("open temp storage");
+        let target = KnowledgeService::ingest(&storage, "target.md", "target text")
+            .await
+            .expect("ingest target");
+        let other = KnowledgeService::ingest(&storage, "other.md", "other text")
+            .await
+            .expect("ingest other");
+
+        let removed = KnowledgeService::delete_doc(&storage, &target.doc_id)
+            .await
+            .expect("delete doc");
+        assert_eq!(removed, target.chunk_count);
+        let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM knowledge")
+            .fetch_one(storage.pool())
+            .await
+            .expect("count remaining chunks");
+        assert_eq!(remaining, other.chunk_count as i64);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 }

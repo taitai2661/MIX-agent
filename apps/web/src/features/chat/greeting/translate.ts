@@ -1,3 +1,9 @@
+/// Canonical greeting translator shared by both UI editions.
+///
+/// The only edition-specific part is the i18n import path; the sync script
+/// rewrites it for the desktop edition. The `./translations` map is canonical
+/// in this package too. Edit this file and `translations.ts`, not the copies.
+
 import { getLanguage } from "@/app/i18n";
 import { greetingEn } from "./translations";
 

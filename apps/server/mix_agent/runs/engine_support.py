@@ -6,8 +6,6 @@ from collections import defaultdict, deque
 from datetime import timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, select
-
 from mix_agent.context import head_blocks
 from mix_agent.context import task_state as context_task_state
 from mix_agent.db.models import (
@@ -18,7 +16,8 @@ from mix_agent.db.models import (
     now,
 )
 from mix_agent.runs.state import TERMINAL, transition_run
-
+from mix_agent.runs.verification import CHECK_TOOLS
+from sqlalchemy import func, select
 
 PARALLEL_TOOL_LIMIT = 4
 SAME_TOOL_ARGUMENT_LIMIT = 3
@@ -415,26 +414,10 @@ def agent_completion_issue(run, calls):
         if call.data.get("risk") != "read" and call.data.get("tool_id") != "update_plan"
     ]
     if changes:
-        check_ids = {
-            "read_file",
-            "files_list",
-            "search_files",
-            "workspace_check",
-            "browser_read",
-            "browser_screenshot",
-            "browser_extract",
-            "web_search",
-            "web_fetch",
-            "web_fetch_pdf",
-            "knowledge_search",
-            "memory_search",
-            "skill_search",
-            "skill_resource",
-            "schedule_list",
-            "process_list",
-        }
+        # ``CHECK_TOOLS`` is the single definition shared with strict
+        # verification; a second inline copy here silently drifted before.
         if not any(
-            call.data.get("tool_id") in check_ids
+            call.data.get("tool_id") in CHECK_TOOLS
             and isinstance(call.data.get("result"), dict)
             and not call.data["result"].get("error")
             and call.data["result"].get("ok", True)

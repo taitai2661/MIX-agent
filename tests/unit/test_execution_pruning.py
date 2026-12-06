@@ -1,6 +1,7 @@
 """Terminal process entries must not accumulate forever (finding 11)."""
 
 import pytest
+
 from runners.execution import main as execution
 
 

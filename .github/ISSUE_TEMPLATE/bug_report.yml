@@ -1,0 +1,115 @@
+name: Bug report
+description: 不具合を報告する（Desktop / Docker 共通）
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        再現に必要な情報をできるだけ具体的に書いてください。
+        Desktop 版は `--doctor --json` の出力が切り分けに最も効きます。
+
+  - type: dropdown
+    id: edition
+    attributes:
+      label: エディション
+      options:
+        - Desktop (Tauri)
+        - Docker (自宅鯖 / Web)
+        - 両方
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: バージョン
+      description: アプリ内の表示、または `MIX-agent Desktop --version` / `package.json` の値
+      placeholder: "0.5.9"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 10/11 (x64)
+        - Linux (x64)
+        - Docker (ホストOSを備考に記載)
+    validations:
+      required: true
+
+  - type: input
+    id: webview
+    attributes:
+      label: WebView / ランタイム
+      description: Desktop 版のみ。macOS は OS バージョン、Windows は WebView2 のバージョン、Linux は WebKitGTK のバージョン
+      placeholder: "例: macOS 15.1 / WebView2 131.0 / WebKitGTK 2.46"
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待する動作
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 実際の動作（エラーメッセージ・スクリーンショット）
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Desktop の診断情報
+      description: |
+        `MIX-agent Desktop --doctor --json` の出力を貼ってください。
+        API キーやプロンプト本文は含まれませんが、貼る前に一度目視確認してください。
+      render: json
+    validations:
+      required: true
+
+  - type: dropdown
+    id: sandbox
+    attributes:
+      label: ターミナルサンドボックス
+      description: 設定 ▸ 一般、または `--doctor` の `sandbox` を確認（既定値は OS により異なる）
+      options:
+        - 有効
+        - 無効
+        - 不明 / 未確認
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: ログ
+      description: 設定 ▸ 診断から取得できるログ、またはターミナルの出力
+      render: text
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 確認
+      options:
+        - label: 既存の Issue を検索し、重複がないことを確認しました
+          required: true
+        - label: API キー・トークン・個人情報を貼り付けていません
+          required: true

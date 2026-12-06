@@ -2,6 +2,11 @@
 
 import type { RiskAssessment } from "./runEvents";
 
+/** Legacy settings key. The only surface is the run status bar's 承認 action,
+ *  which opens the review drawer; old `banner` rows are normalised to `status`
+ *  by the backend. */
+export type ApprovalDisplay = "status";
+
 export interface HealthReport {
   status: string;
   storage: boolean;
@@ -232,6 +237,10 @@ export interface SandboxStatus {
   reason: string | null;
   platform: "macos" | "linux" | "windows" | "other";
   network_supported: boolean;
+  /** Non-fatal caveat, e.g. Windows has no filesystem write isolation. */
+  warning: string | null;
+  /** `MIXD_UNSANDBOXED_TERMINAL` is set: new shells start unsandboxed. */
+  escape_hatch: boolean;
 }
 
 export interface ConversationPage {
@@ -362,6 +371,11 @@ export interface SettingsView {
   sandbox_terminal: boolean;
   sandbox_terminal_network: boolean;
   approval_ttl_minutes: number;
+  /**
+   * Legacy settings key, always `"status"` in current builds. The 承認 action
+   * lives in the run status bar above the composer and opens the review drawer.
+   */
+  approval_display: ApprovalDisplay;
   monthly_budget_usd: number | null;
   /**
    * Reserved for the future SQLCipher migration; always `false` today.
@@ -635,6 +649,8 @@ export interface DiagnosticsReport {
   /// True once the storage layer is encrypted at rest; always false until
   /// the SQLCipher migration lands.
   db_encrypted: boolean;
+  /// Failures from the startup audit-chain check (tampering is never silent).
+  warnings: string[];
 }
 
 export interface DiagnosticsExport {

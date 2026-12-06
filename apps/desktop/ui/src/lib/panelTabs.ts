@@ -20,9 +20,9 @@ export interface RightPanelTabDefinition {
 /**
  * Single source of truth for the tab strip.
  *
- * `App` (full-view eligibility), `RightPanel` (header visibility) and
- * `RightPanelHeader` (the strip itself) all derive from this list, so adding a
- * tab cannot leave one of them behind.
+ * `App` (full-view eligibility), `RightPanel` (chrome visibility) and
+ * `PanelTabStrip` (the strip itself) all derive from this list, so adding a tab
+ * cannot leave one of them behind.
  */
 export const RIGHT_PANEL_TABS: readonly RightPanelTabDefinition[] = [
   { value: "activity", label: "アクティビティ" },

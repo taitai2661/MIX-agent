@@ -7,7 +7,6 @@ attachment-only ``Content-Disposition`` policy in one place.
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-
 from mix_agent import config
 from mix_agent.api.common import context, own
 from mix_agent.api.schemas import ArtifactView

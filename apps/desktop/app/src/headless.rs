@@ -270,6 +270,8 @@ async fn execute(mut args: Args) -> anyhow::Result<i32> {
         monthly_pressure: 0.0,
     };
 
+    let embedding = embeddings.resolve().await;
+    engine.set_embedding(request.run_id, embedding).await;
     let mut events = engine.subscribe();
     let execute = engine.execute(request);
     tokio::pin!(execute);

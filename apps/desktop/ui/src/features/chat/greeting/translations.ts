@@ -1,15 +1,21 @@
 /**
  * English text for every greeting fragment and suggestion, keyed by its
- * stable id. Japanese is the canonical source (`pools.ts` /
- * `suggestions.ts`); this map is the only English copy, so editing the
- * Japanese wording cannot silently break the translation the way the old
- * Japanese-text-keyed dictionary did.
+ * stable id. Japanese is the canonical source (`pools.ts` / `suggestions.ts`);
+ * this map is the only English copy, so editing the Japanese wording cannot
+ * silently break the translation the way the old Japanese-text-keyed
+ * dictionary did.
+ *
+ * Canonical source for both editions: `scripts/sync-greeting.py` copies this
+ * file verbatim into `apps/web` and `apps/desktop/ui`. Edit this file, not
+ * the copies. It is the union of both editions' ids; shared ids have one
+ * common English wording, so an edition can no longer keep a private map.
  *
  * `scripts/check-greeting-parity.py` (run in CI) fails when a fragment or
- * suggestion has no entry here, or when the two editions disagree.
+ * suggestion has no entry here, or when an edition's copy has drifted.
  */
 export const greetingEn: Readonly<Record<string, string>> = {
-  "ac-1": "There are no threads yet, so you can set things up from scratch.",
+  "ac-1":
+    "There are no conversations yet, so you can set things up from scratch.",
   "ac-2":
     "There is no record yet, so the approach is entirely yours to choose.",
   "ac-3": "The history is empty. Let's start with the first one.",
@@ -202,40 +208,61 @@ export const greetingEn: Readonly<Record<string, string>> = {
   "rt-4": "Welcome back. If your thinking has changed, just tell me.",
   "rt-5": "Welcome back. Good to be talking again.",
   "rt-6": "Welcome back. What shall we move forward today?",
+  "sg-agent.label": "Put assistants to their best use",
+  "sg-agent.prompt":
+    "List the saved assistants and suggest which to use for what.",
   "sg-browser.label": "Check it in the browser",
   "sg-browser.prompt":
     "Open it in the browser and confirm it matches what you intended.",
   "sg-daylog.label": "Summarise today's work log",
-  "sg-daylog.prompt": "Summarise today's threads into a work log.",
+  "sg-daylog.prompt": "Summarise today's conversations into a work log.",
   "sg-diff.label": "Review the latest changes",
   "sg-diff.prompt":
     "Show me the remaining changes as a diff so I can check they match what you intended.",
   "sg-explain.label": "Summarise what this code does and why, in Japanese",
   "sg-explain.prompt": "Summarise what this code does and why, in Japanese",
-  "sg-first.label": "Start the first thread",
+  "sg-first.label": "Start the first conversation",
   "sg-first.prompt":
-    "Show me how MIX-agent works, using a realistic situation.",
+    "Show me how MIX agent works, using a realistic situation.",
   "sg-folder.label": "Show me the folder layout",
   "sg-folder.prompt": "List the contents of this folder.",
   "sg-instructions.label": "Review the project instructions",
   "sg-instructions.prompt":
     "List this project's instructions and check for gaps or contradictions.",
+  "sg-memory.label": "Keep a preference as a memory",
+  "sg-memory.prompt":
+    "Save the preference you picked up this time as a memory.",
+  "sg-pinned.label": "Bring pinned conversations together",
+  "sg-pinned.prompt":
+    "List the pinned conversations and organise how they relate.",
   "sg-plan.label": "Break it down into steps",
   "sg-plan.prompt": "Lay out what to do next as a sequence of steps.",
-  "sg-project.label": "Set up a project",
-  "sg-project.prompt": "Use this folder as the project's working directory.",
+  "sg-project.label": "Review the project instructions",
+  "sg-project.prompt":
+    "List the project instructions and check for gaps or contradictions.",
   "sg-readme.label": "Draft a README for this project",
   "sg-readme.prompt": "Draft a README for this project",
   "sg-refactor.label": "Suggest a refactor, with the safety net for it",
   "sg-refactor.prompt": "Suggest a refactor, with the safety net for it",
+  "sg-research.label": "Research the web and write a report",
+  "sg-research.prompt": "Research the web and create a report with citations.",
   "sg-resume.label": "Continue from yesterday",
   "sg-resume.prompt":
-    "Review the previous thread and continue from where it stopped.",
+    "Review the previous conversation and continue from where it stopped.",
+  "sg-review.label": "Find the gaps in the record",
+  "sg-review.prompt":
+    "List the recent conversations and identify where the thread breaks off.",
+  "sg-schedule.label": "Set up a scheduled run",
+  "sg-schedule.prompt":
+    "Set up the work you want repeated daily as a scheduled run.",
+  "sg-season.label": "Organise the seasonal schedule",
+  "sg-season.prompt":
+    "Organise the seasonal events and plans, then suggest what to do next.",
   "sg-tests.label": "Run the tests and show me the result",
   "sg-tests.prompt": "Run the relevant tests and investigate any failures.",
-  "sg-tidy.label": "Tidy up recent threads",
+  "sg-tidy.label": "Tidy up recent conversations",
   "sg-tidy.prompt":
-    "List the recent threads and suggest where the title and the content disagree.",
+    "List the recent conversations and suggest where the title and the content disagree.",
   "sg-todos.label": "Collect every TODO in this repository",
   "sg-todos.prompt": "Collect every TODO in this repository",
   "sm-1": "In the heat, short stretches are easier to keep up.",
@@ -286,7 +313,7 @@ export const greetingEn: Readonly<Record<string, string>> = {
   "wi-3": "It is a quiet season.",
   "wk-1": "There is nothing recorded yet, so it can be designed from scratch.",
   "wk-2": "With nothing here yet, the constraints are yours to set.",
-  "wk-3": "The number of threads is still modest.",
+  "wk-3": "The number of conversations is still modest.",
   "wk-4":
     "There is a little history, so it looks like we can start right away.",
   "wk-5": "Gaps can be picked out of the accumulated record.",

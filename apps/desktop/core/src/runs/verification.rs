@@ -20,23 +20,79 @@ pub struct VerificationGate {
     pub required_tools: Vec<String>,
 }
 
-/// Commands whose bare name makes a `terminal` call destructive.
+/// Who ran a command that was reported to the ledger.
+///
+/// Only [`CommandProvenance::Engine`] may unlock the check gate. A model can
+/// type `pnpm test`, `pnpm test --help`, or even `echo pnpm test` into the
+/// terminal; none of those proves the engine actually ran the project's check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandProvenance {
+    /// The engine's own auto-verify dispatch of `verify_command`.
+    Engine,
+    /// A `terminal` Tool call issued by the model.
+    Model,
+}
+
+impl CommandProvenance {
+    /// Stable checkpoint spelling (serde snake_case would give the same).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Engine => "engine",
+            Self::Model => "model",
+        }
+    }
+}
+
+/// The source of a recorded command.
+///
+/// A borrowed `&str` is command *text read from a model Tool call*, so it is
+/// `Model`. An owned `String` is a command the engine copied out of its own
+/// configuration and dispatched itself, so it is `Engine`. Keeping the default
+/// on the borrowed form means a model-issued command can never accidentally
+/// unlock the gate when a caller forgets to name a provenance.
+pub trait CommandSource {
+    fn command_text(&self) -> &str;
+    fn provenance(&self) -> CommandProvenance;
+}
+
+impl CommandSource for str {
+    fn command_text(&self) -> &str {
+        self
+    }
+    fn provenance(&self) -> CommandProvenance {
+        CommandProvenance::Model
+    }
+}
+
+impl CommandSource for String {
+    fn command_text(&self) -> &str {
+        self.as_str()
+    }
+    fn provenance(&self) -> CommandProvenance {
+        CommandProvenance::Engine
+    }
+}
+
+impl<T: CommandSource + ?Sized> CommandSource for &T {
+    fn command_text(&self) -> &str {
+        (*self).command_text()
+    }
+    fn provenance(&self) -> CommandProvenance {
+        (*self).provenance()
+    }
+}
+
+/// Commands whose bare name makes a `terminal` call destructive. Kept in step
+/// with the dangerous-command set in `tools::risk`.
 const DESTRUCTIVE_COMMANDS: &[&str] = &[
     "rm", "rmdir", "mv", "dd", "mkfs", "chmod", "chown", "chgrp", "kill", "pkill", "killall",
     "truncate", "shred", "tee", "unlink",
 ];
 
-/// Multi-word fixtures that a token walk would miss.
-const DESTRUCTIVE_GIT: &[&str] = &[
-    "git reset",
-    "git clean",
-    "git checkout",
-    "git restore",
-    "git branch -d",
-    "git branch -D",
-    "git push --force",
-    "git push -f",
-];
+/// `git` subcommands that destroy worktree/index state. The command name is
+/// matched on a token boundary (skipping global flags such as `--no-pager`),
+/// so `git --no-pager reset` is caught without flagging `echo git reset`.
+const DESTRUCTIVE_GIT: &[&str] = &["reset", "clean", "checkout", "restore"];
 
 #[derive(Default)]
 pub struct VerificationLedger {
@@ -61,6 +117,9 @@ pub struct VerificationLedger {
     /// read the effect back?", this one asks "did you run the project's own
     /// check?". A file can be read back correctly and still be broken.
     unverified: std::collections::BTreeSet<String>,
+    /// Provenance of the command that last cleared the check gate, exposed so
+    /// callers and tests can prove a model-issued command never forged it.
+    verified_by: Option<CommandProvenance>,
 }
 
 impl VerificationLedger {
@@ -94,11 +153,13 @@ impl VerificationLedger {
     /// concluded unverified. `lexical_clean` is already used for shell write
     /// targets, so the two spellings now agree without any I/O.
     fn key_path(&self, path: &str) -> String {
-        let normalised = lexical_clean(std::path::Path::new(&path.replace('\\', "/")));
+        let slashed = path.replace('\\', "/");
+        let normalised = lexical_clean(std::path::Path::new(&slashed));
         // On Windows a slash-prefixed path such as `/workspace/a.rs` is
         // *rooted* but `Path::is_absolute()` is false without a drive prefix.
-        // Treat both spellings as absolute so they share one ledger key.
-        let rooted = path.starts_with('/') || path.starts_with('\\') || normalised.is_absolute();
+        // Check the normalised spelling so backslashes cannot disagree with
+        // the path the key is actually built from.
+        let rooted = slashed.starts_with('/') || normalised.is_absolute();
         let key = if rooted {
             match self.root.as_deref().map(lexical_clean) {
                 Some(root) => normalised
@@ -142,30 +203,110 @@ impl VerificationLedger {
         self.unverified.insert(self.key_path(path));
     }
 
-    /// Record a shell command the agent ran.
+    /// Record a shell command that ran.
     ///
-    /// A successful run clears the check gate only when it *is* the configured
-    /// check — otherwise any successful command (`ls`, `echo`) would count as
-    /// verification, which is how a gate like this usually fails open in
-    /// practice.
+    /// A successful run confirms a destructive effect keyed by that very
+    /// command: an un-scoped `grep` used to clear *every* outstanding `cmd:`
+    /// effect, which let a run conclude after an unrelated read. Only
+    /// re-running the exact command is accepted as its read-back, regardless of
+    /// who ran it.
     ///
-    /// It also confirms a destructive effect keyed by that very command: an
-    /// un-scoped `grep` used to clear *every* outstanding `cmd:` effect, which
-    /// let a run conclude after an unrelated read. Only re-running the exact
-    /// command is accepted as its read-back.
-    pub fn note_command(&mut self, command: &str, exit_ok: bool) {
+    /// The *check gate* is stricter: only the engine's own auto-verify dispatch
+    /// of the configured command may clear it. A model-issued terminal call is
+    /// never enough — `pnpm test --help` and `echo pnpm test` used to satisfy
+    /// it, and even a genuine `pnpm test` typed by the model is not proof that
+    /// the engine ran the check. See [`CommandSource`] for how provenance is
+    /// carried without changing the engine's call sites.
+    pub fn note_command<S: CommandSource + ?Sized>(&mut self, command: &S, exit_ok: bool) {
+        self.record_command(command.command_text(), exit_ok, command.provenance());
+    }
+
+    /// Explicit form of [`Self::note_command`] for callers that know who ran
+    /// the command and want to name it rather than rely on [`CommandSource`].
+    pub fn record_command(&mut self, command: &str, exit_ok: bool, provenance: CommandProvenance) {
         if !exit_ok {
             return;
         }
-        let key = format!("cmd:{}", command.trim());
+        let text = command;
+        let key = format!("cmd:{}", text.trim());
         self.confirmed.insert(key.clone());
         self.outstanding.remove(&key);
+
         let Some(configured) = self.verify_command.as_deref() else {
             return;
         };
-        if command_matches_variant(command, configured) {
-            self.unverified.clear();
+        // Explicitly reject commands that do not execute anything, even though
+        // the provenance check below rejects every model command anyway. This
+        // keeps the forgery shapes documented next to the rule they defeat.
+        if is_non_executing_wrapper(text) {
+            return;
         }
+        if provenance != CommandProvenance::Engine {
+            return;
+        }
+        // The engine runs the configured command verbatim, so only exact argv
+        // token equality counts. Prefixes (`cd x && …`), suffixes (`--help`)
+        // and lookalike scripts (`pnpm test:unit`) must not satisfy it.
+        if !exact_argv_match(text, configured) {
+            return;
+        }
+        self.unverified.clear();
+        self.verified_by = Some(CommandProvenance::Engine);
+    }
+
+    /// Provenance of the command that last cleared the check gate.
+    pub fn verified_by(&self) -> Option<CommandProvenance> {
+        self.verified_by
+    }
+
+    /// Stable label for persisting provenance in a checkpoint.
+    pub fn provenance_label(&self) -> Option<&'static str> {
+        self.verified_by.map(CommandProvenance::label)
+    }
+
+    /// Inverse of [`CommandProvenance::label`], for checkpoint restore.
+    pub fn parse_provenance(label: Option<&str>) -> Option<CommandProvenance> {
+        match label {
+            Some("engine") => Some(CommandProvenance::Engine),
+            Some("model") => Some(CommandProvenance::Model),
+            _ => None,
+        }
+    }
+
+    /// Paths already confirmed by a read, sorted for a stable checkpoint.
+    pub fn confirmed(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.confirmed.iter().cloned().collect();
+        out.sort();
+        out
+    }
+
+    /// Workspace root as a persisted string.
+    pub fn root(&self) -> Option<String> {
+        self.root.as_ref().map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// Restore the ledger captured in a checkpoint. Only a checkpoint may set
+    /// these fields directly — live calls must still go through `record_command`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn restore_from(
+        &mut self,
+        outstanding: std::collections::HashMap<String, String>,
+        confirmed: Vec<String>,
+        root: Option<String>,
+        last_reason: Option<String>,
+        verify_command: Option<String>,
+        unverified: Vec<String>,
+        verified_by: Option<CommandProvenance>,
+    ) {
+        self.outstanding = outstanding;
+        self.confirmed = confirmed.into_iter().collect();
+        self.root = root.filter(|r| !r.is_empty()).map(std::path::PathBuf::from);
+        self.last_reason = last_reason;
+        if let Some(command) = verify_command.filter(|c| !c.trim().is_empty()) {
+            self.verify_command = Some(command);
+        }
+        self.unverified = unverified.into_iter().collect();
+        self.verified_by = verified_by;
     }
 
     /// `true` when a change is still waiting for the project's check.
@@ -252,6 +393,11 @@ impl VerificationLedger {
         out
     }
 
+    /// Full effect-key → reason map, for checkpoint persistence.
+    pub fn outstanding_map(&self) -> std::collections::HashMap<String, String> {
+        self.outstanding.clone()
+    }
+
     pub fn last_reason(&self) -> Option<String> {
         self.last_reason.clone()
     }
@@ -285,44 +431,39 @@ fn effect_key(tool: &str, args: &serde_json::Value) -> String {
     }
 }
 
-/// A character that separates a shell command from its surroundings.
-fn is_command_boundary(c: char) -> bool {
-    c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '"' | '\'')
+/// Exact argv-token equality between a command and the configured check.
+///
+/// The engine dispatches `verify_command` verbatim, so there is no reason to
+/// tolerate a prefix, a suffix or a different script name: `pnpm test --help`
+/// must not satisfy `pnpm test`, and `pnpm test:unit` must not either.
+fn exact_argv_match(command: &str, configured: &str) -> bool {
+    let command: Vec<&str> = command.split_whitespace().collect();
+    let configured: Vec<&str> = configured.split_whitespace().collect();
+    !configured.is_empty() && command == configured
 }
 
-/// `true` when `command` runs `configured`, with or without extra arguments.
-///
-/// Substring matching alone would let `pnpm test:unit` satisfy a configured
-/// `pnpm test`, so the match has to sit on command boundaries on *both* sides:
-/// `latest` must not satisfy `test` just because `test` is a suffix of it. A
-/// prefix like `cd x && ` and a suffix like ` -- --nocapture` both still count,
-/// which is what makes this usable at all: the model rarely retypes the command
-/// character for character.
-fn command_matches_variant(command: &str, configured: &str) -> bool {
-    let configured = configured.trim();
-    if configured.is_empty() {
-        return false;
+/// A command that prints its argument instead of executing it, or asks a tool
+/// for help/version output. These are the classic ways to make a verification
+/// gate believe a check ran: `echo pnpm test`, `pnpm test --help`,
+/// `pnpm test --version`. Rejected independently of provenance so the rule
+/// survives future changes to how commands are recorded.
+fn is_non_executing_wrapper(command: &str) -> bool {
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    let Some(first) = tokens.first() else {
+        return true;
+    };
+    if matches!(
+        first.trim_matches(|c: char| matches!(c, '\'' | '"' | '`')),
+        "echo" | "printf" | "print" | "cat" | "#"
+    ) {
+        return true;
     }
-    let command = command.trim();
-    let mut from = 0usize;
-    while let Some(offset) = command[from..].find(configured) {
-        let start = from + offset;
-        let end = start + configured.len();
-        let left_ok = start == 0
-            || command[..start]
-                .chars()
-                .last()
-                .is_none_or(is_command_boundary);
-        let right_ok = command[end..]
-            .chars()
-            .next()
-            .is_none_or(is_command_boundary);
-        if left_ok && right_ok {
-            return true;
-        }
-        from = end;
-    }
-    false
+    tokens.iter().any(|token| {
+        matches!(
+            token.trim_matches(|c: char| matches!(c, '\'' | '"' | '`')),
+            "-h" | "--help" | "-V" | "--version"
+        )
+    })
 }
 
 /// Files a Tool call changed, so the engine can arm the check gate.
@@ -371,6 +512,151 @@ pub fn destructive_reason(tool: &str, args: &serde_json::Value) -> Option<String
     }
 }
 
+/// Light shell tokenization for destructive-command detection.
+///
+/// Segments are split at `;`, `&&`, `||`, `|`, `&` and newlines; quotes keep
+/// their contents in one token so `python -c "os.remove(...)"` is not split at
+/// the inner punctuation. This is deliberately not a shell parser: it only
+/// needs a command name and its flags, and must never execute anything.
+fn shell_segments(command: &str) -> Vec<Vec<String>> {
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    let mut token = String::new();
+    let mut quote: Option<char> = None;
+    let mut in_token = false;
+    let mut escaped = false;
+    let flush = |current: &mut Vec<String>, token: &mut String, in_token: &mut bool| {
+        if *in_token || !token.is_empty() {
+            current.push(std::mem::take(token));
+            *in_token = false;
+        }
+    };
+    for ch in command.chars() {
+        if escaped {
+            token.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            } else {
+                token.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' | '`' => {
+                quote = Some(ch);
+                in_token = true;
+            }
+            c if c.is_whitespace() => flush(&mut current, &mut token, &mut in_token),
+            ';' | '|' | '&' | '\n' => {
+                flush(&mut current, &mut token, &mut in_token);
+                if !current.is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+            }
+            '>' | '<' => {
+                flush(&mut current, &mut token, &mut in_token);
+                current.push(ch.to_string());
+            }
+            c => {
+                token.push(c);
+                in_token = true;
+            }
+        }
+    }
+    flush(&mut current, &mut token, &mut in_token);
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    segments
+}
+
+/// Destructive form in one shell segment, matching a command *name* rather than
+/// a substring (`echo rm -rf /` must not be flagged, `rm -r` must be).
+fn segment_destructive_reason(tokens: &[String]) -> Option<String> {
+    // Skip environment assignments, wrappers (`env`, `sudo`) and leading
+    // global options, but never `echo` — text mentioning a command is not that
+    // command.
+    const WRAPPERS: &[&str] = &[
+        "sudo", "doas", "pkexec", "env", "command", "nice", "nohup", "xargs",
+    ];
+    let mut index = 0usize;
+    while index < tokens.len()
+        && (tokens[index].contains('=')
+            || WRAPPERS.contains(&tokens[index].as_str())
+            || (tokens[index].starts_with('-') && !tokens[index].starts_with("--")))
+    {
+        index += 1;
+    }
+    let exe = tokens.get(index)?.as_str();
+    let rest = &tokens[index + 1..];
+
+    if DESTRUCTIVE_COMMANDS.contains(&exe) {
+        return Some(format!("destructive command ({exe})"));
+    }
+    if matches!(exe, "python" | "python3" | "py") && rest.iter().any(|t| t == "-c" || t == "-C") {
+        let script = rest.join(" ");
+        if script.contains("os.remove")
+            || script.contains("os.unlink")
+            || script.contains("shutil.rmtree")
+            || script.contains("unlink(")
+        {
+            return Some("scripted delete".to_string());
+        }
+    }
+    if matches!(exe, "sed" | "perl")
+        && rest.iter().any(|t| {
+            let t = t.as_str();
+            t == "-i" || (t.starts_with("-i") && t.len() > 2) || t == "--in-place"
+        })
+    {
+        return Some(format!("in-place edit ({exe})"));
+    }
+    if exe == "find" {
+        if rest.iter().any(|t| t == "-delete" || t == "--delete") {
+            return Some("find -delete".to_string());
+        }
+        if rest.windows(2).any(|w| {
+            w[0] == "-exec"
+                && matches!(
+                    w[1].as_str(),
+                    "rm" | "unlink" | "shred" | "/bin/rm" | "/usr/bin/rm"
+                )
+        }) {
+            return Some("find -exec rm".to_string());
+        }
+    }
+    if exe == "git" {
+        // `git --no-pager reset` is the same wipe as `git reset --hard`.
+        let sub = rest
+            .iter()
+            .find(|t| !t.starts_with('-') && !t.contains('='))
+            .map(String::as_str)
+            .unwrap_or("");
+        if DESTRUCTIVE_GIT.contains(&sub) {
+            return Some(format!("destructive git command ({sub})"));
+        }
+        if sub == "branch" && rest.iter().any(|t| t == "-D" || t == "-d") {
+            return Some("destructive git command (branch -d)".to_string());
+        }
+        if sub == "push"
+            && rest
+                .iter()
+                .any(|t| t == "--force" || t == "-f" || t.starts_with("--force-with-lease"))
+        {
+            return Some("destructive git command (push --force)".to_string());
+        }
+    }
+    None
+}
+
 /// Detect a destructive shell command without the substring false positives of
 /// the previous fragment list (where `"rm "` matched `"confirm "`).
 pub fn shell_destructive_reason(command: &str) -> Option<String> {
@@ -380,23 +666,9 @@ pub fn shell_destructive_reason(command: &str) -> Option<String> {
     if scrubbed.contains(">>") || scrubbed.contains('>') {
         return Some("shell output redirection".to_string());
     }
-    for pattern in DESTRUCTIVE_GIT {
-        if command.contains(pattern) {
-            return Some(format!("destructive git command ({pattern})"));
-        }
-    }
-    for raw in scrubbed
-        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '{' | '}'))
-    {
-        let token = raw.trim_matches(|c: char| matches!(c, '\'' | '"' | '`' | '$' | '(' | ')'));
-        if token.is_empty() {
-            continue;
-        }
-        if DESTRUCTIVE_COMMANDS.contains(&token) {
-            return Some(format!("destructive command ({token})"));
-        }
-        if token == "-delete" || token == "--delete" {
-            return Some("find -delete".to_string());
+    for segment in shell_segments(command) {
+        if let Some(reason) = segment_destructive_reason(&segment) {
+            return Some(reason);
         }
     }
     None
@@ -720,6 +992,23 @@ mod tests {
     }
 
     #[test]
+    fn a_backslash_rooted_path_shares_the_slash_rooted_key() {
+        let mut ledger = VerificationLedger::default().with_root(Some("/workspace"));
+        ledger.requires_confirmation(
+            "edit",
+            &args(serde_json::json!({"path": "\\workspace\\a.rs"})),
+        );
+        assert_eq!(ledger.outstanding(), vec!["path:a.rs".to_string()]);
+
+        // The same file spelled with forward slashes must clear that gate.
+        ledger.confirm(
+            "files",
+            &args(serde_json::json!({"action": "read", "path": "/workspace/a.rs"})),
+        );
+        assert!(!ledger.is_blocked());
+    }
+
+    #[test]
     fn an_unscoped_read_does_not_confirm_a_command_effect() {
         let mut ledger = VerificationLedger::default();
         ledger.requires_confirmation(
@@ -776,6 +1065,12 @@ mod tests {
         assert!(!ledger.is_blocked());
     }
 
+    /// An owned `String` is how the engine records its own auto-verify run; a
+    /// borrowed `&str` is how it records a model's terminal call.
+    fn engine_run(ledger: &mut VerificationLedger, command: &str) {
+        ledger.note_command(&command.to_string(), true);
+    }
+
     #[test]
     fn a_mutation_arms_the_check_gate_and_the_check_clears_it() {
         let mut ledger = VerificationLedger::new(Some("pnpm rust:test".into()));
@@ -783,8 +1078,9 @@ mod tests {
         assert!(ledger.needs_verification());
         assert_eq!(ledger.unverified(), vec!["src/lib.rs".to_string()]);
 
-        ledger.note_command("pnpm rust:test", true);
+        engine_run(&mut ledger, "pnpm rust:test");
         assert!(!ledger.needs_verification());
+        assert_eq!(ledger.verified_by(), Some(CommandProvenance::Engine));
     }
 
     #[test]
@@ -795,7 +1091,7 @@ mod tests {
         ledger.note_command("ls -la", true);
         assert!(ledger.needs_verification(), "`ls` is not a check");
 
-        ledger.note_command("pnpm rust:test", false);
+        ledger.note_command(&"pnpm rust:test".to_string(), false);
         assert!(
             ledger.needs_verification(),
             "a failing check must not clear the gate"
@@ -816,14 +1112,36 @@ mod tests {
     }
 
     #[test]
-    fn extra_arguments_still_satisfy_the_configured_command() {
+    fn an_engine_run_with_extra_arguments_is_not_the_configured_check() {
         let mut ledger = VerificationLedger::new(Some("pnpm rust:test".into()));
         ledger.note_mutation("src/lib.rs");
-        ledger.note_command(
-            "cd mix-agent-desktop && pnpm rust:test -- --nocapture",
-            true,
+        ledger.note_command(&"cd x && pnpm rust:test -- --nocapture".to_string(), true);
+        assert!(
+            ledger.needs_verification(),
+            "the engine dispatches the configured command verbatim; extra argv is a different command"
         );
+    }
+
+    #[test]
+    fn only_the_engines_own_check_run_unlocks_the_gate() {
+        let mut ledger = VerificationLedger::new(Some("pnpm test".into()));
+        ledger.note_mutation("src/lib.rs");
+
+        // Forgery shapes: help/version output and an `echo`-style wrapper.
+        ledger.note_command("echo pnpm test", true);
+        ledger.note_command("pnpm test --help", true);
+        ledger.note_command("pnpm test --version", true);
+        // Even the exact command typed by the model is not the engine's run.
+        ledger.note_command("pnpm test", true);
+        assert!(
+            ledger.needs_verification(),
+            "no model-issued command may satisfy the check gate"
+        );
+        assert_eq!(ledger.verified_by(), None);
+
+        engine_run(&mut ledger, "pnpm test");
         assert!(!ledger.needs_verification());
+        assert_eq!(ledger.verified_by(), Some(CommandProvenance::Engine));
     }
 
     #[test]
@@ -838,7 +1156,7 @@ mod tests {
     }
 
     #[test]
-    fn a_configured_command_must_match_on_its_left_boundary_too() {
+    fn a_model_command_with_the_configured_suffix_does_not_unlock() {
         let mut ledger = VerificationLedger::new(Some("test".into()));
         ledger.note_mutation("src/lib.rs");
         // `latest` ends in `test`, but it is a different command.
@@ -847,7 +1165,7 @@ mod tests {
             ledger.needs_verification(),
             "`latest` must not satisfy a configured `test`"
         );
-        ledger.note_command("cargo test", true);
+        engine_run(&mut ledger, "test");
         assert!(!ledger.needs_verification());
     }
 
@@ -931,6 +1249,38 @@ mod tests {
         assert!(
             destructive_reason("terminal", &serde_json::json!({"command": "git status"})).is_none()
         );
+    }
+
+    #[test]
+    fn destructive_variants_are_matched_on_command_names() {
+        for command in [
+            "rm -r src",
+            "git restore --staged .",
+            "git --no-pager reset --hard HEAD~1",
+            "sed -i 's/a/b/' src/file.rs",
+            "perl -i -pe 's/a/b/' src/file.rs",
+            "python3 -c 'import os; os.remove(\"/tmp/x\")'",
+            "python -c 'import shutil; shutil.rmtree(\"/tmp/x\")'",
+            "find . -name '*.tmp' -exec rm {} +",
+            "unlink old.txt",
+        ] {
+            assert!(
+                shell_destructive_reason(command).is_some(),
+                "{command} must be destructive"
+            );
+        }
+        for command in [
+            "echo rm -rf /",
+            "echo git restore .",
+            "echo pnpm test",
+            "git status",
+            "cargo test",
+        ] {
+            assert!(
+                shell_destructive_reason(command).is_none(),
+                "{command} must not be destructive"
+            );
+        }
     }
 
     #[test]

@@ -84,7 +84,7 @@ export function BrowserSurface({
       className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-inset"
     >
       <div className="pointer-events-none flex max-w-64 flex-col items-center gap-1.5 p-6 text-center text-xs text-faint">
-        <Globe size={18} />
+        <Globe size={16} />
         <span>{t("ネイティブブラウザを読み込んでいます…")}</span>
       </div>
     </div>

@@ -1,5 +1,191 @@
 use super::*;
 
+/// What one provider stream produced, before DSML healing and tool-call
+/// assembly. Kept separate from `TurnResult` so the stream itself can be bound
+/// by a hard deadline and retried without re-emitting content to the user.
+struct CollectedStream {
+    text: String,
+    reasoning: String,
+    usage: Option<Usage>,
+    finish_reason: Option<String>,
+    error: Option<String>,
+    native_items: Vec<serde_json::Value>,
+    pending: HashMap<String, (String, String)>,
+    order: Vec<String>,
+    ttft: Option<Duration>,
+    /// A retryable failure arrived before ANY visible content (text, reasoning
+    /// or a tool call). The caller may re-request the same model once; replaying
+    /// a partially delivered answer would duplicate it in the transcript.
+    retryable_before_content: bool,
+}
+
+impl CollectedStream {
+    fn timed_out(message: String) -> Self {
+        Self {
+            text: String::new(),
+            reasoning: String::new(),
+            usage: None,
+            finish_reason: None,
+            error: Some(message),
+            native_items: Vec::new(),
+            pending: HashMap::new(),
+            order: Vec::new(),
+            ttft: None,
+            // The deadline error names a timeout and is classified as Transport
+            // by `ProviderErrorKind::from_message`. The engine's pinned-retry
+            // path (or Auto fallback) handles it like any other transport
+            // failure; no content from this attempt is replayed.
+            retryable_before_content: false,
+        }
+    }
+}
+
+/// Consume one provider stream.
+///
+/// Runs inside [`mixd_providers::transport::with_stream_deadline`] so a peer
+/// that keeps sending just often enough to avoid `read_timeout` still cannot
+/// extend the turn forever and defer the boundary budget checks. Cancellation
+/// remains cooperative: it is polled alongside every stream item, biased ahead
+/// of the stream, and already-emitted deltas stay in the returned collection.
+async fn collect_stream(
+    engine: &RunEngine,
+    run_id: RunId,
+    provider_id: &str,
+    stream: &mut mixd_providers::StreamBox,
+    started: Instant,
+    cancellation: &RunCancellation,
+) -> CollectedStream {
+    let mut out = CollectedStream {
+        text: String::new(),
+        reasoning: String::new(),
+        usage: None,
+        finish_reason: None,
+        error: None,
+        native_items: Vec::new(),
+        pending: HashMap::new(),
+        order: Vec::new(),
+        ttft: None,
+        retryable_before_content: false,
+    };
+    // Any user-visible signal disables retries: text and reasoning have been
+    // streamed to the UI already, and a tool call may have been declared. Tool
+    // arguments alone are not visible until the call starts, but in practice a
+    // start always precedes them.
+    let mut content_emitted = false;
+
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = cancellation.cancelled_signal() => {
+                out.error = Some("run cancelled".to_string());
+                break;
+            }
+            ev = futures_util::StreamExt::next(stream) => ev,
+        };
+        let Some(ev) = next else {
+            break;
+        };
+        match ev {
+            StreamEvent::TextDelta(delta) => {
+                if out.ttft.is_none() {
+                    out.ttft = Some(started.elapsed());
+                }
+                content_emitted = true;
+                out.text.push_str(&delta);
+                engine
+                    .emit(run_id, "text", serde_json::json!({ "delta": delta }))
+                    .await;
+            }
+            StreamEvent::ReasoningDelta(delta) => {
+                if out.ttft.is_none() {
+                    out.ttft = Some(started.elapsed());
+                }
+                content_emitted = true;
+                out.reasoning.push_str(&delta);
+                engine
+                    .emit(run_id, "reasoning", serde_json::json!({ "delta": delta }))
+                    .await;
+            }
+            StreamEvent::ToolCallStart { id, name } => {
+                if out.ttft.is_none() {
+                    out.ttft = Some(started.elapsed());
+                }
+                content_emitted = true;
+                out.pending
+                    .entry(id.clone())
+                    .or_insert((name, String::new()));
+                if !out.order.contains(&id) {
+                    out.order.push(id);
+                }
+            }
+            StreamEvent::ToolCallArgumentDelta { id, delta } => {
+                if let Some(entry) = out.pending.get_mut(&id) {
+                    entry.1.push_str(&delta);
+                }
+            }
+            StreamEvent::ToolCallFinish {
+                id,
+                name,
+                arguments,
+            } => {
+                content_emitted = true;
+                let entry = out
+                    .pending
+                    .entry(id.clone())
+                    .or_insert((name, String::new()));
+                if !arguments.is_empty() {
+                    entry.1 = arguments;
+                }
+                if !out.order.contains(&id) {
+                    out.order.push(id);
+                }
+            }
+            StreamEvent::NativeOutput(items) => {
+                content_emitted = true;
+                out.native_items = items;
+            }
+            StreamEvent::Finished {
+                finish_reason: reason,
+                usage: u,
+            } => {
+                out.finish_reason = Some(reason);
+                out.usage = u;
+                break;
+            }
+            StreamEvent::Error(err) => {
+                // Buffer the failure rather than reporting it immediately: an
+                // error before any content is often a transient 429/503 and can
+                // be re-requested on the same model once. After content, the
+                // error goes straight down the existing failure path.
+                if !content_emitted && ProviderErrorKind::from_message(&err).is_retryable() {
+                    out.retryable_before_content = true;
+                }
+                out.error = Some(err);
+                break;
+            }
+        }
+    }
+
+    if out.error.is_none() && out.finish_reason.is_none() {
+        // The connection dropped or the server closed the stream early.
+        // Without this the fragment collected so far was stored as a complete
+        // answer, and the run's next turn looked like progress. An EOF before
+        // any content is a transport-shaped failure: retry it once rather than
+        // silently treating a truncated answer as final.
+        tracing::warn!(
+            %run_id,
+            provider = provider_id,
+            text_chars = out.text.len(),
+            "provider stream ended without a completion signal"
+        );
+        out.error = Some("the provider stream ended without a completion signal".to_string());
+        if !content_emitted {
+            out.retryable_before_content = true;
+        }
+    }
+    out
+}
+
 impl RunEngine {
     pub(super) async fn run_turn(
         &self,
@@ -37,137 +223,114 @@ impl RunEngine {
         .await;
 
         let started = Instant::now();
-        let mut ttft: Option<Duration> = None;
+        let cancellation = self.cancellation_of(run_id).await;
+        let mut retried_stream = false;
 
         // A connection-level failure (bad key, DNS, refused socket) used to
         // escape through `?` before any terminal event was emitted, so the row
         // stayed `running` and the UI spun forever. It is reported exactly like
-        // an in-stream error.
-        let stream = match provider.stream(req).await {
-            Ok(stream) => stream,
-            Err(err) => {
-                tracing::error!(%run_id, provider = provider.id(), %err, "provider stream failed to open");
-                let kind = ProviderErrorKind::from_error(err.as_ref());
-                return Ok(TurnResult {
-                    text: String::new(),
-                    reasoning: String::new(),
-                    tool_calls: Vec::new(),
-                    native_items: Vec::new(),
-                    usage: None,
-                    finish_reason: None,
-                    error: Some(err.to_string()),
-                    perf: TurnPerformance {
-                        model_id: serving.model_id.clone(),
-                        provider_id: serving.provider_id.clone(),
-                        ttft_ms: None,
-                        duration_ms: started.elapsed().as_millis() as u64,
-                        input_tokens: None,
-                        output_tokens: None,
-                        failure_kind: Some(kind),
-                    },
-                });
+        // an in-stream error. Engine-level pinned retries still cover these;
+        // here we only retry failures that arrived *inside* an already-open
+        // stream before any content was visible.
+        let collected = loop {
+            let stream = match provider.stream(req.clone()).await {
+                Ok(stream) => stream,
+                Err(err) => {
+                    tracing::error!(%run_id, provider = provider.id(), %err, "provider stream failed to open");
+                    let kind = ProviderErrorKind::from_error(err.as_ref());
+                    return Ok(TurnResult {
+                        text: String::new(),
+                        reasoning: String::new(),
+                        tool_calls: Vec::new(),
+                        native_items: Vec::new(),
+                        usage: None,
+                        finish_reason: None,
+                        error: Some(err.to_string()),
+                        retried_stream,
+                        perf: TurnPerformance {
+                            model_id: serving.model_id.clone(),
+                            provider_id: serving.provider_id.clone(),
+                            ttft_ms: None,
+                            duration_ms: started.elapsed().as_millis() as u64,
+                            input_tokens: None,
+                            output_tokens: None,
+                            failure_kind: Some(kind),
+                        },
+                    });
+                }
+            };
+            let mut s = stream;
+            // Hard ceiling over the *whole* consumption future. A trickling
+            // peer never trips `read_timeout` (120 s between reads), so without
+            // this the turn — and therefore the turn-boundary budget checks —
+            // could be deferred indefinitely.
+            let outcome = match mixd_providers::transport::with_stream_deadline(
+                async {
+                    Ok::<_, anyhow::Error>(
+                        collect_stream(self, run_id, provider.id(), &mut s, started, &cancellation)
+                            .await,
+                    )
+                },
+                mixd_providers::transport::MAX_STREAM_DURATION,
+            )
+            .await
+            {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    tracing::warn!(%run_id, provider = provider.id(), %err, "stream deadline hit");
+                    CollectedStream::timed_out(err.to_string())
+                }
+            };
+
+            // Auto runs recover from a pre-content failure by switching to the
+            // next configured model in the engine loop; spending an extra call
+            // on the same model first would delay that fallback and consume the
+            // allowance a real pinned run needs. Only pinned runs retry here.
+            if outcome.retryable_before_content
+                && request.auto_fallbacks.is_empty()
+                && !retried_stream
+                && !cancellation.is_cancelled()
+            {
+                let kind =
+                    ProviderErrorKind::from_message(outcome.error.as_deref().unwrap_or_default());
+                // Truncation is an unexpected EOF rather than a status-bearing
+                // error; classify it as a transport failure for this one retry.
+                let kind = if outcome.error.as_deref()
+                    == Some("the provider stream ended without a completion signal")
+                {
+                    ProviderErrorKind::Transport
+                } else {
+                    kind
+                };
+                self.emit(
+                    run_id,
+                    "provider_retry",
+                    serde_json::json!({
+                        "reason": "stream_failed_before_content",
+                        "failureKind": kind.as_str(),
+                        "modelId": serving.model_id,
+                        "providerId": serving.provider_id,
+                    }),
+                )
+                .await;
+                retried_stream = true;
+                continue;
             }
+            break outcome;
         };
-        let mut s = stream;
-        let mut text = String::new();
-        let mut reasoning = String::new();
-        let mut usage: Option<Usage> = None;
-        let mut finish_reason: Option<String> = None;
-        let mut error: Option<String> = None;
-        let mut native_items: Vec<serde_json::Value> = Vec::new();
-        let mut pending: HashMap<String, (String, String)> = HashMap::new();
-        let mut order: Vec<String> = Vec::new();
 
-        // `cancelled_signal` is polled alongside the stream so a Run cancelled
-        // while the provider is generating stops promptly instead of after the
-        // whole response has arrived.
-        let cancellation = self.cancellation_of(run_id).await;
-        loop {
-            let next = tokio::select! {
-                biased;
-                _ = cancellation.cancelled_signal() => {
-                    error = Some("run cancelled".to_string());
-                    break;
-                }
-                ev = futures_util::StreamExt::next(&mut s) => ev,
-            };
-            let Some(ev) = next else {
-                break;
-            };
-            match ev {
-                StreamEvent::TextDelta(delta) => {
-                    if ttft.is_none() {
-                        ttft = Some(started.elapsed());
-                    }
-                    text.push_str(&delta);
-                    self.emit(run_id, "text", serde_json::json!({ "delta": delta }))
-                        .await;
-                }
-                StreamEvent::ReasoningDelta(delta) => {
-                    if ttft.is_none() {
-                        ttft = Some(started.elapsed());
-                    }
-                    reasoning.push_str(&delta);
-                    self.emit(run_id, "reasoning", serde_json::json!({ "delta": delta }))
-                        .await;
-                }
-                StreamEvent::ToolCallStart { id, name } => {
-                    if ttft.is_none() {
-                        ttft = Some(started.elapsed());
-                    }
-                    pending.entry(id.clone()).or_insert((name, String::new()));
-                    if !order.contains(&id) {
-                        order.push(id.clone());
-                    }
-                }
-                StreamEvent::ToolCallArgumentDelta { id, delta } => {
-                    if let Some(entry) = pending.get_mut(&id) {
-                        entry.1.push_str(&delta);
-                    }
-                }
-                StreamEvent::ToolCallFinish {
-                    id,
-                    name,
-                    arguments,
-                } => {
-                    let entry = pending.entry(id.clone()).or_insert((name, String::new()));
-                    if !arguments.is_empty() {
-                        entry.1 = arguments;
-                    }
-                    if !order.contains(&id) {
-                        order.push(id);
-                    }
-                }
-                StreamEvent::NativeOutput(items) => {
-                    native_items = items;
-                }
-                StreamEvent::Finished {
-                    finish_reason: reason,
-                    usage: u,
-                } => {
-                    finish_reason = Some(reason);
-                    usage = u;
-                    break;
-                }
-                StreamEvent::Error(err) => {
-                    error = Some(err);
-                    break;
-                }
-            }
-        }
-
-        if error.is_none() && finish_reason.is_none() {
-            // The connection dropped or the server closed the stream early.
-            // Without this the fragment collected so far was stored as a
-            // complete answer, and the run's next turn looked like progress.
-            tracing::warn!(
-                %run_id,
-                provider = provider.id(),
-                text_chars = text.len(),
-                "provider stream ended without a completion signal"
-            );
-            error = Some("the provider stream ended without a completion signal".to_string());
-        }
+        let CollectedStream {
+            mut text,
+            reasoning,
+            usage,
+            finish_reason,
+            error,
+            native_items,
+            pending,
+            order,
+            ttft,
+            retryable_before_content: _,
+        } = collected;
 
         // Fallback heal for leaked DeepSeek DSML markup. The OpenAI-compatible
         // adapter already filters the live stream, but any other transport —
@@ -228,6 +391,7 @@ impl RunEngine {
                 failure_kind: error.as_deref().map(ProviderErrorKind::from_message),
             },
             error,
+            retried_stream,
         })
     }
 }
@@ -262,4 +426,8 @@ pub(super) struct TurnResult {
     pub(super) finish_reason: Option<String>,
     pub(super) perf: TurnPerformance,
     pub(super) error: Option<String>,
+    /// True when a mid-stream failure was retried once on this same model, so
+    /// the engine-level pinned retry does not stack another three attempts on
+    /// top of it.
+    pub(super) retried_stream: bool,
 }

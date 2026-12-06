@@ -49,9 +49,25 @@ pub fn unzip_skill(bytes: &[u8]) -> Result<(String, Vec<SkillResource>), String>
 /// `scripts/`, `references/` and `assets/` directories: the specification
 /// allows any additional files, and silently dropping them would make an
 /// imported skill incomplete.
+///
+/// TOCTOU note: the directory listing above and each file read below are not
+/// atomic. Like `unzip_skill` (which rejects unsafe entry paths), every file
+/// is re-checked with `symlink_metadata` immediately before reading so a
+/// symlink planted between the listing and the read is skipped, not followed.
 pub fn read_skill_dir(dir: &str) -> Result<(String, Vec<SkillResource>), String> {
     let root = std::path::PathBuf::from(dir);
     let skill_path = root.join("SKILL.md");
+    // Symmetric with the per-resource check below: `SKILL.md` itself must not
+    // be a symlink planted to exfiltrate an outside file.
+    if std::fs::symlink_metadata(&skill_path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(format!(
+            "refusing to read {}: it is a symlink",
+            skill_path.display()
+        ));
+    }
     let body = std::fs::read_to_string(&skill_path)
         .map_err(|e| format!("cannot read {}: {}", skill_path.display(), e))?;
     let mut resources = Vec::new();
@@ -142,6 +158,16 @@ fn collect_files(
             return Err(format!(
                 "a skill may bundle at most {FILES_COUNT_MAX} files"
             ));
+        }
+        // Second symlink check, immediately before the read: the `is_symlink`
+        // skip at the top of the loop races a swap between listing and reading
+        // (TOCTOU). Symmetric with `unzip_skill`'s path validation — an unsafe
+        // entry is skipped, never followed.
+        if std::fs::symlink_metadata(&path)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(true)
+        {
+            continue;
         }
         let raw =
             std::fs::read(&path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
@@ -303,13 +329,25 @@ fn read_entries(bytes: &[u8]) -> Result<Vec<ZipEntry>, String> {
 }
 
 /// Write a zip archive with stored (uncompressed) entries.
+///
+/// Sizes and offsets are checked with `try_from` instead of `as` casts: a
+/// silent 32/16-bit wrap would corrupt the archive layout (or mislead the
+/// reader into slicing out of bounds), so oversized inputs are an error.
 pub(crate) fn write_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    if entries.len() > u16::MAX as usize {
+        return Err("too many entries for a zip archive".to_string());
+    }
     let mut out: Vec<u8> = Vec::new();
     let mut central: Vec<u8> = Vec::new();
     let mut count: u16 = 0;
 
     for (name, data) in entries {
-        let offset = out.len() as u32;
+        let offset = u32::try_from(out.len())
+            .map_err(|_| "zip archive exceeds the 4 GiB offset limit".to_string())?;
+        let data_len = u32::try_from(data.len())
+            .map_err(|_| format!("bundled file {name:?} exceeds the 4 GiB zip limit"))?;
+        let name_len = u16::try_from(name.len())
+            .map_err(|_| format!("bundled path {name:?} is too long for a zip archive"))?;
         let crc = crc32(data);
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes()); // version needed
@@ -318,9 +356,9 @@ pub(crate) fn write_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String
         out.extend_from_slice(&0u16.to_le_bytes()); // mod time
         out.extend_from_slice(&0x21u16.to_le_bytes()); // mod date (1980-01-01)
         out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&data_len.to_le_bytes());
+        out.extend_from_slice(&data_len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes()); // extra
         out.extend_from_slice(name.as_bytes());
         out.extend_from_slice(data);
@@ -333,9 +371,9 @@ pub(crate) fn write_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String
         central.extend_from_slice(&0u16.to_le_bytes()); // time
         central.extend_from_slice(&0x21u16.to_le_bytes()); // date
         central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&data_len.to_le_bytes());
+        central.extend_from_slice(&data_len.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes()); // extra
         central.extend_from_slice(&0u16.to_le_bytes()); // comment
         central.extend_from_slice(&0u16.to_le_bytes()); // disk
@@ -346,8 +384,10 @@ pub(crate) fn write_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String
         count += 1;
     }
 
-    let cd_offset = out.len() as u32;
-    let cd_size = central.len() as u32;
+    let cd_offset = u32::try_from(out.len())
+        .map_err(|_| "zip archive exceeds the 4 GiB offset limit".to_string())?;
+    let cd_size = u32::try_from(central.len())
+        .map_err(|_| "zip archive exceeds the 4 GiB size limit".to_string())?;
     out.extend_from_slice(&central);
     out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
@@ -486,7 +526,14 @@ impl Huffman {
             code |= reader.bits(1)? as i32;
             let count = self.counts[len] as i32;
             if code - count < first {
-                return Ok(self.symbols[(index + (code - first)) as usize]);
+                // A crafted stream can reach a code outside the table; index
+                // directly and a panic (abort → whole app) follows. Fail
+                // closed instead.
+                return self
+                    .symbols
+                    .get((index + (code - first)) as usize)
+                    .copied()
+                    .ok_or_else(|| "invalid huffman code".to_string());
             }
             index += count;
             first += count;

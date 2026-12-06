@@ -50,9 +50,13 @@ def test_pytest_configs_agree_on_mode_and_testpaths():
     server = tomllib.loads((ROOT / "apps/server/pyproject.toml").read_text(encoding="utf-8"))
 
     pytest_options = server["tool"]["pytest"]["ini_options"]
-    # `pythonpath` is a root-only concern (the container mounts the checkout at
-    # /workspace), but both must agree about how tests run and where they live.
+    # `pythonpath` is intentionally config-local (the container mounts the
+    # checkout at /workspace), but both must agree about how tests run and
+    # where they live.
     assert pytest_options["asyncio_mode"] == root["pytest"]["asyncio_mode"]
+    # Gate scripts are loaded by importlib from tests/unit/test_gate_scripts.py;
+    # both the checkout root and scripts/ must be importable from either config.
+    assert {"../..", "../../scripts"} <= set(pytest_options["pythonpath"])
     # Both configs name the same directories, relative to their own root: the
     # root config says `tests apps/server/tests`, the server config says
     # `../../tests` and `tests`. Compare resolved full paths, not basenames —
@@ -95,3 +99,23 @@ def test_compose_test_database_has_no_committed_password():
     # file in the repository would be a real (if low-value) credential.
     assert "test-db-password" not in compose
     assert not (ROOT / "deploy/docker/test-db-password").exists()
+
+
+def test_repo_configs_are_copied_into_test_image():
+    # These tests run from /workspace inside the Docker test image. A missing
+    # COPY shows up as FileNotFoundError in CI, not as a config drift failure.
+    dockerfile = (ROOT / "deploy" / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    test_stage = dockerfile.split("FROM runtime AS test", 1)[1].split("\nFROM ", 1)[0]
+    copy_lines = [line for line in test_stage.splitlines() if line.startswith("COPY ")]
+    for name in (
+        "pytest.ini",
+        "ruff.toml",
+        "compose.yaml",
+        "thresholds.yaml",
+        "apps/server/pyproject.toml",
+        ".github/workflows/ci.yml",
+        "scripts/",
+    ):
+        assert any(name in line and "/workspace" in line for line in copy_lines), (
+            f"{name} is not copied into /workspace in the test image"
+        )

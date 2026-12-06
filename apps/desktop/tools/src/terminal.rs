@@ -93,6 +93,39 @@ pub fn os_sandbox_unavailable_reason() -> Option<&'static str> {
     sandbox::sandbox_unavailable_reason()
 }
 
+/// Documented developer escape hatch: `MIXD_UNSANDBOXED_TERMINAL=1` (also
+/// `true`/`yes`) keeps shells unsandboxed for local debugging of tools that
+/// cannot work under write confinement. It is never set by CI; the
+/// `MIXD_REQUIRE_SANDBOX=1` test gate turns skipped sandbox checks into
+/// failures regardless. The setting UI surfaces this state in `SandboxStatus`.
+pub fn sandbox_escape_hatch_enabled() -> bool {
+    matches!(std::env::var("MIXD_UNSANDBOXED_TERMINAL"), Ok(value)
+        if matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+/// The default for a fresh install and for `TerminalTool::default()`.
+///
+/// Off on every platform until the user explicitly opts in from
+/// Settings → Terminal sandbox. Even when the OS facility is available on
+/// macOS or Linux, availability alone never enables it. An explicit stored
+/// setting always wins over this default.
+pub fn sandbox_default_enabled() -> bool {
+    sandbox_default_enabled_with(sandbox_escape_hatch_enabled())
+}
+
+/// The default with the escape-hatch decision passed in explicitly.
+///
+/// Split out so the regression test can cover both branches without mutating
+/// the process-global environment (which would race other tests).
+fn sandbox_default_enabled_with(escape_hatch: bool) -> bool {
+    if escape_hatch {
+        tracing::warn!(
+            "MIXD_UNSANDBOXED_TERMINAL is set: terminal shells start without OS sandboxing"
+        );
+    }
+    false
+}
+
 impl Default for TerminalTool {
     fn default() -> Self {
         Self {
@@ -101,7 +134,7 @@ impl Default for TerminalTool {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             user_runs: Arc::new(Mutex::new(HashMap::new())),
             user_poll_locks: Arc::new(Mutex::new(HashMap::new())),
-            sandbox: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            sandbox: Arc::new(std::sync::atomic::AtomicBool::new(sandbox_default_enabled())),
             sandbox_network: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             sandbox_strict: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -270,9 +303,9 @@ struct ShellSession {
 
 /// Keep the end of a live terminal transcript.
 ///
-/// A terminal is read from the bottom up, so the tail (the failing assertion,
-/// the prompt) is what matters; unlike `truncate_output`, there is no reason
-/// to preserve the head.
+/// Byte-oriented on purpose: this caps a raw output buffer, not a UI string, so
+/// the char-oriented helpers in `mixd_core::redact` do not fit. `start` is
+/// advanced to a char boundary so only whole UTF-8 sequences are kept.
 fn tail_output(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_string();

@@ -18,7 +18,7 @@ import {
 } from "./ChatActionsContext";
 import { ChatMessage } from "./ChatMessage";
 import { ChatRunPanels } from "./ChatRunPanels";
-import type { ConversationRun, Run } from "./types";
+import { TERMINAL_RUN_STATUSES, type ConversationRun, type Run } from "./types";
 import type { ToolCallHistory } from "./RunActivity";
 
 /**
@@ -30,6 +30,15 @@ const VIRTUALIZE_AFTER = 40;
 
 /** Stable empty array — a fresh `[]` per row defeats memo(ChatMessage). */
 const EMPTY_CALLS: ToolCallHistory[] = [];
+
+/** i18n keys for the single announcement made when a run settles. */
+const COMPLETION_KEYS = {
+  completed: "応答が完了しました",
+  stopped: "停止しました",
+  failed: "応答の生成に失敗しました",
+} as const;
+
+type CompletionState = keyof typeof COMPLETION_KEYS | "";
 
 export type ChatTranscriptProps = {
   conversationId?: string;
@@ -102,12 +111,6 @@ export const ChatTranscript = memo(function ChatTranscript({
   const visibleMessages = virtualized
     ? messages!.slice(firstVisible)
     : (messages ?? []);
-  // Announce the streamed answer at most once every two seconds. Flushing the
-  // last 500 characters on every animation frame made screen readers repeat
-  // half-sentences continuously and drowned out navigation.
-  const [announcement, setAnnouncement] = useState("");
-  const latestStream = useRef(streamText);
-  latestStream.current = streamText;
   const lastAssistantMessageId = useMemo(
     () =>
       [...(messages ?? [])]
@@ -115,17 +118,38 @@ export const ChatTranscript = memo(function ChatTranscript({
         .find((message) => message.data.role === "assistant")?.id,
     [messages],
   );
+  // Streaming text is silent: announcing every token flush made screen
+  // readers repeat half-sentences and drown out navigation. One short status
+  // is announced when the run settles, including when the user stopped it.
+  const [completion, setCompletion] = useState<CompletionState>("");
+  const wasActive = useRef(active);
   useEffect(() => {
-    if (!active) {
-      setAnnouncement("");
+    // Switching threads must not announce the previous thread's run.
+    wasActive.current = false;
+    setCompletion("");
+  }, [conversationId]);
+  useEffect(() => {
+    if (active === wasActive.current) return;
+    wasActive.current = active;
+    if (active) {
+      setCompletion("");
       return;
     }
-    const timer = window.setInterval(
-      () => setAnnouncement(latestStream.current.slice(-400)),
-      2000,
+    const status =
+      run?.status ?? runs?.find((item) => item.id === runId)?.status;
+    // Retry/resume briefly clears runId; that is not a completion.
+    if (!status || !TERMINAL_RUN_STATUSES.includes(status)) {
+      setCompletion("");
+      return;
+    }
+    setCompletion(
+      status === "cancelled" || status === "interrupted"
+        ? "stopped"
+        : status === "failed"
+          ? "failed"
+          : "completed",
     );
-    return () => window.clearInterval(timer);
-  }, [active]);
+  }, [active, run?.status, runId, runs]);
 
   useEffect(() => {
     if (!atBottomRef.current) return;
@@ -245,16 +269,15 @@ export const ChatTranscript = memo(function ChatTranscript({
           onBudgetResolved={a.onBudgetResolved}
         />
       </div>
-      {/* Streaming text is otherwise silent for screen readers: the transcript
-          re-renders visually but nothing is announced. A polite region keeps it
-          from interrupting navigation, and the tail bounds how much is read. */}
+      {/* The live region stays off while tokens stream, then announces exactly
+          once with the settled state. Desktop's Transcript does the same. */}
       <span
         className="sr-only"
         role="status"
-        aria-live="polite"
-        aria-atomic="false"
+        aria-live={active ? "off" : "polite"}
+        aria-atomic="true"
       >
-        {active ? announcement : ""}
+        {active || !completion ? "" : t(COMPLETION_KEYS[completion])}
       </span>
       {!atBottom && (
         <button

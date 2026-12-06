@@ -1,16 +1,26 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FileCode } from "lucide-react";
+import { Bot, Brain, FileCode, Sparkles } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import {
+  agentMentionCandidates,
+  fileMentionCandidates,
+  memoryMentionCandidates,
+  mergeMentionCandidates,
+  parseMentionQuery,
+  skillMentionCandidates,
+  type MentionCandidate,
+  type MentionKind,
+} from "@/lib/mention";
+import { useThrottledValue } from "@/lib/useThrottledValue";
 import { Spinner } from "@/components/ui/spinner";
 
 interface MentionPopoverProps {
   rootPath: string | null;
   query: string;
-  onSelect: (path: string) => void;
-  onClose: () => void;
+  onSelect: (candidate: MentionCandidate) => void;
   selectedIndex: number;
   setSelectedIndex: (idx: number | ((prev: number) => number)) => void;
 }
@@ -23,18 +33,68 @@ export const MentionPopover = memo(function MentionPopover({
   setSelectedIndex,
 }: MentionPopoverProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // Keystrokes can outrun a workspace walk. Throttle the value that feeds the
+  // queries; `useThrottledValue` still publishes the final query via its
+  // trailing timeout, so the last result always matches what was typed.
+  const parsed = useMemo(() => parseMentionQuery(query.trim()), [query]);
+  const search = useThrottledValue(parsed.term, 120);
 
   const filesQuery = useQuery({
-    queryKey: ["workspace_files_mention", rootPath, query],
+    queryKey: ["workspace_files_mention", rootPath, search],
     queryFn: () =>
       rootPath
-        ? api.findWorkspaceFiles(rootPath, query, 20)
+        ? api.findWorkspaceFiles(rootPath, search, 20)
         : Promise.resolve([]),
     enabled: !!rootPath,
     staleTime: 5_000,
   });
+  // Every catalogue comes from a command the other panes already use — no new
+  // backend surface for completion. They are user-wide, so they stay cached
+  // across projects and thread switches.
+  const skillsQuery = useQuery({
+    queryKey: ["mention_skills"],
+    queryFn: api.listSkills,
+    staleTime: 60_000,
+  });
+  const agentsQuery = useQuery({
+    queryKey: ["mention_agents"],
+    queryFn: api.listAgents,
+    staleTime: 60_000,
+  });
+  const memoriesQuery = useQuery({
+    queryKey: ["mention_memories"],
+    queryFn: api.listMemories,
+    staleTime: 60_000,
+  });
 
-  const files = filesQuery.data ?? [];
+  const candidates = useMemo(() => {
+    const shows = (kind: MentionKind) =>
+      !parsed.kinds || parsed.kinds.includes(kind);
+    return mergeMentionCandidates([
+      shows("file") ? fileMentionCandidates(filesQuery.data ?? [], search) : [],
+      shows("skill")
+        ? skillMentionCandidates(skillsQuery.data ?? [], search)
+        : [],
+      shows("agent")
+        ? agentMentionCandidates(agentsQuery.data ?? [], search)
+        : [],
+      shows("memory")
+        ? memoryMentionCandidates(memoriesQuery.data ?? [], search)
+        : [],
+    ]);
+  }, [
+    filesQuery.data,
+    skillsQuery.data,
+    agentsQuery.data,
+    memoriesQuery.data,
+    search,
+    parsed.kinds,
+  ]);
+  const fetching =
+    filesQuery.isFetching ||
+    skillsQuery.isFetching ||
+    agentsQuery.isFetching ||
+    memoriesQuery.isFetching;
 
   useEffect(() => {
     // Reset selection index when query changes
@@ -51,8 +111,8 @@ export const MentionPopover = memo(function MentionPopover({
     }
   }, [selectedIndex]);
 
-  if (!rootPath) return null;
-
+  // No `rootPath` early return: skills, agents and memories are referenceable
+  // even before a project is selected. Only the file group is project-scoped.
   return (
     <div
       ref={containerRef}
@@ -61,32 +121,40 @@ export const MentionPopover = memo(function MentionPopover({
       aria-label={t("ファイルメンション")}
     >
       <div className="flex items-center justify-between px-2.5 py-1.5 text-2xs font-medium text-faint border-b border-line">
-        <span>{t("ファイルをメンション (@)")}</span>
-        {filesQuery.isFetching && <Spinner size={10} />}
+        <span>
+          {[t("ファイル"), t("スキル"), t("エージェント"), t("メモリ")].join(
+            " / ",
+          )}
+        </span>
+        {fetching && <Spinner size={10} />}
       </div>
 
-      {files.length === 0 && !filesQuery.isFetching ? (
+      {candidates.length === 0 && !fetching ? (
         <div className="px-3 py-2 text-xs text-faint">
-          {t("一致するファイルがありません")}
+          {t("一致する項目がありません")}
         </div>
       ) : (
         <div className="flex flex-col gap-0.5 pt-1">
-          {files.map((file, idx) => {
+          {candidates.map((candidate, idx) => {
             const isSelected = idx === selectedIndex;
-            const filename = file.split("/").pop() ?? file;
-            const dirname = file.includes("/")
-              ? file.slice(0, file.lastIndexOf("/"))
-              : "";
+            const Icon =
+              candidate.kind === "file"
+                ? FileCode
+                : candidate.kind === "skill"
+                  ? Sparkles
+                  : candidate.kind === "agent"
+                    ? Bot
+                    : Brain;
 
             return (
               <button
-                key={file}
+                key={candidate.key}
                 type="button"
                 data-mention-item
                 role="option"
                 aria-selected={isSelected}
                 onMouseEnter={() => setSelectedIndex(idx)}
-                onClick={() => onSelect(file)}
+                onClick={() => onSelect(candidate)}
                 className={cn(
                   "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-start transition-colors",
                   isSelected
@@ -94,11 +162,20 @@ export const MentionPopover = memo(function MentionPopover({
                     : "text-muted hover:bg-hover hover:text-fg",
                 )}
               >
-                <FileCode size={13} className="shrink-0 text-brand" />
-                <span className="truncate flex-1 font-mono">{filename}</span>
-                {dirname && (
+                <Icon
+                  size={13}
+                  className="shrink-0 text-brand"
+                  aria-hidden="true"
+                />
+                <span className="shrink-0 text-2xs text-faint">
+                  {candidate.prefix.slice(1, -1)}
+                </span>
+                <span className="truncate flex-1 font-mono">
+                  {candidate.label}
+                </span>
+                {candidate.detail && (
                   <span className="truncate max-w-28 text-2xs font-mono text-faint">
-                    {dirname}
+                    {candidate.detail}
                   </span>
                 )}
               </button>

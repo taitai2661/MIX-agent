@@ -1,9 +1,6 @@
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ValidationError
-from sqlalchemy import select
-
 from mix_agent import pricing
 from mix_agent.api.common import (
     audit,
@@ -39,6 +36,8 @@ from mix_agent.providers.reasoning import reasoning_control
 from mix_agent.runs.state import NON_TERMINAL_STATES
 from mix_agent.skills import service as skills
 from mix_agent.tools.registry import registry
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import select
 
 router = APIRouter(prefix="/api/v1")
 
@@ -90,6 +89,9 @@ def validate_entity(collection, value, db, owner):
             for skill_id in value["skill_ids"]
         ):
             raise HTTPException(422, "未登録Skillがあります")
+        effort = (value.get("model_settings") or {}).get("reasoning_effort")
+        if effort is not None and effort not in ("low", "medium", "high", "xhigh", "max"):
+            raise HTTPException(422, "Thinkingの推論の深さはlow/medium/high/xhigh/maxから選択してください")
     elif collection == "conversations" and value.get("project_id"):
         own(db, Project, value["project_id"], owner)
     elif collection == "projects" and (

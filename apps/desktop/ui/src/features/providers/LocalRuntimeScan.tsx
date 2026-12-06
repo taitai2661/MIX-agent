@@ -322,8 +322,8 @@ export function LocalRuntimeScan({
                         <Plus size={12} />
                       )}
                       {imported[key] === true
-                        ? t("取り込み済み")
-                        : t("取り込む")}
+                        ? t("インポート済み")
+                        : t("インポート")}
                     </Button>
                   ) : isManual ? null : (
                     <div className="flex flex-col items-start gap-1">

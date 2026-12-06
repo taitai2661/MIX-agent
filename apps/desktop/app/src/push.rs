@@ -108,7 +108,11 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
                         .get("summary")
                         .and_then(|v| v.as_str())
                         .unwrap_or("Run finished");
-                    notify(&handle, "MIX-agent — run finished", &truncate(summary, 160));
+                    notify(
+                        &handle,
+                        "MIX-agent — run finished",
+                        &mixd_core::redact::truncate(summary, 160),
+                    );
                 }
                 Some("failed") => {
                     let err = event
@@ -116,7 +120,11 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
                         .get("error")
                         .and_then(|v| v.as_str())
                         .unwrap_or("Run failed");
-                    notify(&handle, "MIX-agent — run failed", &truncate(err, 160));
+                    notify(
+                        &handle,
+                        "MIX-agent — run failed",
+                        &mixd_core::redact::truncate(err, 160),
+                    );
                 }
                 _ => {}
             }
@@ -125,13 +133,12 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Keep notifications to one readable line.
+///
+/// Canonical implementation now lives in `mixd_core::redact::truncate`; this
+/// alias stays so existing tests keep compiling while callers migrate.
+#[allow(dead_code)]
 fn truncate(text: &str, max: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= max {
-        return flat;
-    }
-    let cut: String = flat.chars().take(max.saturating_sub(1)).collect();
-    format!("{cut}…")
+    mixd_core::redact::truncate(text, max)
 }
 
 #[cfg(test)]

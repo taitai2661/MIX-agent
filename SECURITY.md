@@ -38,6 +38,16 @@ vulnerabilities:
   `PUBLIC_ORIGIN`, and network restrictions is unsupported.
 * Model output is untrusted. Tool calls still go through the approval
   pipeline; a bypass of `deny` rules or of the egress allowlist is in scope.
+* The Docker socket proxy grants container create/start/stop/restart for
+  isolated MCP workloads. `EXEC`/`BUILD`/system endpoints stay denied and the
+  proxy is isolated on the `docker-proxy` network, but start/stop/restart of
+  any visible container remains possible by design. Unexpected
+  `docker events` activity indicates manager compromise.
+* `POSTGRES_HOST_AUTH_METHOD=trust` appears only in `test`/`preview` profile
+  services (throwaway tmpfs databases on an internal network). It must never
+  appear in a default-profile service; `scripts/check-compose-prod.py`
+  (CI `repo-hygiene`) enforces this along with the socket-proxy isolation
+  and the default-off `MIX_METRICS_PUBLIC`.
 
 Please include the edition (Desktop or Docker), OS, and version in every
 report.

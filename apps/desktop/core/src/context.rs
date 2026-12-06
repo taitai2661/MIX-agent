@@ -56,6 +56,81 @@ pub fn compress_threshold_tokens(window_tokens: u32) -> usize {
     budget.max(MIN_COMPRESS_THRESHOLD_TOKENS)
 }
 
+/// Conservative reserve for tool schemas when a caller only knows the context
+/// window. MCP tools can add several thousand tokens of JSON Schema to every
+/// request; ignoring them entirely made compression fire far too late.
+pub const DEFAULT_TOOL_SCHEMA_TOKEN_RESERVE: usize = 1_200;
+
+/// Tool-result body size left after an extractive fallback. Large terminal and
+/// file dumps are the usual reason a prompt crosses the threshold, so the
+/// fallback removes them first rather than dropping the conversation.
+pub const EXTRACTIVE_TOOL_RESULT_CHAR_BUDGET: usize = 6_000;
+/// Tighter budget used once the summariser has failed several times in a row.
+pub const ESCALATED_TOOL_RESULT_CHAR_BUDGET: usize = 1_000;
+/// Consecutive summariser failures before the extractive pass escalates.
+pub const SUMMARIZER_FAILURE_LIMIT: usize = 2;
+/// Floor for the threshold after schema tokens are subtracted. Without it, a
+/// tool-heavy run would compress on literally every turn.
+const MIN_EFFECTIVE_THRESHOLD_TOKENS: usize = 1_000;
+
+/// The prompt budget for a compression pass: the model window plus the cost of
+/// the tool schemas that are re-sent with every turn but are not part of the
+/// message list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompressionBudget {
+    pub window_tokens: u32,
+    pub tool_schema_tokens: usize,
+}
+
+impl From<u32> for CompressionBudget {
+    /// Callers that do not enumerate their tools still reserve a conservative
+    /// allowance instead of assuming schemas are free.
+    fn from(window_tokens: u32) -> Self {
+        Self {
+            window_tokens,
+            tool_schema_tokens: DEFAULT_TOOL_SCHEMA_TOKEN_RESERVE,
+        }
+    }
+}
+
+impl From<(u32, usize)> for CompressionBudget {
+    fn from((window_tokens, tool_schema_tokens): (u32, usize)) -> Self {
+        Self {
+            window_tokens,
+            tool_schema_tokens,
+        }
+    }
+}
+
+/// Estimate the token cost of the JSON Schemas sent with every request.
+///
+/// Uses the same script-aware weight as [`estimate_tokens`]: tool descriptions
+/// are often Japanese in this project, and the schema bodies are JSON, so a
+/// flat "characters / 4" would undercount them badly.
+pub fn estimate_tool_schema_tokens(tools: &[crate::providers_bridge::ToolSpec]) -> usize {
+    let mut quarters: usize = 0;
+    for tool in tools {
+        // Separators and the JSON keys around each spec.
+        quarters = quarters.saturating_add(32);
+        for text in [tool.name.as_str(), tool.description.as_str()] {
+            for ch in text.chars() {
+                quarters = quarters.saturating_add(char_weight_quarters(ch));
+            }
+        }
+        for ch in tool.parameters.to_string().chars() {
+            quarters = quarters.saturating_add(char_weight_quarters(ch));
+        }
+    }
+    quarters.div_ceil(4)
+}
+
+/// Threshold after reserving room for tool schemas.
+pub fn effective_compress_threshold_tokens(budget: CompressionBudget) -> usize {
+    compress_threshold_tokens(budget.window_tokens)
+        .saturating_sub(budget.tool_schema_tokens)
+        .max(MIN_EFFECTIVE_THRESHOLD_TOKENS)
+}
+
 /// Quarter-token weight of one character.
 ///
 /// The estimator works in quarter-tokens so it can stay integer-only:
@@ -262,6 +337,10 @@ pub struct CompressionOutcome {
     pub skipped: bool,
     /// How many oversized Tool results were replaced with a pointer.
     pub evicted_tool_results: usize,
+    /// `true` when the summarisation call failed or returned empty text.
+    pub summarization_failed: bool,
+    /// `true` when the prompt was reduced without a model summary.
+    pub extractive_fallback: bool,
 }
 
 /// A `tool` message is a Tool *result*: it is only meaningful when the
@@ -291,6 +370,69 @@ fn safe_split(messages: &[crate::providers_bridge::Message]) -> usize {
     }
 }
 
+/// Head blocks (goal / unfinished tasks / previous summaries) are invariant
+/// under compression: they are the agent's working memory. The extractive
+/// fallback must never rewrite or drop them.
+fn is_protected(m: &crate::providers_bridge::Message) -> bool {
+    m.role == "system"
+        && (m.content.starts_with("<task_state>")
+            || m.content.starts_with("<task_list>")
+            || m.content.starts_with("<compressed_history>"))
+}
+
+/// Reduce a prompt without a summarisation model.
+///
+/// Tool results are elided first (their bodies are usually the bulk of a
+/// prompt); if that is not enough, whole oldest turn groups are dropped, from
+/// the front and never across an assistant/tool boundary. The four most recent
+/// messages and every head block stay intact, so a failed summariser can no
+/// longer leave the full history to hit a provider's size limit.
+fn extractive_compress(
+    messages: Vec<crate::providers_bridge::Message>,
+    budget: CompressionBudget,
+    escalated: bool,
+) -> (Vec<crate::providers_bridge::Message>, usize) {
+    let char_budget = if escalated {
+        ESCALATED_TOOL_RESULT_CHAR_BUDGET
+    } else {
+        EXTRACTIVE_TOOL_RESULT_CHAR_BUDGET
+    };
+    let (mut messages, evicted) = evict_tool_results(messages, char_budget);
+    let mut target = effective_compress_threshold_tokens(budget);
+    if escalated {
+        target /= 2;
+    }
+
+    loop {
+        if estimate_tokens(&messages) <= target {
+            break;
+        }
+        let mut first_free = messages
+            .iter()
+            .position(|m| !is_protected(m))
+            .unwrap_or(messages.len());
+        // The opening user turn is the run's goal. Like the head blocks it is
+        // protected: dropping it would leave the model working blind.
+        if first_free == 0 && messages.first().is_some_and(|m| m.role == "user") {
+            first_free = 1;
+        }
+        // Never touch the last few turns: they hold the current work.
+        let keep_from = messages.len().saturating_sub(4);
+        if first_free >= keep_from {
+            break;
+        }
+        // Drop one turn group: an assistant/user message plus every Tool result
+        // that answers it. A lone orphan Tool result is its own group so it can
+        // never be left behind without the call that requested it.
+        let mut end = first_free + 1;
+        while end < keep_from && messages[end].role == "tool" {
+            end += 1;
+        }
+        messages.drain(first_free..end);
+    }
+    (messages, evicted)
+}
+
 /// Compress the oldest eligible turns into the active summary.
 ///
 /// `summarize` receives exactly the slice that is about to be dropped, so the
@@ -317,10 +459,11 @@ where
 /// [`compress`] with the selected model's context window.
 ///
 /// The window is what makes the threshold meaningful; the old fixed count was
-/// the same for every model.
+/// the same for every model. Callers that know their tool schemas should use
+/// [`compress_with_budget_and_tools`] so their token cost is reserved too.
 pub async fn compress_with_budget<F, Fut>(
     messages: Vec<crate::providers_bridge::Message>,
-    mut summary: TieredSummary,
+    summary: TieredSummary,
     window_tokens: u32,
     summarize: F,
 ) -> CompressionOutcome
@@ -328,6 +471,27 @@ where
     F: FnOnce(Vec<crate::providers_bridge::Message>) -> Fut,
     Fut: std::future::Future<Output = Option<String>>,
 {
+    compress_with_budget_and_tools(messages, summary, window_tokens, summarize).await
+}
+
+/// Compression with both the model window and the token cost of the tool
+/// schemas counted against the prompt.
+///
+/// A summarisation failure is no longer a pass-through: the prompt is reduced
+/// extractively (tool-result bodies first, then oldest complete turn groups)
+/// so a failed or timed-out summariser cannot send the full history into a
+/// provider size error.
+pub async fn compress_with_budget_and_tools<F, Fut>(
+    messages: Vec<crate::providers_bridge::Message>,
+    mut summary: TieredSummary,
+    budget: impl Into<CompressionBudget>,
+    summarize: F,
+) -> CompressionOutcome
+where
+    F: FnOnce(Vec<crate::providers_bridge::Message>) -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
+    let budget = budget.into();
     // Shrink oversized Tool results first: one 200 KB `terminal` dump can carry
     // the prompt over the threshold by itself, and summarising the whole
     // conversation is a far more expensive answer to that than dropping the
@@ -335,12 +499,14 @@ where
     let (mut messages, evicted_tool_results) =
         evict_tool_results(messages, TOOL_RESULT_CHAR_BUDGET);
 
-    if estimate_tokens(&messages) < compress_threshold_tokens(window_tokens) {
+    if estimate_tokens(&messages) < effective_compress_threshold_tokens(budget) {
         return CompressionOutcome {
             messages,
             summary,
             skipped: true,
             evicted_tool_results,
+            summarization_failed: false,
+            extractive_fallback: false,
         };
     }
 
@@ -353,6 +519,8 @@ where
             summary,
             skipped: true,
             evicted_tool_results,
+            summarization_failed: false,
+            extractive_fallback: false,
         };
     }
     let older = messages[..split].to_vec();
@@ -382,15 +550,74 @@ where
                 summary,
                 skipped: false,
                 evicted_tool_results,
+                summarization_failed: false,
+                extractive_fallback: false,
             }
         }
-        // Summariser failed: keep everything rather than dropping context.
-        _ => CompressionOutcome {
-            messages,
-            summary,
-            skipped: true,
-            evicted_tool_results,
-        },
+        // Summariser failed or timed out. Reduce the prompt without a model so
+        // the run is not left sending the full history into a size error.
+        _ => {
+            let (reduced, extra_evicted) = extractive_compress(messages, budget, false);
+            CompressionOutcome {
+                messages: reduced,
+                summary,
+                // The prompt changed, so this is not a "skip" for the UI.
+                skipped: false,
+                evicted_tool_results: evicted_tool_results + extra_evicted,
+                summarization_failed: true,
+                extractive_fallback: true,
+            }
+        }
+    }
+}
+
+/// Stateful compression front end for a single run.
+///
+/// Tracks consecutive summarisation failures: after
+/// [`SUMMARIZER_FAILURE_LIMIT`] the extractive pass tightens its tool-result
+/// budget and halves the threshold. Success resets the counter. A run that
+/// keeps failing its summariser degrades gracefully instead of repeatedly
+/// paying for a request it cannot use.
+#[derive(Debug, Clone, Default)]
+pub struct Compressor {
+    consecutive_failures: usize,
+}
+
+impl Compressor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn consecutive_failures(&self) -> usize {
+        self.consecutive_failures
+    }
+
+    pub async fn compress<F, Fut>(
+        &mut self,
+        messages: Vec<crate::providers_bridge::Message>,
+        summary: TieredSummary,
+        budget: impl Into<CompressionBudget>,
+        summarize: F,
+    ) -> CompressionOutcome
+    where
+        F: FnOnce(Vec<crate::providers_bridge::Message>) -> Fut,
+        Fut: std::future::Future<Output = Option<String>>,
+    {
+        let budget = budget.into();
+        let escalated = self.consecutive_failures >= SUMMARIZER_FAILURE_LIMIT;
+        let mut outcome =
+            compress_with_budget_and_tools(messages, summary, budget, summarize).await;
+        if outcome.summarization_failed {
+            self.consecutive_failures += 1;
+            if escalated {
+                let (reduced, extra) = extractive_compress(outcome.messages, budget, true);
+                outcome.messages = reduced;
+                outcome.evicted_tool_results += extra;
+            }
+        } else {
+            self.consecutive_failures = 0;
+        }
+        outcome
     }
 }
 
@@ -521,7 +748,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn compress_fails_open_when_summariser_fails() {
+    async fn compress_falls_back_extractively_when_summariser_fails() {
         let big = "x".repeat(COMPRESS_THRESHOLD_TOKENS * 4);
         let mut messages = vec![msg("user", &big)];
         for i in 0..10 {
@@ -529,8 +756,12 @@ mod tests {
         }
         let before = messages.len();
         let out = compress(messages, TieredSummary::new(), |_| async { None }).await;
-        assert!(out.skipped);
-        assert_eq!(out.messages.len(), before);
+        assert!(out.summarization_failed);
+        assert!(out.extractive_fallback);
+        assert!(
+            out.messages.len() < before,
+            "a failed summariser must not send the full history"
+        );
     }
 
     /// A `tool` message is a Tool *result*: it is only valid when the assistant
@@ -623,5 +854,100 @@ mod tests {
                 .map(|m| m.content.clone())
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// Tool schemas are re-sent with every turn and are not part of `messages`.
+    /// A prompt just under the message-only threshold must still compress once
+    /// their estimated cost is reserved.
+    #[tokio::test]
+    async fn schema_tokens_push_a_prompt_over_the_compression_threshold() {
+        let budget = CompressionBudget {
+            window_tokens: 0,
+            tool_schema_tokens: 3_000,
+        };
+        assert!(
+            effective_compress_threshold_tokens(budget)
+                < compress_threshold_tokens(budget.window_tokens)
+        );
+
+        // ~29 000 tokens: below the 30 000 message-only threshold, above the
+        // 27 000 threshold once 3 000 schema tokens are reserved.
+        let mut messages = vec![msg("user", &"y".repeat(29_000 * 4))];
+        for i in 0..6 {
+            messages.push(msg("assistant", &format!("turn {i}")));
+        }
+        let without_schemas = compress_with_budget_and_tools(
+            messages.clone(),
+            TieredSummary::new(),
+            (0u32, 0usize),
+            |_| async { Some("summary".to_string()) },
+        )
+        .await;
+        assert!(without_schemas.skipped);
+
+        let with_schemas =
+            compress_with_budget_and_tools(messages, TieredSummary::new(), budget, |_| async {
+                Some("summary".to_string())
+            })
+            .await;
+        assert!(
+            !with_schemas.skipped,
+            "schema tokens must be counted against the prompt budget"
+        );
+    }
+
+    #[test]
+    fn tool_schema_estimation_is_script_aware() {
+        let tools = vec![crate::providers_bridge::ToolSpec {
+            name: "grep".into(),
+            description: "検索する".into(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": { "pattern": { "type": "string" } },
+            }),
+        }];
+        let ascii = estimate_tool_schema_tokens(&tools);
+        let mut cjk = tools.clone();
+        cjk[0].description = "検索する".repeat(100);
+        assert!(ascii > 0);
+        assert!(
+            estimate_tool_schema_tokens(&cjk) > ascii,
+            "CJK tool descriptions must not be undercounted"
+        );
+    }
+
+    /// A run whose summariser keeps failing escalates the extractive fallback
+    /// after N consecutive failures; a success resets the counter.
+    #[tokio::test]
+    async fn consecutive_summariser_failures_escalate_the_fallback() {
+        let mut compressor = Compressor::new();
+        let budget = CompressionBudget {
+            window_tokens: 4_096,
+            tool_schema_tokens: 500,
+        };
+        for expected in 1..=SUMMARIZER_FAILURE_LIMIT {
+            let mut messages = vec![msg("system", "<task_state>\ngoal: ship it\n</task_state>")];
+            messages.push(msg("user", &"z".repeat(20_000)));
+            for i in 0..8 {
+                messages.push(msg("assistant", &format!("call {i}")));
+                messages.push(msg("tool", &"x".repeat(8_000)));
+            }
+            let out = compressor
+                .compress(messages, TieredSummary::new(), budget, |_| async { None })
+                .await;
+            assert!(out.extractive_fallback);
+            // The goal head block survives both the ordinary and escalated pass.
+            assert!(out.messages[0].content.starts_with("<task_state>"));
+            assert_eq!(compressor.consecutive_failures(), expected);
+        }
+
+        let messages = vec![msg("user", "short")];
+        let out = compressor
+            .compress(messages, TieredSummary::new(), budget, |_| async {
+                Some("ok".to_string())
+            })
+            .await;
+        assert!(!out.summarization_failed);
+        assert_eq!(compressor.consecutive_failures(), 0);
     }
 }

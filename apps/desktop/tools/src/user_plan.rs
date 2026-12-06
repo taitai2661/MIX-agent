@@ -22,10 +22,11 @@ impl Tool for UserPlanTool {
     fn name(&self) -> &str {
         "User plan"
     }
-    /// Presenting the plan *is* the approval gate: approving the prompt lifts
-    /// Plan mode for the rest of the Run.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        true
+    /// This tool *is* the approval gate — auto-approving it would hand
+    /// implementation permission to the model without the user ever seeing the
+    /// proposal. Approving the prompt lifts Plan mode for the rest of the Run.
+    fn decision_for(&self, _args: &serde_json::Value) -> crate::permission::PermissionDecision {
+        crate::permission::PermissionDecision::Ask
     }
     fn description(&self) -> &str {
         "Present a structured plan to the user for review. The Run pauses until the \

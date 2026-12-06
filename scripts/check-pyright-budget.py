@@ -20,14 +20,16 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _contract import ROOT
+
 SERVER = ROOT / "apps" / "server"
 
 # Current count after fixing the `reliability.profile` annotations and the
-# nullable row accesses this script was introduced with.
-BASELINE_WARNINGS = 23
+# nullable row accesses this script was introduced with, plus the 2026-12
+# batch: schedules croniter optional-import (2), memory.number overload (3),
+# render_compact Any (2) and forget target_id narrowing (1) = 23 -> 15.
+BASELINE_WARNINGS = 15
 
 
 def _max_warnings(argv: list[str]) -> int:

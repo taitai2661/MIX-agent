@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { RunActivity } from "./RunActivity";
 
+beforeEach(() => setLanguage("ja"));
+
 describe("RunActivity", () => {
-  it("shows a failed call, safe sources, retry state, and collapsed result", () => {
+  it("shows a failed call, safe sources, and retry state inline", () => {
     const html = renderToStaticMarkup(
       <RunActivity
         onApproval={() => {}}
@@ -28,8 +31,7 @@ describe("RunActivity", () => {
     expect(html).toContain("失敗");
     expect(html).toContain("Tool failed");
     expect(html).toContain('href="https://example.com/a"');
-    expect(html).toContain("詳細");
-    expect(html).toContain("1件のソース");
+    expect(html).toContain("example.com");
   });
 
   it("surfaces the retry guidance only when a resume is possible", () => {
@@ -77,7 +79,7 @@ describe("RunActivity", () => {
     expect(html).toContain("承認待ち");
     expect(html).toContain("今回のみ");
     expect(html).toContain("この操作を常に許可");
-    expect(html).toContain('class="run-activity-details" open');
+    expect(html).toContain('class="run-group-details" open');
   });
 
   it("renders the pending approval payload and remembered scope", () => {
@@ -156,7 +158,7 @@ describe("RunActivity", () => {
     expect(html).toContain("const a = 2;");
   });
 
-  it("collapses the whole run into one summary with a flat row per call", () => {
+  it("renders one numbered row per burst with a short label and status", () => {
     const html = renderToStaticMarkup(
       <RunActivity
         onApproval={() => {}}
@@ -167,6 +169,7 @@ describe("RunActivity", () => {
             status: "completed",
             tool_name: "search",
             created_at: "2026-08-31T10:00:00+00:00",
+            activity: { label: "検索中", detail: "MIX agent" },
             retry: { available: false, label: "再依頼してください。" },
           },
           {
@@ -175,21 +178,110 @@ describe("RunActivity", () => {
             status: "running",
             tool_name: "fetch",
             created_at: "2026-08-31T10:01:00+00:00",
+            activity: { label: "取得中", detail: "https://example.com" },
             retry: { available: false, label: "実行中です。" },
           },
         ]}
       />,
     );
-    expect((html.match(/class="run-step /g) || []).length).toBe(2);
-    expect((html.match(/class="run-activity-summary"/g) || []).length).toBe(1);
-    expect(html).not.toContain("run-step-status");
-    expect(html).toContain("sr-only");
-    expect(html).toContain("成功");
+    expect((html.match(/class="run-group /g) || []).length).toBe(2);
+    expect((html.match(/class="run-group-summary"/g) || []).length).toBe(2);
+    expect(html).toContain("使用済み");
     expect(html).toContain("実行中");
     expect(html).toContain("ツール実行履歴");
   });
 
-  it("collapses itself once the run has finished", () => {
+  it("groups parallel calls into one row joined by 、", () => {
+    const html = renderToStaticMarkup(
+      <RunActivity
+        onApproval={() => {}}
+        calls={[
+          {
+            id: "call-1",
+            run_id: "run-1",
+            status: "completed",
+            tool_name: "read_file",
+            created_at: "2026-08-31T10:00:00+00:00",
+            retry: { available: false, label: "" },
+            preview: { path: "Dockerfile" },
+          },
+          {
+            id: "call-2",
+            run_id: "run-1",
+            status: "completed",
+            tool_name: "run_terminal",
+            created_at: "2026-08-31T10:00:01+00:00",
+            retry: { available: false, label: "" },
+            preview: { command: "pnpm update" },
+          },
+          {
+            id: "call-3",
+            run_id: "run-1",
+            status: "completed",
+            tool_name: "search_files",
+            created_at: "2026-08-31T10:00:02+00:00",
+            retry: { available: false, label: "" },
+          },
+        ]}
+      />,
+    );
+    expect((html.match(/class="run-group /g) || []).length).toBe(1);
+    expect(html).toContain("読み込み、Shell、Grep");
+    expect(html).toContain("使用済み");
+    expect(html).toContain("pnpm update");
+    expect(html).toContain("Dockerfile");
+  });
+
+  it("numbers rows from the oldest call", () => {
+    const html = renderToStaticMarkup(
+      <RunActivity
+        onApproval={() => {}}
+        calls={[
+          {
+            id: "call-new",
+            run_id: "run-1",
+            status: "completed",
+            tool_name: "edit_file",
+            created_at: "2026-08-31T10:05:00+00:00",
+            retry: { available: false, label: "" },
+          },
+          {
+            id: "call-old",
+            run_id: "run-1",
+            status: "completed",
+            tool_name: "read_file",
+            created_at: "2026-08-31T10:00:00+00:00",
+            retry: { available: false, label: "" },
+          },
+        ]}
+      />,
+    );
+    const first = html.indexOf("run-group-index");
+    expect(html.slice(first, first + 120)).toContain(">1<");
+    expect(html).toContain("読み込み");
+  });
+
+  it("collapses completed rows once the run has finished", () => {
+    const html = renderToStaticMarkup(
+      <RunActivity
+        onApproval={() => {}}
+        calls={[
+          {
+            id: "call-1",
+            run_id: "run-1",
+            status: "completed",
+            tool_name: "search",
+            created_at: "2026-08-31T10:00:00+00:00",
+            failure: "Tool failed",
+            retry: { available: false, label: "" },
+          },
+        ]}
+      />,
+    );
+    expect(html).not.toContain('class="run-group-details" open');
+  });
+
+  it("keeps failed rows open so the error stays visible", () => {
     const html = renderToStaticMarkup(
       <RunActivity
         onApproval={() => {}}
@@ -206,7 +298,8 @@ describe("RunActivity", () => {
         ]}
       />,
     );
-    expect(html).not.toContain('class="run-activity-details" open');
+    expect(html).toContain('class="run-group-details" open');
+    expect(html).toContain("Tool failed");
   });
 
   it("stays expanded while the run is active", () => {
@@ -221,12 +314,13 @@ describe("RunActivity", () => {
             status: "running",
             tool_name: "search",
             created_at: "2026-08-31T10:00:00+00:00",
+            activity: { label: "検索中", detail: "MIX agent" },
             retry: { available: false, label: "" },
           },
         ]}
       />,
     );
-    expect(html).toContain('class="run-activity-details" open');
+    expect(html).toContain('class="run-group-details" open');
   });
 
   it("stays hidden until a tool call exists, even while the run is active", () => {
@@ -236,7 +330,7 @@ describe("RunActivity", () => {
     expect(html).toBe("");
   });
 
-  it("auto-opens and narrates the live state while a run is active", () => {
+  it("shows the short label and detail while a run is active", () => {
     const html = renderToStaticMarkup(
       <RunActivity
         running
@@ -259,7 +353,7 @@ describe("RunActivity", () => {
       />,
     );
     expect(html).toContain("run-activity is-running");
-    expect(html).toContain("Webを検索中");
+    expect(html).toContain("検索");
     expect(html).toContain("AIニュース");
   });
 });

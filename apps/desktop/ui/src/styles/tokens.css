@@ -53,6 +53,12 @@
   /* Alias kept so a stray `text-accent` still resolves. */
   --color-accent: #3b6ef0;
 
+  /* Chevron on `<select>`. A data URI cannot read `currentColor`, so the two
+     theme ramps each carry their own stroke colour (the faint text token).
+     Kept as a background image rather than a mask: masking the select itself
+     clips its label and border too. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2362656b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+
   /* Text drawn *on top of* a saturated fill — primary buttons, danger buttons,
      the "done" check in the onboarding rail. Kept apart from `--color-brand-fg`
      because danger and success fills need the same treatment and would
@@ -142,9 +148,23 @@
   --radius-3xl: 28px;
 
   /* -------------------------------------------------------------- motion */
-  --animate-mix-pulse: mix-pulse 1.2s ease-out infinite;
-  --animate-rise: rise 0.18s ease-out;
-  --animate-fade: fade 0.14s ease-out;
+  /* Shared with the web edition (see `sharedTokens.test.ts`): one easing
+     curve and three named durations for feedback, entrances and panels. */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-feedback: 140ms;
+  --duration-enter: 180ms;
+  --duration-panel: 220ms;
+
+  --animate-mix-pulse: mix-pulse 1.2s var(--ease) infinite;
+  --animate-rise: rise var(--duration-enter) var(--ease);
+  --animate-fade: fade var(--duration-feedback) var(--ease);
+  /* Tabs. `out` is forwards so the row stays hidden until usePresenceList
+     unmounts it; `in` is deliberately short — the panel tab pill carries the
+     longer, expressive slide. Keep these at or under `PRESENCE_EXIT_MS` (160ms
+     in lib/usePresenceList.ts): the hook owns the unmount timer, so a longer
+     CSS fade would be cut off mid-frame. */
+  --animate-tab-in: tab-in var(--duration-enter) var(--ease);
+  --animate-tab-out: tab-out var(--duration-feedback) ease-in forwards;
 
   /* ------------------------------------------------------------- shadows */
   /* A single, soft elevation ramp. Diffuse and low-contrast so surfaces lift
@@ -193,6 +213,7 @@
   --color-brand-soft: rgba(111, 150, 255, 0.16);
   --color-focus: rgba(111, 150, 255, 0.45);
   --color-accent: #6f96ff;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b8e94' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 
   /* Dark-on-tint, not white: every solid fill in this theme is a light colour. */
   --color-on-solid: #0b1020;
@@ -205,6 +226,21 @@
   --color-danger-soft: rgba(251, 139, 139, 0.13);
   --color-info: #74e5f2;
   --color-info-soft: rgba(116, 229, 242, 0.13);
+
+  /* These were inherited from the light ramp before: terminal ANSI colours
+     lost contrast on a dark surface and saturated avatar fills kept white
+     text. Both are part of the shared palette, so both get a dark role. */
+  --color-ansi-magenta: #f0abfc;
+  --color-ansi-cyan: #67e8f9;
+  --color-close-hover: #e81123;
+  --color-close-fg: #ffffff;
+  --color-avatar-1: #38bdf8;
+  --color-avatar-2: #a78bfa;
+  --color-avatar-3: #34d399;
+  --color-avatar-4: #fbbf24;
+  --color-avatar-5: #fb7185;
+  --color-avatar-6: #22d3ee;
+  --color-avatar-fg: #0b1020;
 
   --color-diff-add: rgba(46, 160, 67, 0.18);
   --color-diff-add-fg: #7ee2a8;
@@ -334,6 +370,107 @@
   overflow-anchor: auto;
 }
 
+/* Right pane entrance. `@starting-style` gives the first painted frame a
+   collapsed state; the transition utilities on the pane carry it the rest of
+   the way. Closing is the reverse, driven by `data-state="closed"` while the
+   component waits for its delayed unmount (CLOSE_ANIMATION_MS = 200ms in
+   RightPanel.tsx, matching the `duration-200` transition).
+   WebView caveat: `@starting-style` is not implemented in every WebView/WKWebView
+   version. When it is missing the first frame simply appears at full opacity —
+   the pane is still usable, it just opens without the slide/fade. */
+@starting-style {
+  [data-side-panel="right"] {
+    opacity: 0;
+  }
+  [data-side-panel="right"][data-panel-placement="overlay"] {
+    transform: translateX(24px);
+  }
+}
+
+/* ----------------------------------------------------------- native selects */
+/* `<select>` popups are drawn by the OS, not by the page. In WKWebView they
+   appear as a translucent menu: the row underneath showed through the popup
+   (the permission-rule picker over a table row was the worst case). Two layers
+   of fix, both driven by the shared `Select` component:
+
+   1. Baseline — paint every option with the opaque surface colour. WebKit
+      respects `background-color` on `<option>` even when the popup itself is
+      a native menu, and older WebViews get no `appearance: base-select`.
+   2. Enhancement — where `base-select` is supported (Safari 27+, current
+      Chromium), take over the picker too and give it the app's own opaque
+      surface, border and shadow. It stays a real `<select>`: keyboard
+      navigation and accessibility are the browser's, not a JS reimplementation. */
+select option {
+  background-color: var(--color-surface);
+  color: var(--color-fg);
+}
+
+.ui-select {
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+}
+
+@supports (appearance: base-select) {
+  .ui-select,
+  .ui-select::picker(select) {
+    appearance: base-select;
+  }
+
+  /* The chevron above is already theme-aware; suppress the built-in one. */
+  .ui-select::picker-icon {
+    display: none;
+  }
+
+  .ui-select::picker(select) {
+    background: var(--color-surface);
+    border: 1px solid var(--color-line-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-pop);
+    padding: 4px;
+    color: var(--color-fg);
+    font: inherit;
+    overflow: auto;
+  }
+
+  .ui-select option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-fg);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .ui-select option:hover,
+  .ui-select option:focus {
+    background: var(--color-brand-soft);
+    color: var(--color-fg);
+  }
+
+  /* Selected stays the one saturated row; hover/focus use the soft tint so
+     the two states can never be mistaken for each other. */
+  .ui-select option:checked {
+    background: var(--color-brand);
+    color: var(--color-brand-fg);
+    font-weight: 500;
+  }
+
+  .ui-select option:checked:hover,
+  .ui-select option:checked:focus {
+    background: var(--color-brand-hover);
+    color: var(--color-brand-fg);
+  }
+
+  .ui-select option::checkmark {
+    color: currentColor;
+  }
+}
+
 /* Smooth but interruptible scrolling for programmatic jumps (latest button,
    approval cards). Native wheel scrolling is unaffected. */
 .scroll-smooth-if-motion {
@@ -437,6 +574,28 @@
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes tab-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-3px);
   }
 }
 

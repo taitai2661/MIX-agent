@@ -83,7 +83,7 @@ jobs:
         run: python3 scripts/check-async-db.py
       - name: Pyright (type check + warning budget)
         working-directory: apps/server
-        run: uv run python ../../scripts/check-pyright-budget.py --max-warnings 23
+        run: uv run python ../../scripts/check-pyright-budget.py --max-warnings 15
       - name: OpenAPI schema is committed
         working-directory: apps/server
         env:
@@ -144,9 +144,9 @@ jobs:
           # checking only one let the other silently go stale.
           git diff --exit-code THIRD_PARTY_LICENSES.md apps/desktop/THIRD_PARTY_LICENSES.md
 
-  # Same reasoning as above for Memory: the spec is duplicated in both editions
-  # and each edition keeps its own vocabulary constants. This fails when the
-  # two specs diverge or when a spec no longer matches what is implemented.
+  # Memory has one shared spec (docs/memory-spec.md) but each edition keeps its
+  # own vocabulary/ranking constants and extraction prompt. This fails when an
+  # implementation no longer matches the shared contract.
   memory-parity:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -155,7 +155,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - name: Memory spec parity check
+      - name: Memory contract parity check
         run: python3 scripts/check-memory-parity.py
       # Every literal HTTP error must have a stable code and English text;
       # otherwise an English UI silently shows Japanese.
@@ -167,6 +167,15 @@ jobs:
       # back to Japanese.
       - name: Greeting parity check
         run: python3 scripts/check-greeting-parity.py
+      # The calendar/translator are canonical in packages/greeting-core and
+      # copied into both editions; this fails when a copy was hand-edited.
+      - name: Greeting shared-source sync check
+        run: python3 scripts/sync-greeting.py --check
+      # Shared English labels are generated from packages/i18n/en.shared.json.
+      # A stale generated module, or an edition re-defining a shared key,
+      # silently renders Japanese in one UI.
+      - name: Shared i18n sync check
+        run: python3 scripts/sync-i18n.py --check
       # The browser action vocabulary is shared by the Rust Desktop backend and
       # the Python/Playwright Docker runner. This fails when an action exists in
       # the contract but one edition forgot to implement or explicitly mark it
@@ -179,11 +188,18 @@ jobs:
       # on one side forces a look at the other (and its UI parser).
       - name: Run event contract parity check
         run: python3 scripts/check-run-event-parity.py
+      # The Run status vocabulary is generated into both UIs and the server.
+      # This fails when a generated module is stale or the contract's
+      # active/terminal/busy split is inconsistent.
+      - name: Run status contract sync check
+        run: python3 scripts/sync-run-status.py --check
       # The unofficial Codex integration is implemented independently in Rust
       # and Python. A drifted client id, base URL or quota threshold makes one
       # edition fail while the other still works.
       - name: ChatGPT / Codex contract parity check
-        run: python3 scripts/check-chatgpt-parity.py
+        run: |
+          python3 scripts/sync-chatgpt-contract.py --check
+          python3 scripts/check-chatgpt-parity.py
       # Skill packages are shared by both editions; a cap that differs makes
       # one edition import a bundle the other refuses (or silently truncates).
       - name: Skill package parity check
@@ -211,6 +227,47 @@ jobs:
         # are keyed on a value hash in the versioned allowlist, so reformatting
         # a fixture stays green while a different value in the same file fails.
         run: python3 scripts/check-secrets.py
+      - name: Shellcheck (shell scripts)
+        # Committed *.sh must parse; inline `run: |` for/done balance is
+        # checked below as a regression guard.
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          fi
+          mapfile -t sh_files < <(find scripts harness deploy -name '*.sh' -type f)
+          if [ "${#sh_files[@]}" -gt 0 ]; then
+            shellcheck -S warning "${sh_files[@]}"
+          else
+            echo "no shell scripts found"
+          fi
+          # Inline `run: |` blocks with `for ... done` must be balanced.
+          # Count real shell loop statements only: comments ("for Memory",
+          # "for this event") and the Python code inside this very heredoc
+          # mention `for`/`done` without opening or closing a shell loop.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          text = Path(".github/workflows/ci.yml").read_text()
+          # crude balance check for shell loops inside the workflow
+          loop = re.compile(r"^[ \t]+for .*;[ \t]*do[ \t]*$", re.M)
+          end = re.compile(r"^[ \t]+done[ \t]*$", re.M)
+          for m in re.finditer(r"run: \|(.*?)(?=\n      - name:|\n  \w+:|\Z)", text, re.S):
+              block = m.group(1)
+              starts = len(loop.findall(block))
+              ends = len(end.findall(block))
+              if starts != ends:
+                  raise SystemExit(f"unbalanced for/done in block:\n{block[:500]}")
+          print("shell loop balance OK")
+          PY
+      - name: Compose production guards (trust auth, socket proxy, metrics)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install PyYAML==6.0.2
+          python3 scripts/check-compose-prod.py
+          python3 scripts/check-thresholds.py
       - name: README.md / README.en.md structure parity
         run: python3 scripts/check-readme-parity.py
       # The store compose is generated from the root compose. Drift used to be
@@ -289,6 +346,88 @@ jobs:
         working-directory: apps/desktop
         run: cargo audit
 
+  dependency-audit-js:
+    # pnpm keeps three independent lockfiles: the repository root (packages/*),
+    # apps/web, and apps/desktop (whose `ui/` is a workspace member). Auditing
+    # only one of them left the other two unguarded between Dependabot runs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: "10.11.0"
+      - uses: ./.github/actions/cache-pnpm-store
+        with:
+          lockfile: apps/web/pnpm-lock.yaml
+      - name: Audit all pnpm lockfiles (production dependencies)
+        # --prod matches what ships; --audit-level=high keeps advisory noise
+        # from turning a release-blocking gate into a red CI on every PR.
+        env:
+          COREPACK_ENABLE_AUTO_PIN: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          for dir in . apps/web apps/desktop apps/desktop/ui; do
+            echo "::group::pnpm audit --prod in $dir"
+            (cd "$dir" && pnpm audit --prod --audit-level=high)
+            echo "::endgroup::"
+          done
+      - name: Audit dev dependencies (vitest toolchain RCE history)
+        # Production-only auditing missed the vitest/tinypool RCE chain
+        # (dev-only but CI executes it). Audit dev too; keep the same high
+        # threshold so only actionable advisories block.
+        env:
+          COREPACK_ENABLE_AUTO_PIN: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          for dir in apps/web apps/desktop/ui; do
+            echo "::group::pnpm audit (all deps) in $dir"
+            (cd "$dir" && pnpm audit --audit-level=high)
+            echo "::endgroup::"
+          done
+
+  codeql:
+    # Static analysis complements the dependency audits: it catches injection
+    # and crypto mistakes in our own code, not just vulnerable versions.
+    # `security-events: write` is scoped to this job only. Rust is supported
+    # in build-mode `none` (GA since 2025-10) and needs rustup/cargo present
+    # for the rust-analyzer-based extraction; no build is required.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: javascript-typescript
+            build_mode: none
+          - language: python
+            build_mode: none
+          - language: rust
+            build_mode: none
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Rust toolchain (CodeQL Rust extraction needs cargo/rustup)
+        if: matrix.language == 'rust'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.91.0"
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build_mode }}
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:${{ matrix.language }}"
+
   desktop-fmt:
     # Lightweight single-OS fmt gate: rustfmt is platform-independent, so the
     # three-OS matrix below would only repeat the same check three times.
@@ -307,6 +446,11 @@ jobs:
   desktop-rust:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    # Sandbox tests must not silently skip on macOS (sandbox-exec) or Windows
+    # (Job Object). Linux has no bwrap in this job, so the value is left empty
+    # there; skip_sandbox only treats a truthy value as a hard requirement.
+    env:
+      MIXD_REQUIRE_SANDBOX: ${{ (matrix.os == 'macos-latest' || matrix.os == 'windows-latest') && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:

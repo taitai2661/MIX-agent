@@ -112,3 +112,17 @@ export function tf(
   }
   return out;
 }
+
+/**
+ * Typed translation call for stable, reviewable copy.
+ *
+ * Identical to `t()` at runtime, but literal arguments are statically checked
+ * by `lib/i18n.keys.test.ts` ("tKey() literals reference known keys"): an
+ * unknown key fails CI instead of silently rendering the Japanese fallback in
+ * `en` mode. New UI copy with stable identifiers should prefer this over
+ * `t()`; the existing Japanese-literal `t()` calls are intentionally left
+ * as-is (no mass rename).
+ */
+export function tKey(key: string): string {
+  return t(key);
+}

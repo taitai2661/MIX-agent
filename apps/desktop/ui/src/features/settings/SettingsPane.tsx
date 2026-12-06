@@ -6,6 +6,7 @@ import {
   Globe2,
   Layers,
   Palette,
+  Plug,
   RefreshCw,
   Search,
   Settings2,
@@ -127,7 +128,7 @@ const SETTINGS_NAV: { title: string; tabs: SettingsTabEntry[] }[] = [
     ],
   },
   {
-    title: "エージェント",
+    title: "拡張機能",
     tabs: [
       {
         id: "tools",
@@ -138,7 +139,7 @@ const SETTINGS_NAV: { title: string; tabs: SettingsTabEntry[] }[] = [
       {
         id: "mcp",
         label: "MCP",
-        icon: <Globe2 size={15} />,
+        icon: <Plug size={15} />,
         keywords: ["mcp", "サーバー", "oauth", "接続"],
       },
       {
@@ -316,6 +317,13 @@ export function SettingsPane() {
         const section = target?.closest("section") ?? target;
         if (!section) return;
         section.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        // The result button that had focus is unmounted when the filter clears;
+        // move focus to the revealed section so keyboard users are not dropped
+        // onto <body> after jumping to an anchor.
+        if (section instanceof HTMLElement) {
+          section.tabIndex = -1;
+          section.focus({ preventScroll: true });
+        }
         section.classList.remove("settings-flash");
         void section.offsetWidth;
         section.classList.add("settings-flash");
@@ -401,8 +409,12 @@ export function SettingsPane() {
                 )}
               </h1>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <span className="hidden text-2xs text-faint sm:inline">
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex shrink-0 items-center gap-2"
+            >
+              <span className="truncate text-2xs text-faint">
                 {t("変更は自動保存されます")}
               </span>
               {saveStatus === "saving" && (

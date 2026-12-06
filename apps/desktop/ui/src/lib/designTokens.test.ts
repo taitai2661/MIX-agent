@@ -181,6 +181,20 @@ describe("design tokens", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("only uses the documented icon sizes", () => {
+    // docs/desktop/ui-conventions.md: 10, 11, 12, 13, 14, 15, 16 and 22.
+    // Off-scale sizes creep in one "slightly bigger glyph" at a time.
+    const allowed = new Set(["10", "11", "12", "13", "14", "15", "16", "22"]);
+    const offenders: string[] = [];
+    for (const file of files) {
+      const source = readFileSync(file.path, "utf8");
+      for (const match of source.matchAll(/size=\{(\d+)\}/g)) {
+        if (!allowed.has(match[1])) offenders.push(`${file.path}: ${match[0]}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it("never sets text below the 3xs floor", () => {
     const offenders: string[] = [];
     for (const file of files) {

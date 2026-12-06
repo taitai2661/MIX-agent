@@ -8,7 +8,7 @@ v0.5.7は、v0.5.6以降の整理・保守リリースです。会話／記憶AP
 
 ### Desktop版
 
-- **Autoルーティングの土台（Phase 0〜1＋Phase 2の一部）**: ターン単位の計測（TTFT / 所要時間 / 失敗種別）を `TurnPerformance` として記録し、`auto_model_stats` 集計テーブル（migration `0006_auto_stats.sql`）へUPSERTします。`ProviderErrorKind` による失敗分類（rate_limit / provider_5xx / timeout / auth / context_overflow等）をエンジン境界で付与し、`auto_priority`（balanced / speed / quality / cost）と `auto_fallback_attempts`（0〜2、既定1）設定を追加しました。最初の出力前の失敗に限り最大2件まで別モデルへ切り替えます。回路遮断器・ローカル起動待ち・選択理由UIは未着手です。
+- **Autoルーティングの土台（Phase 0〜1＋Phase 2の一部）**: ターン単位の計測（TTFT / 所要時間 / 失敗種別）を `TurnPerformance` として記録し、`auto_model_stats` 集計テーブル（migration `0006_auto_stats.sql`）へUPSERTします。`ProviderErrorKind` による失敗分類（rate_limit / provider_5xx / timeout / auth / context_overflow等）をエンジン境界で付与し、`auto_priority`（balanced / speed / quality / cost）と `auto_fallback_attempts`（0〜2、既定1）設定を追加しました。最初の出力前の失敗に限り最大2件まで別モデルへ切り替えます。選択理由UIは当時未着手でした（回路遮断器・ローカル起動待ち・暗黙フィードバックは v0.5.8 で追加）。
 - **アプリ層の分割**: `app/src/lib.rs`（約2100行）を `adapters` / `app_run` / `providers` / `startup` / `state` / `tests` と `commands/conversations/` ディレクトリへ分割し、起動・状態・実行経路を見通せる形にしました。
 - **プロバイダー探索の分割**: 単一ファイルの `discovery.rs`（約2200行）を `discovery/mod.rs`＋`scan` / `enrich` / `models` / `runtimes` / `install` / `urls` / `tests` に分割しました。挙動の変更はありません。
 - **信頼性とエンジン計測**: `reliability.rs` の分類・クールダウン整理、`engine/execute_turn.rs` での計測点追加、`finish.rs` / `execute.rs` での運搬、`engine_loop` テストの更新を行いました。

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: セキュリティ上の問題
+    url: https://github.com/taitai2661/MIX-agent/security/policy
+    about: 脆弱性は公開 Issue ではなく SECURITY.md の手順で非公開に報告してください。
+  - name: 使い方の質問
+    url: https://github.com/taitai2661/MIX-agent/discussions
+    about: 導入・設定の相談は Discussions へ。

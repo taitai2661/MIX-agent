@@ -41,47 +41,47 @@ describe("accent color", () => {
     vi.unstubAllGlobals();
   });
 
-  it("uses green by default and applies it per theme", async () => {
+  it("uses the shared blue default and applies it per theme", async () => {
     const accent = await import("./accent");
-    expect(accent.getAccent()).toBe("green");
+    expect(accent.getAccent()).toBe("blue");
 
     accent.applyAccent("light");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe(
-      "#167c5b",
+      "#3b6ef0",
     );
     expect(
       document.documentElement.style.getPropertyValue("--accent-soft"),
-    ).toBe("#e4f3ed");
+    ).toBe("rgba(59, 110, 240, 0.1)");
 
     accent.applyAccent("dark");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe(
-      "#54c79a",
+      "#6f96ff",
     );
     expect(
       document.documentElement.style.getPropertyValue("--accent-soft"),
-    ).toBe("#153c2d");
+    ).toBe("rgba(111, 150, 255, 0.16)");
   });
 
   it("persists a selected accent and applies it immediately", async () => {
     document.documentElement.dataset.theme = "dark";
     const accent = await import("./accent");
-    accent.setAccent("blue");
+    accent.setAccent("violet");
 
-    expect(accent.getAccent()).toBe("blue");
-    expect(localStorage.getItem("mix-agent-accent")).toBe("blue");
+    expect(accent.getAccent()).toBe("violet");
+    expect(localStorage.getItem("mix-agent-accent")).toBe("violet");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe(
-      "#6ba3ff",
+      "#b58cf5",
     );
   });
 
   it("restores a saved accent and ignores unknown values", async () => {
-    localStorage.setItem("mix-agent-accent", "violet");
+    localStorage.setItem("mix-agent-accent", "green");
     let accent = await import("./accent");
-    expect(accent.getAccent()).toBe("violet");
+    expect(accent.getAccent()).toBe("green");
 
     vi.resetModules();
     localStorage.setItem("mix-agent-accent", "not-a-color");
     accent = await import("./accent");
-    expect(accent.getAccent()).toBe("green");
+    expect(accent.getAccent()).toBe("blue");
   });
 });

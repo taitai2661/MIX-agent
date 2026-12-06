@@ -24,6 +24,7 @@ export type ChatActionsOptions = {
   hasNoProviders: boolean;
   model: string;
   mode: ChatMode;
+  reasoningEffort?: string;
   researchMode: boolean;
   agent: string;
   temporaryMode: boolean;
@@ -76,6 +77,7 @@ export function useChatActions({
   hasNoProviders,
   model,
   mode,
+  reasoningEffort,
   researchMode,
   agent,
   temporaryMode,
@@ -130,6 +132,9 @@ export function useChatActions({
         temporary_mode: temporaryMode,
         allow_tools: allowTools,
         research_mode: researchMode && !temporaryMode,
+        ...(mode === "thinking" && reasoningEffort
+          ? { reasoning_effort: reasoningEffort }
+          : {}),
       };
       const signature = JSON.stringify({ id: conversationId, ...body });
       if (!pendingSend.current || pendingSend.current.signature !== signature) {
@@ -250,6 +255,9 @@ export function useChatActions({
         temporary_mode: temporaryMode,
         allow_tools: allowTools,
         research_mode: researchMode && !temporaryMode,
+        ...(mode === "thinking" && reasoningEffort
+          ? { reasoning_effort: reasoningEffort }
+          : {}),
       };
       const r = await api<SendMessage>(
         "/conversations/" + conversationId + "/messages/" + m.id + "/edit",

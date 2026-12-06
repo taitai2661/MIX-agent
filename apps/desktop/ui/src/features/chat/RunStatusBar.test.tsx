@@ -9,12 +9,15 @@ import { RunStatusBar } from "./RunStatusBar";
 beforeAll(() => setLanguage("ja"));
 
 afterEach(() => {
-  useRunEvents.setState({
-    liveRunId: null,
-    conversationId: null,
-    timeline: null,
-    byConversation: {},
-    busyConversationIds: [],
+  // Reset while mounted subscribers are still around, so keep it in `act`.
+  act(() => {
+    useRunEvents.setState({
+      liveRunId: null,
+      conversationId: null,
+      timeline: null,
+      byConversation: {},
+      busyConversationIds: [],
+    });
   });
 });
 
@@ -91,7 +94,9 @@ describe("RunStatusBar", () => {
     setLive("waiting_approval");
     render(<RunStatusBar conversationId="conv-1" />);
     expect(screen.getByText("承認待ち")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "承認" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "承認一覧を開く" }),
+    ).toBeInTheDocument();
   });
 
   it("uses the persisted start time for the elapsed label", () => {

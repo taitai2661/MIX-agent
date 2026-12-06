@@ -45,6 +45,11 @@ pub async fn ingest_knowledge(
     let doc = KnowledgeService::ingest(state.storage.as_ref(), &input.filename, &input.text)
         .await
         .map_err(crate::error::cmd_err)?;
+    crate::adapters::spawn_knowledge_embed(
+        state.storage.clone(),
+        state.embeddings.clone(),
+        doc.doc_id.clone(),
+    );
     state
         .spotlight
         .schedule(SpotlightKind::Knowledge, &doc.doc_id)
@@ -75,6 +80,11 @@ pub async fn import_knowledge_file(
     let doc = KnowledgeService::ingest(state.storage.as_ref(), &filename, &text)
         .await
         .map_err(crate::error::cmd_err)?;
+    crate::adapters::spawn_knowledge_embed(
+        state.storage.clone(),
+        state.embeddings.clone(),
+        doc.doc_id.clone(),
+    );
     state
         .spotlight
         .schedule(SpotlightKind::Knowledge, &doc.doc_id)
@@ -109,12 +119,14 @@ pub async fn search_knowledge(
     query: String,
     limit: Option<usize>,
 ) -> Result<Vec<KnowledgeHitView>, String> {
-    let hits = mixd_core::retrieval::retrieve_knowledge(
+    let source = state.embeddings.resolve().await;
+    let hits = mixd_core::retrieval::retrieve_knowledge_hybrid(
         state.storage.as_ref(),
         &query,
         limit
             .unwrap_or(10)
             .min(mixd_core::retrieval::RESULT_LIMIT_MAX),
+        source.as_ref(),
     )
     .await
     .map_err(crate::error::cmd_err)?;

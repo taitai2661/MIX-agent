@@ -1,6 +1,5 @@
 import asyncio
 
-
 from mix_agent.context import budget as context_budget
 from mix_agent.db.models import (
     Provider,
@@ -10,10 +9,13 @@ from mix_agent.providers.adapters import (
     is_nvidia_nim_function_not_found,
 )
 from mix_agent.providers.reasoning import resolve_reasoning
-from mix_agent.routing import effective_capabilities, select_auto_model
-from mix_agent.runs.state import transition_run
-
-
+from mix_agent.routing import (
+    MAX_AUTO_SWITCHES_PER_RUN,
+    SWITCH_MARGIN,
+    effective_capabilities,
+    record_decision,
+    select_auto_model,
+)
 from mix_agent.runs.engine_support import (
     agent_interruption_reason,
     auto_retry_count,
@@ -21,6 +23,7 @@ from mix_agent.runs.engine_support import (
     finish,
     update,
 )
+from mix_agent.runs.state import transition_run
 
 
 async def reroute_after_provider_error(db, run, request_key, error, classification, retry_until):
@@ -55,6 +58,9 @@ async def reroute_after_provider_error(db, run, request_key, error, classificati
             provider_id if classification in {"rate_limit", "provider_5xx", "timeout", "incomplete"} else None
         ),
         priority=routing.get("priority", "balanced"),
+        request_kind="retry",
+        intent_text=routing.get("content", ""),
+        system_text=routing.get("system_text", ""),
     )
     if not model:
         return None
@@ -98,6 +104,16 @@ async def reroute_after_provider_error(db, run, request_key, error, classificati
         },
     ]
     selection["attempts"] = attempts
+    selection["selected_id"] = model.id
+    record_decision(
+        db,
+        run.owner_id,
+        run.id,
+        selection,
+        step=run.data.get("steps", 0),
+        attempt=retry_number,
+        outcome="rerouted",
+    )
     # A retryable provider rejection produces no model output or tool work, so
     # it must not consume the conversation's execution-step budget.
     update(
@@ -180,23 +196,21 @@ def _reevaluate_auto_model(db, run, snapshot, available):
     ):
         return snapshot
     history = run.data.get("history") or []
-    content = routing.get("content", "")
-    task_state = run.data.get("task_state") or {}
-    if isinstance(task_state, dict):
-        content += "\n" + str(task_state.get("plan", ""))[:2000]
-        content += "\n" + str(task_state.get("pending", ""))[:1000]
-    # Tool output informs this decision locally, without entering selection events.
-    recent = history[-8:]
-    for item in reversed(recent):
-        if item.get("role") == "tool":
-            content += "\n" + str(item.get("content", ""))[:4000]
+    # The latest user instruction (+ an edited/steering correction) is the task.
+    # Plan progress and tool output are evidence for *whether a switch is worth
+    # it*, never input to the task classifier.  Concatenating them here used to
+    # change the route profile on every tool turn.
+    intent = routing.get("content", "")
+    # Plan progress and tool output are deliberately not merged into `intent`:
+    # they used to change the task profile on every tool turn.  They still
+    # influence the decision through the token budget and reliability state.
     context_parts = [str(item.get("content", "")) for item in history]
     tools_required = bool(available)
     model, selection = select_auto_model(
         db,
         run.owner_id,
         routing["allowed_ids"],
-        content,
+        intent,
         snapshot["mode"],
         routing.get("artifact_mimes", []),
         tools_required,
@@ -206,11 +220,50 @@ def _reevaluate_auto_model(db, run, snapshot, available):
         routing.get("attachment_bytes", 0),
         current_model_id=snapshot["model_record_id"],
         priority=routing.get("priority", snapshot.get("auto_priority", "balanced")),
+        request_kind="tool_continue",
+        intent_text=intent,
+        system_text=routing.get("system_text", ""),
     )
     if not model:
         return snapshot
     provider = db.get(Provider, model.data.get("provider_id"))
     if not provider or provider.owner_id != run.owner_id:
+        return snapshot
+    previous = snapshot["model_record_id"]
+    candidate_ids = set(selection.get("candidate_ids", []))
+    current_viable = previous in candidate_ids
+    current_penalty = (selection.get("candidate_scores", {}).get(previous) or {}).get(
+        "reliability_penalty", 0.0
+    )
+    switch_count = max(0, len(run.data.get("auto_model_history", [])) - 1)
+    margin = selection.get("margin", 1.0)
+    should_switch = model.id != previous
+    if should_switch and current_viable and current_penalty < 0.7:
+        if switch_count >= MAX_AUTO_SWITCHES_PER_RUN:
+            should_switch = False
+            selection["switch_blocked"] = "run_switch_limit"
+        elif margin < SWITCH_MARGIN:
+            should_switch = False
+            selection["switch_blocked"] = "margin_below_threshold"
+    if not should_switch and model.id != previous:
+        # Keep serving the current model, but retain the alternative for audit.
+        selection["model_record_id"] = previous
+        selection["model_id"] = snapshot["model_id"]
+        selection["selected_id"] = previous
+        selection["reason_codes"] = [
+            *selection.get("reason_codes", []),
+            "switch.kept_current",
+        ]
+        update(run, auto_selection=selection)
+        record_decision(
+            db,
+            run.owner_id,
+            run.id,
+            selection,
+            step=run.data.get("steps", 0) + 1,
+            outcome="kept",
+        )
+        db.commit()
         return snapshot
     try:
         reasoning = resolve_reasoning(
@@ -222,10 +275,15 @@ def _reevaluate_auto_model(db, run, snapshot, available):
         )
     except ValueError:
         return snapshot
-    previous = snapshot["model_record_id"]
     selection["model_record_id"] = model.id
     selection["model_id"] = model.data["model_id"]
     selection["attempts"] = run.data.get("auto_selection", {}).get("attempts", [])
+    selection["enablement"] = {
+        "current_viable": current_viable,
+        "current_penalty": current_penalty,
+        "switch_count": switch_count,
+        "margin": margin,
+    }
     if model.id != previous:
         snapshot = {
             **snapshot,
@@ -243,6 +301,8 @@ def _reevaluate_auto_model(db, run, snapshot, available):
                 "from_model_record_id": previous,
                 "to_model_record_id": model.id,
                 "model_id": model.data["model_id"],
+                "reason_codes": selection.get("reason_codes", []),
+                "margin": margin,
             },
         ]
         update(run, snapshot=snapshot, auto_model_history=changes)
@@ -257,6 +317,14 @@ def _reevaluate_auto_model(db, run, snapshot, available):
             },
         )
     update(run, auto_selection=selection)
+    record_decision(
+        db,
+        run.owner_id,
+        run.id,
+        selection,
+        step=run.data.get("steps", 0) + 1,
+        outcome="switched" if model.id != previous else "kept",
+    )
     db.commit()
     return snapshot
 

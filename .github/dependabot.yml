@@ -1,14 +1,26 @@
 version: 2
+# Major updates are deliberately NOT part of the groups below: a major bump can
+# violate the pinned ranges in apps/server/pyproject.toml (notably openai <3 and
+# mcp <2), apps/desktop/Cargo.toml and the package.json manifests. Triage every
+# major PR against those constraints by hand and raise an upper bound only in a
+# reviewed, intentional change. The pending openai 3.42.1 / mcp 2.3.0 PRs must
+# stay parked until those constraints are revisited — do not auto-merge them.
 updates:
   - package-ecosystem: "uv"
     directory: "/apps/server"
     schedule:
       interval: "weekly"
     groups:
+      # Specific groups win over the catch-all; majors fall through as
+      # individual PRs so they can be checked against pyproject.toml.
       browser-runtime:
         patterns:
           - "playwright"
-    open-pull-requests-limit: 3
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
   - package-ecosystem: "npm"
     directory: "/apps/web"
     schedule:
@@ -17,37 +29,71 @@ updates:
       browser-tests:
         patterns:
           - "@playwright/test"
-    open-pull-requests-limit: 3
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
   - package-ecosystem: "cargo"
     directory: "/apps/desktop"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
   - package-ecosystem: "npm"
     directory: "/apps/desktop"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
   - package-ecosystem: "docker"
     directory: "/deploy/docker"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
   - package-ecosystem: "docker"
     directory: "/apps/MIX-agent"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
   # The monorepo root has its own lockfile (pnpm itself + the Tauri CLI) and
   # `apps/desktop/ui` has a separate one; neither was covered before, so both
   # could drift without a review request.
@@ -55,9 +101,19 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
   - package-ecosystem: "npm"
     directory: "/apps/desktop/ui"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5

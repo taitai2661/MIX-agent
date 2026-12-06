@@ -47,7 +47,7 @@ export function RightPanelBody({
     <div
       id="right-panel-body"
       role={tabbed ? "tabpanel" : undefined}
-      aria-labelledby={tabbed ? `right-panel-tab-${resolved}` : undefined}
+      aria-labelledby={tabbed ? `panel-tab-${resolved}` : undefined}
       className="flex min-h-0 flex-1 flex-col"
     >
       {resolved === "diff" && isAgentSurface && <DiffPanel />}

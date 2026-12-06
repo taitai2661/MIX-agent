@@ -7,11 +7,10 @@ one place.
 
 import json
 
-from sqlalchemy import select
-
 from mix_agent.api.common import own
 from mix_agent.auth.security import store_optional_secret
 from mix_agent.db.models import MCPConnection, Tool
+from sqlalchemy import select
 
 
 def create_connection(db, owner_id, body):

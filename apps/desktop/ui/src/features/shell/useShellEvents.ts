@@ -382,10 +382,14 @@ export function useShellEvents(handlers: {
   }, [pushEvent, queryClient]);
 }
 
-/** Whether a modal or popup above the right panel owns Escape right now. */
+/** Whether a modal or popup above the right panel owns Escape right now.
+ *
+ * The side panel itself is a `role="dialog"` while it animates out, so it has
+ * to be excluded or its own Escape branch is never reached. Only Radix dialogs
+ * (which carry `data-state`) and popper menus count as overlays above it. */
 function hasOpenOverlay(): boolean {
   return !!document.querySelector(
-    '[role="dialog"][data-state="open"], [data-radix-popper-content-wrapper]',
+    '[role="dialog"][data-state="open"]:not([data-side-panel="right"]), [data-radix-popper-content-wrapper]',
   );
 }
 
@@ -552,8 +556,10 @@ export function useAppShortcuts(enabled = true) {
         !e.altKey &&
         !e.defaultPrevented
       ) {
+        // A menu/dialog stacked above the approval drawer owns Escape too.
+        const overlayOwnsEscape = hasOpenOverlay();
         const state = useUi.getState();
-        if (state.approvalsOpen) {
+        if (state.approvalsOpen && !overlayOwnsEscape) {
           e.preventDefault();
           approvals(false);
           return;
@@ -562,7 +568,7 @@ export function useAppShortcuts(enabled = true) {
           state.rightPanel !== "none" &&
           !state.paletteOpen &&
           !state.shortcutsOpen &&
-          !hasOpenOverlay()
+          !overlayOwnsEscape
         ) {
           e.preventDefault();
           closePanel();

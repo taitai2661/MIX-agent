@@ -8,6 +8,7 @@ pub mod models;
 pub mod policy;
 pub mod records;
 pub mod secrets;
+pub(crate) mod secrets_kdf;
 
 pub use db::{log_write, Storage};
 pub use records::*;

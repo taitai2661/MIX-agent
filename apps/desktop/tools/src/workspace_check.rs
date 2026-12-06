@@ -169,10 +169,6 @@ impl Tool for WorkspaceCheckTool {
     fn description(&self) -> &str {
         "Run a fixed read-only workspace check without a shell. Kinds: git_status, git_diff_check, python_syntax. Python syntax requires a path."
     }
-    /// Read-only: safe to allow without approval, like `glob`/`grep`.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
-    }
     fn pattern_target(&self, args: &serde_json::Value) -> Option<String> {
         args.get("kind")
             .and_then(|v| v.as_str())
@@ -365,6 +361,9 @@ mod tests {
     #[test]
     fn reads_are_free() {
         let tool = WorkspaceCheckTool;
-        assert!(!tool.is_sensitive(&serde_json::json!({"kind": "git_status"})));
+        assert_eq!(
+            tool.decision_for(&serde_json::json!({"kind": "git_status"})),
+            crate::permission::PermissionDecision::Allow
+        );
     }
 }

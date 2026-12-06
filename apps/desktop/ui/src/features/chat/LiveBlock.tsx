@@ -9,13 +9,12 @@
 import { memo, useEffect, useState } from "react";
 import {
   Brain,
-  CheckCircle2,
   ChevronRight,
   ListChecks,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
-import { InlineToolItem } from "./InlineToolItem";
+import { ToolGroups } from "./ToolGroupRow";
 import { Markdown } from "@/components/Markdown";
 import { stripLeakedMarkup } from "@/lib/format";
 import { t, tf } from "@/lib/i18n";
@@ -37,6 +36,7 @@ import { ErrorBadge } from "@/components/shared";
 import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { ContextCompactionNotice } from "./ContextCompaction";
+import { TodoListItems, todoProgress } from "./TodoListItems";
 import { useThrottledValue } from "@/lib/useThrottledValue";
 
 export const Reasoning = memo(function Reasoning({
@@ -72,7 +72,7 @@ export const Reasoning = memo(function Reasoning({
           <span>{t("思考プロセス")}</span>
           {streaming ? (
             <span className="flex items-center gap-1 text-2xs text-brand font-normal">
-              <Spinner size={9} />
+              <Spinner size={10} />
               <span>{t("思考中…")}</span>
             </span>
           ) : (
@@ -97,29 +97,14 @@ export const Reasoning = memo(function Reasoning({
   );
 });
 
-/** Compact, inline view of the tool calls the agent made in this run with
- *  collapsible diffs and terminal execution telemetry. */
+/** Compact, inline view of the tool calls the agent made in this run:
+ *  flat "4 編集 使用済み" rows with per-call command/path previews. */
 const InlineTools = memo(function InlineTools({
   tools,
 }: {
   tools: ToolActivity[];
 }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      {tools.map((tool, idx) => (
-        <InlineToolItem
-          key={tool.id}
-          tool={tool}
-          defaultOpen={
-            tool.status === "running" ||
-            tool.status === "error" ||
-            (idx === tools.length - 1 &&
-              (tool.name === "edit" || tool.name === "terminal"))
-          }
-        />
-      ))}
-    </div>
-  );
+  return <ToolGroups tools={tools} />;
 });
 
 /** Compact inline checklist of the agent's active plan. */
@@ -128,7 +113,7 @@ const InlineTodoList = memo(function InlineTodoList({
 }: {
   todos: TodoItem[];
 }) {
-  const done = todos.filter((i) => i.status === "completed").length;
+  const done = todoProgress(todos);
   const current =
     todos.find((i) => i.status === "in_progress") ??
     todos.find((i) => i.status === "pending");
@@ -153,30 +138,9 @@ const InlineTodoList = memo(function InlineTodoList({
           className="shrink-0 text-faint transition-transform group-open:rotate-90"
         />
       </summary>
-      <ul className="flex flex-col gap-1 border-t border-line p-2">
-        {todos.map((item) => (
-          <li key={item.id} className="flex items-start gap-1.5 text-2xs">
-            <span className="mt-0.5 shrink-0">
-              {item.status === "completed" ? (
-                <CheckCircle2 size={11} className="text-success" />
-              ) : item.status === "in_progress" ? (
-                <Spinner size={10} className="text-warning" />
-              ) : (
-                <span className="block size-2.5 rounded-sm border border-line" />
-              )}
-            </span>
-            <span
-              className={
-                item.status === "completed"
-                  ? "text-faint line-through"
-                  : "text-fg"
-              }
-            >
-              {item.content}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <div className="border-t border-line p-2">
+        <TodoListItems items={todos} dense />
+      </div>
     </details>
   );
 });

@@ -61,7 +61,9 @@ export const ERROR_CODES_EN: Record<string, string> = {
     "Settings were saved, but the network policy could not be written. Retry the update.",
   "message.empty": "Enter a message.",
   "provider.model_sync_failed":
-    "Could not fetch the model list. Your existing settings were kept.",
+    "Could not fetch the model list. Retrying automatically; your existing settings were kept.",
+  "agent.thinking_depth_invalid":
+    "Choose a thinking depth from low, medium, high, xhigh, or max.",
   "message.user_only_editable": "Only user messages can be edited.",
   "auth.invalid_credentials": "Incorrect username or password.",
   "auth.login_required": "Please sign in.",

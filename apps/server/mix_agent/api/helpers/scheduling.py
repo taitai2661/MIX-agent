@@ -5,8 +5,6 @@ module manageable.  They are re-exported from routes.py for backward compat.
 """
 
 from fastapi import HTTPException
-from sqlalchemy import select
-
 from mix_agent.context import builder as context_builder
 from mix_agent.context import retrievers as context_retrievers
 from mix_agent.context import task_state as context_task_state
@@ -21,9 +19,10 @@ from mix_agent.db.models import (
     now,
 )
 from mix_agent.providers.reasoning import resolve_reasoning
-from mix_agent.routing import effective_capabilities, select_auto_model
+from mix_agent.routing import effective_capabilities, record_decision, select_auto_model
 from mix_agent.runs.mode_policy import apply_mode_defaults, mode_prompt, tool_allowed
 from mix_agent.tools.registry import registry
+from sqlalchemy import select
 
 
 def enqueue_scheduled_run(db, owner_id, job, scheduled):
@@ -64,7 +63,8 @@ def enqueue_scheduled_run(db, owner_id, job, scheduled):
     mode = agent.get("mode") or selection.get("mode") or "agent"
     if requested_model_id == "auto":
         allowed = settings.data.get("auto_model_ids", [])
-        task_content = data["prompt"] + ("\n" + agent.get("system_prompt", "") if mode == "agent" else "")
+        task_content = data["prompt"]
+        system_text = agent.get("system_prompt", "") if mode == "agent" else ""
         model, auto_selection = select_auto_model(
             db,
             owner_id,
@@ -73,11 +73,14 @@ def enqueue_scheduled_run(db, owner_id, job, scheduled):
             mode,
             [],
             bool(agent.get("tool_ids")),
-            [data["prompt"]],
+            [data["prompt"], system_text],
             agent.get("model_settings", {}).get("max_output_tokens", 4096),
             scheduled.id,
             0,
             priority=settings.data.get("auto_priority", "balanced"),
+            request_kind="initial",
+            intent_text=data["prompt"],
+            system_text=system_text,
         )
         if not model:
             raise HTTPException(422, (auto_selection or {}).get("reason", "Autoモデルを選択できません"))
@@ -180,7 +183,8 @@ def enqueue_scheduled_run(db, owner_id, job, scheduled):
     auto_routing = (
         {
             "allowed_ids": settings.data.get("auto_model_ids", []),
-            "content": data["prompt"] + ("\n" + agent.get("system_prompt", "") if mode == "agent" else ""),
+            "content": data["prompt"],
+            "system_text": system_text,
             "mode": mode,
             "artifact_mimes": [],
             "tools_required": bool(tool_ids),
@@ -229,6 +233,8 @@ def enqueue_scheduled_run(db, owner_id, job, scheduled):
         )
     )
     db.flush()
+    if auto_selection:
+        record_decision(db, owner_id, run.id, auto_selection, step=0, attempt=0, outcome="selected")
     scheduled.run_id = run.id
     scheduled.status = "running"
     scheduled.data = {**scheduled.data, "snapshot": snapshot}

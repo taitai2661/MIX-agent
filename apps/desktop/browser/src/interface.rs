@@ -266,12 +266,15 @@ pub fn desktop_agent_actions() -> Vec<String> {
 ///   `navigate` gate, which only sees the `navigate` action.
 ///
 /// A substring gate still cannot stop every shape (split-string
-/// construction, redirect chains), so it stays the first layer. The durable
-/// check lives in the browser backend: every page target gets
-/// `Fetch` request interception, which resolves the host and refuses private /
-/// link-local answers before the engine dials. This function stays as a cheap
-/// early rejection that produces a useful tool error instead of a failed page
-/// load.
+/// construction, DNS names that resolve locally, redirect chains), so it stays
+/// the first layer only. The enforced layer is the WebView host: every page
+/// target gets the `egress_guard` initialization script (see
+/// `app/src/webview_browser/js.rs`), and agent-supplied `evaluate` /
+/// `wait_for(function)` scripts run with a strict flag that limits network
+/// sinks to the page's own origin. `navigate` separately goes through
+/// [`reject_private_navigate_url_resolved`]. There is no CDP `Fetch`
+/// interception in the native WebView, so page-initiated subresources remain a
+/// best-effort shim rather than a security boundary.
 /// Case-insensitive search for `token` as a whole JS identifier.
 ///
 /// The network tokens are capabilities only when they stand alone: `fetch(`,
@@ -366,30 +369,47 @@ pub fn validate_evaluate_script(script: &str) -> anyhow::Result<()> {
             );
         }
     }
-    // Local/private URL literals: `evaluate` can steer the page
-    // (`location.href = "http://127.0.0.1:8000/…"`) without going through the
-    // `navigate` gate, and `fetch` to a literal local URL is SSRF even when
-    // the call token is hidden. Matched as substrings so every spelling
-    // (`http://127.0.0.1`, `//localhost:3000`, `"169.254.169.254"`) is caught.
-    // Bare `10.` / `file:` are deliberately *not* matched: `10.5` is a
+    // Local/private URL literals and page-steering sinks: `evaluate` can
+    // navigate the page (`location.href = "http://127.0.0.1:8000/…"`) without
+    // going through the `navigate` gate. The sink names are refused *even when
+    // the URL is assembled at runtime* (`'http://' + '127' + '.0.0.1'`), which
+    // a URL-only substring check would miss. URL tokens are matched as
+    // substrings so every spelling (`http://127.0.0.1`, `//localhost:3000`,
+    // `"169.254.169.254"`, `0x7f000001`, `localtest.me`) is caught.
+    // Bare `10.` / `file:` are deliberately *not* matched as URLs: `10.5` is a
     // plausible number in a probe and `profile:` contains `file:` — those two
     // only count in URL-authority form (`//10.`, `file://`).
     for token in [
         "127.",
+        "127.1",
+        "0x7f",
+        "2130706433",
         "localhost",
         "169.254.",
         "192.168.",
         "://10.",
         "//10.",
+        "0.0.0.0",
         "::1",
+        "::ffff:",
         "metadata.google",
+        "localtest.me",
+        "nip.io",
+        "sslip.io",
         "file://",
         "javascript:",
         "data:text/html",
+        // Steering sinks, regardless of the destination string shape.
+        "location.href",
+        "location.replace",
+        "location.assign",
+        "document.location",
+        "window.open",
+        "new url(",
     ] {
         if lowered.contains(token) {
             anyhow::bail!(
-                "evaluate script targets a local/private resource via `{token}`; that destination is not reachable from evaluate"
+                "evaluate script targets a local/private resource or steers navigation via `{token}`; that destination is not reachable from evaluate"
             );
         }
     }
@@ -424,8 +444,9 @@ pub fn validate_evaluate_script(script: &str) -> anyhow::Result<()> {
 /// [`reject_private_navigate_url_resolved`] on the async path (the browser
 /// backend's `navigate` and `wait_for(url)` both call it) so a hostname that
 /// *resolves* to a private address is refused too. A TOCTOU remains (DNS can
-/// change between the check and the dial); the durable fix is CDP request
-/// interception — see the TODO on [`validate_evaluate_script`].
+/// change between the check and the dial); the native WebView has no CDP
+/// request interception, so this stays a pre-dial check rather than a
+/// per-request guarantee. See [`validate_evaluate_script`] for the JS side.
 pub fn reject_private_navigate_url(url: &str) -> anyhow::Result<()> {
     reject_private_navigate_url_with(url, false)
 }
@@ -755,6 +776,71 @@ mod tests {
         }
     }
 
+    /// Parity vectors for the three IP gates that must agree.
+    ///
+    /// Canonical source for the JS subresource mirror in
+    /// `app/src/webview_browser/js.rs` (`privateV4` block list) and the tools
+    /// egress policy (`mixd_tools::egress`, which delegates to
+    /// `is_forbidden_ip` / `is_private_ip` here). If this test is updated, the
+    /// JS block list must be updated to match, and vice versa.
+    #[test]
+    fn ip_parity_vectors() {
+        use std::net::IpAddr;
+        // (ip, is_private, forbidden_default, forbidden_with_local_opt_in)
+        let vectors: &[(&str, bool, bool, bool)] = &[
+            ("127.0.0.1", true, true, false),
+            ("10.0.0.1", true, true, false),
+            ("172.16.0.1", true, true, false),
+            ("172.31.255.255", true, true, false),
+            ("192.168.1.1", true, true, false),
+            ("100.64.0.1", true, true, false),
+            ("0.0.0.0", true, true, true),
+            ("169.254.169.254", true, true, true),
+            ("224.0.0.1", true, true, true),
+            ("::1", true, true, false),
+            ("fe80::1", true, true, true),
+            ("::ffff:169.254.169.254", true, true, true),
+            ("::ffff:127.0.0.1", true, true, false),
+            ("93.184.216.34", false, false, false),
+            ("8.8.8.8", false, false, false),
+            ("2606:2800:220:1:248:1893:25c8:1946", false, false, false),
+        ];
+        for (raw, private, forbidden, forbidden_local) in vectors {
+            let ip: IpAddr = raw.parse().expect("vector must parse");
+            assert_eq!(is_private_ip(&ip), *private, "{raw} private");
+            assert_eq!(is_forbidden_ip(&ip, false), *forbidden, "{raw} forbidden");
+            assert_eq!(
+                is_forbidden_ip(&ip, true),
+                *forbidden_local,
+                "{raw} forbidden with local opt-in"
+            );
+        }
+        // The JS mirror's block list (net, bits) must equal the Rust
+        // `is_private_v4` BLOCKS above — copy-paste parity, checked by eye
+        // against `app/src/webview_browser/js.rs`.
+        const EXPECTED_V4_BLOCKS: &[(u32, u8)] = &[
+            (0x0000_0000, 8),
+            (0x0a00_0000, 8),
+            (0x6440_0000, 10),
+            (0x7f00_0000, 8),
+            (0xa9fe_0000, 16),
+            (0xac10_0000, 12),
+            (0xc000_0000, 24),
+            (0xc000_0200, 24),
+            (0xc0a8_0000, 16),
+            (0xc612_0000, 15),
+            (0xc633_6400, 24),
+            (0xcb00_7100, 24),
+            (0xe000_0000, 4),
+            (0xf000_0000, 4),
+        ];
+        assert_eq!(EXPECTED_V4_BLOCKS.len(), 14, "block list drift");
+        for (net, bits) in EXPECTED_V4_BLOCKS {
+            let ip = IpAddr::from(std::net::Ipv4Addr::from(*net));
+            assert!(is_private_ip(&ip), "{net:#x}/{bits} must be private");
+        }
+    }
+
     #[test]
     fn evaluate_scripts_are_bounded_and_non_empty() {
         assert!(validate_evaluate_script("").is_err());
@@ -795,6 +881,13 @@ mod tests {
             "location.href = 'http://[::1]:5173/'",
             "location.href = 'file:///etc/passwd'",
             "location.href = 'javascript:alert(1)'",
+            // Sink names are refused even when the URL is built from pieces
+            // or uses a hostname that resolves to loopback.
+            "location.href = 'http://' + '127' + '.0.0.1/admin'",
+            "document.location.replace('//169.254.169.254/')",
+            "window.open('https://example.com/')",
+            "new URL('http://localtest.me/')",
+            "location.href = 'http://0x7f000001/'",
         ] {
             assert!(
                 validate_evaluate_script(script).is_err(),
@@ -806,6 +899,7 @@ mod tests {
             "document.title",
             "window.__ready === true",
             "document.querySelectorAll('.item').length",
+            "document.querySelectorAll('a[href^=\"https://\"]').length",
             // Words that merely *contain* a network token are not the
             // capability: match at identifier boundaries, not substrings.
             "const rows = await prefetchCache();",

@@ -1312,6 +1312,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{key}/steering": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Steering */
+        get: operations["get_steering_api_v1_runs__key__steering_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{key}/steer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Steer Run */
+        post: operations["steer_run_api_v1_runs__key__steer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{key}/steering/{seq}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Edit Steering */
+        post: operations["edit_steering_api_v1_runs__key__steering__seq__update_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{key}/steering/{seq}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Steering */
+        post: operations["delete_steering_api_v1_runs__key__steering__seq__remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{key}/browser-frames": {
         parameters: {
             query?: never;
@@ -2641,6 +2709,8 @@ export interface components {
              * @default false
              */
             research_mode: boolean;
+            /** Reasoning Effort */
+            reasoning_effort?: ("low" | "medium" | "high" | "xhigh" | "max") | null;
         };
         /** MessageView */
         MessageView: {
@@ -3342,6 +3412,11 @@ export interface components {
             /** Groups */
             groups: components["schemas"]["StatisticsGroupView"][];
         };
+        /** SteeringInput */
+        SteeringInput: {
+            /** Content */
+            content: string;
+        };
         /** ToolCallActivityView */
         ToolCallActivityView: {
             /** Label */
@@ -3386,6 +3461,7 @@ export interface components {
             tool_name: string;
             activity?: components["schemas"]["ToolCallActivityView"] | null;
             result_activity?: components["schemas"]["ToolCallActivityView"] | null;
+            preview?: components["schemas"]["ToolCallPreviewView"] | null;
             /** Created At */
             created_at: string;
             /** Result */
@@ -3395,6 +3471,22 @@ export interface components {
             artifact?: components["schemas"]["ArtifactView"] | null;
             approval?: components["schemas"]["ToolCallApprovalView"] | null;
             retry: components["schemas"]["ToolCallRetryView"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ToolCallPreviewView
+         * @description One-line, user-safe summary of a tool call's arguments.
+         *
+         *     Only the command (run_terminal) and the path (file tools) are exposed —
+         *     file contents, diffs and other arguments stay server-side. Both values are
+         *     truncated by the route before they reach the client.
+         */
+        ToolCallPreviewView: {
+            /** Command */
+            command?: string | null;
+            /** Path */
+            path?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -7642,6 +7734,212 @@ export interface operations {
             header?: never;
             path: {
                 key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error envelope; `code` stays stable when the message wording changes. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error envelope; `code` stays stable when the message wording changes. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_steering_api_v1_runs__key__steering_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error envelope; `code` stays stable when the message wording changes. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error envelope; `code` stays stable when the message wording changes. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    steer_run_api_v1_runs__key__steer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SteeringInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error envelope; `code` stays stable when the message wording changes. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error envelope; `code` stays stable when the message wording changes. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    edit_steering_api_v1_runs__key__steering__seq__update_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                seq: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SteeringInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Error envelope; `code` stays stable when the message wording changes. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Error envelope; `code` stays stable when the message wording changes. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_steering_api_v1_runs__key__steering__seq__remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                seq: number;
             };
             cookie?: never;
         };

@@ -9,6 +9,33 @@ pub(crate) struct ShellProtocol {
     pub(crate) status_path: std::path::PathBuf,
 }
 
+/// Eviction sometimes kills the child through `killer` without calling
+/// [`ShellSession::kill`], so the sandbox boundary is released here too.
+#[cfg(windows)]
+impl Drop for ShellSession {
+    fn drop(&mut self) {
+        unregister_windows_sandbox_root(&self.id);
+    }
+}
+
+/// Unix counterpart of the Windows `Drop` above (and of `kill`): without it a
+/// dropped session leaks its `done_path` status file — and, for sandboxed
+/// shells, the `.mixd-status` directory — in the temp dir. Best-effort only:
+/// `Drop` cannot report errors, so failures are ignored.
+#[cfg(unix)]
+impl Drop for ShellSession {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.done_path);
+        if self
+            .status_dir
+            .file_name()
+            .is_some_and(|name| name == ".mixd-status")
+        {
+            let _ = std::fs::remove_dir(&self.status_dir);
+        }
+    }
+}
+
 impl ShellSession {
     /// Spawn a login shell in `cwd`, or return `None` when no PTY is available.
     pub(crate) fn spawn(
@@ -184,6 +211,13 @@ impl ShellSession {
             let _ = child.wait();
         });
 
+        // Remember the workspace boundary for this shell so the Windows
+        // command gate can reject literal writes outside it. Only sandboxed
+        // shells are registered; unsandboxed ones keep their old behaviour.
+        #[cfg(windows)]
+        if let Some(root) = sandbox_root {
+            register_windows_sandbox_root(id, root);
+        }
         Some(Arc::new(Self {
             writer: Mutex::new(writer),
             output,
@@ -234,6 +268,8 @@ impl ShellSession {
                 job.close();
             }
         }
+        #[cfg(windows)]
+        unregister_windows_sandbox_root(&self.id);
     }
 
     pub(crate) async fn cwd(&self) -> String {
@@ -345,8 +381,44 @@ impl ShellSession {
         )
     }
 
+    /// Windows guardrail for text typed into a sandboxed shell. The pane's
+    /// streamed commands bypass `build_protocol`, so they need the same
+    /// workspace write check here. Internal protocol lines (status hooks,
+    /// exit-status queries, `cd` steering) are ours, not user commands, and
+    /// legitimately write to the temp directory.
+    #[cfg(windows)]
+    fn windows_input_gate(&self, text: &str) -> Option<&'static str> {
+        let first = text.lines().next().unwrap_or("");
+        let trimmed = first.trim_start();
+        if first.contains("__MIXD_")
+            || first.contains("__mixd_")
+            || first.contains("mixd-done-")
+            || first.contains("mixd-exit-")
+            || (trimmed.starts_with("cd ")
+                && !first.contains(|ch| matches!(ch, '>' | ';' | '&' | '|')))
+            || (trimmed.starts_with("Set-Location")
+                && !first.contains(|ch| matches!(ch, '>' | ';' | '&' | '|')))
+        {
+            return None;
+        }
+        let root = windows_sandbox_root_for(&self.id)?;
+        windows_write_outside_workspace(first, &root)
+    }
+
     /// Write bytes to the PTY without waiting for a command protocol.
     pub(crate) async fn write_raw(&self, bytes: &[u8]) -> std::io::Result<()> {
+        #[cfg(windows)]
+        {
+            let denial = std::str::from_utf8(bytes)
+                .ok()
+                .and_then(|text| self.windows_input_gate(text));
+            if let Some(reason) = denial {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("terminal sandbox: {reason}"),
+                ));
+            }
+        }
         let mut writer = self.writer.lock().await;
         writer.write_all(bytes)?;
         writer.flush()
@@ -389,6 +461,16 @@ impl ShellSession {
     /// Shared by the blocking [`Self::run`] and the streaming terminal path so
     /// both use exactly the same completion protocol.
     pub(crate) fn build_protocol(&self, command: &str) -> Result<ShellProtocol, String> {
+        // On Windows a sandboxed shell gets a best-effort workspace write
+        // gate here (the Job Object itself only confines the process tree).
+        #[cfg(windows)]
+        {
+            let denial = windows_sandbox_root_for(&self.id)
+                .and_then(|root| windows_write_outside_workspace(command, &root));
+            if let Some(reason) = denial {
+                return Err(format!("terminal sandbox: {reason}"));
+            }
+        }
         if command.contains("__MIXD_")
             || command.contains("__mixd_rc")
             || command.contains("mixd-exit")

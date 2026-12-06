@@ -3,8 +3,6 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import case, func, or_, select
-
 from mix_agent import todos as conversation_todos
 from mix_agent.api.common import (
     LOGGER,
@@ -36,11 +34,11 @@ from mix_agent.db.models import (
 from mix_agent.memory import embeddings as mem_embeddings
 from mix_agent.runs.engine import TASKS
 from mix_agent.runs.state import NON_TERMINAL_STATES, transition_run
-from mix_agent.tools.execute import is_user_artifact, runner_request
-
 from mix_agent.storage.cleanup import (
     purge_conversation,
 )
+from mix_agent.tools.execute import is_user_artifact, runner_request
+from sqlalchemy import case, func, or_, select
 
 router = APIRouter(prefix="/api/v1")
 
@@ -359,6 +357,45 @@ def _redact_tool_result(value):
     return value
 
 
+def _tool_preview(tool_name, arguments):
+    """Return the one-line, user-safe preview for a tool call.
+
+    Screenshots group parallel calls as e.g. ``読み込み、Shell、Grep`` and
+    expand to per-tool lines (``Shell <command>``, ``読み込み <paths>``).
+    Only the shell command and file paths are exposed — contents, diffs and
+    everything else stay server-side so credentials can never leak through
+    this field.
+    """
+    if not isinstance(arguments, dict):
+        return None
+    if tool_name == "run_terminal":
+        command = arguments.get("command")
+        if isinstance(command, str) and command.strip():
+            single = " ".join(command.split())
+            return {"command": single[:500]}
+        return None
+    if tool_name in (
+        "read_file",
+        "write_file",
+        "edit_file",
+        "delete_file",
+        "files_list",
+    ):
+        path = arguments.get("path")
+        if isinstance(path, str) and path:
+            return {"path": path[:300]}
+        return None
+    if tool_name == "workspace_check":
+        path = arguments.get("path")
+        if isinstance(path, str) and path:
+            return {"path": path[:300]}
+        kind = arguments.get("kind")
+        if isinstance(kind, str) and kind:
+            return {"path": kind[:120]}
+        return None
+    return None
+
+
 @router.get("/conversations/{key}/tool-calls", response_model=list[ToolCallHistoryView])
 def conversation_tool_calls(key: str, limit: int = 0, ctx=Depends(context)):
     db, s = ctx
@@ -403,6 +440,10 @@ def conversation_tool_calls(key: str, limit: int = 0, ctx=Depends(context)):
                 "tool_name": data.get("name", data.get("tool_id", "Tool")),
                 "activity": data.get("activity"),
                 "result_activity": data.get("result_activity"),
+                "preview": _tool_preview(
+                    data.get("name", data.get("tool_id", "Tool")),
+                    data.get("arguments"),
+                ),
                 "risk": data.get("risk"),
                 "created_at": call.created_at.isoformat(),
                 "result": _redact_tool_result(raw_result) if raw_result is not None else None,

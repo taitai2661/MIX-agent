@@ -117,7 +117,7 @@ export function McpPane() {
 
   return (
     <Section>
-      <Card title={t("MCP サーバを追加")} icon={<Plus size={13} />}>
+      <Card title={t("MCP サーバーを追加")} icon={<Plus size={13} />}>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t("名前")}>
             <Input
@@ -168,7 +168,7 @@ export function McpPane() {
       </Card>
 
       <Card
-        title={t("登録済みサーバ")}
+        title={t("保存済みサーバー")}
         icon={<Server size={13} />}
         action={
           <Row className="flex-nowrap gap-1.5">
@@ -201,7 +201,7 @@ export function McpPane() {
         ) : list.length === 0 ? (
           <EmptyState
             icon={<Server size={22} />}
-            title={t("MCP サーバはまだありません")}
+            title={t("MCP サーバーはまだありません")}
             sub={t(
               "接続を追加して「すべて接続」を押すと agent が使える tool として公開されます。",
             )}

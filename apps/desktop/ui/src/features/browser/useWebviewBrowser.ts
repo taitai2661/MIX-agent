@@ -124,6 +124,33 @@ export function useWebviewBrowser(workspaceId: string | null) {
     };
   }, [refreshInfo, workspaceId]);
 
+  // Declared before the restore effect below: that effect drives tabs through
+  // `run`, and naming `run` in its deps (for `exhaustive-deps`) requires the
+  // binding to exist first. It only closes over `refreshInfo`/`workspaceId`,
+  // so it is stable per workspace.
+  const run = useCallback(
+    async (action: string, extra: Record<string, unknown> = {}) => {
+      if (!workspaceId) return;
+      const requested = workspaceId;
+      setNavigating(true);
+      try {
+        const out = await api.browserInvoke({
+          workspace_id: requested,
+          action,
+          ...extra,
+        });
+        if (workspaceRef.current !== requested) return;
+        if (!out.ok && out.error) setError(out.error);
+        await refreshInfo();
+      } catch (cause) {
+        if (workspaceRef.current === requested) setError(errorMessage(cause));
+      } finally {
+        if (workspaceRef.current === requested) setNavigating(false);
+      }
+    },
+    [refreshInfo, workspaceId],
+  );
+
   // Recreate the saved tab set only when the backend has no meaningful page.
   useEffect(() => {
     if (!workspaceId || restoredFor.current === workspaceId) return;
@@ -151,32 +178,9 @@ export function useWebviewBrowser(workspaceId: string | null) {
       }
     };
     void restore();
-    // `run` is intentionally omitted: this effect is a one-shot per workspace.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshInfo, workspaceId]);
-
-  const run = useCallback(
-    async (action: string, extra: Record<string, unknown> = {}) => {
-      if (!workspaceId) return;
-      const requested = workspaceId;
-      setNavigating(true);
-      try {
-        const out = await api.browserInvoke({
-          workspace_id: requested,
-          action,
-          ...extra,
-        });
-        if (workspaceRef.current !== requested) return;
-        if (!out.ok && out.error) setError(out.error);
-        await refreshInfo();
-      } catch (cause) {
-        if (workspaceRef.current === requested) setError(errorMessage(cause));
-      } finally {
-        if (workspaceRef.current === requested) setNavigating(false);
-      }
-    },
-    [refreshInfo, workspaceId],
-  );
+    // `run` is `useCallback`-stable per workspace, so naming it does not
+    // resubscribe on every poll — and `restoredFor` keeps the body one-shot.
+  }, [refreshInfo, workspaceId, run]);
 
   const setSurfaceBounds = useCallback(
     (bounds: {

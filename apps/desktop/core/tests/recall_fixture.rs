@@ -7,9 +7,9 @@
 //! that moved rather than as "the order looked different".
 //!
 //! The fixture is duplicated into each edition and the copies are held
-//! byte-identical by `scripts/check-memory-parity.py`, exactly like the spec
-//! itself: each repository stays cloneable on its own, and CI — which checks
-//! out both — is what notices drift. Each case also supplies its own `terms`,
+//! byte-identical by `scripts/check-memory-parity.py`: each repository stays
+//! cloneable on its own, and CI — which checks out both — is what notices drift.
+//! Each case also supplies its own `terms`,
 //! so neither edition's tokeniser can make this test pass or fail on its own.
 //!
 //! Reading and scoring live in `mixd_core::recall_fixture` so

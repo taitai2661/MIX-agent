@@ -88,7 +88,7 @@ export function MessageFeedback({
         <ThumbsDown size={13} aria-hidden="true" />
       </Button>
       {failed && (
-        <span role="alert" className="self-center text-[10px] text-danger">
+        <span role="alert" className="self-center text-2xs text-danger">
           {t("評価を保存できませんでした")}
         </span>
       )}

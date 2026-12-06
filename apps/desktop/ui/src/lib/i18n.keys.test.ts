@@ -5,9 +5,9 @@
 /// `import.meta.glob` is not available the way this suite is configured) and
 /// checks two things:
 ///
-///  1. Every *literal* argument of `t("…")` / `tf("…")` in `src/**` exists in
-///     the `en` dictionary. A missing entry means the English UI silently
-///     falls back to the Japanese original.
+///  1. Every *literal* argument of `t("…")` / `tf("…")` / `tKey("…")` in
+///     `src/**` exists in the `en` dictionary. A missing entry means the
+///     English UI silently falls back to the Japanese original.
 ///  2. Dictionary keys that no source references at all ("orphans") are
 ///     compared against an allowlist, so the set may shrink but never grow.
 ///
@@ -24,6 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { SETTINGS_ANCHOR_KEYS } from "./settingsAnchors";
 
 /** Resolves `ui/src` without relying on `import.meta.url` (vitest serves it
  *  as a non-`file:` URL) — walk up from the cwd looking for the marker file. */
@@ -79,11 +80,29 @@ function isExcluded(absPath: string): boolean {
 const unescape = (raw: string) => raw.replace(/\\(.)/g, "$1");
 
 /** Resolves the dictionary source: the split-out `lib/i18n/en.ts` table, or
- *  the legacy inline table in `lib/i18n.ts`. */
+ *  the legacy inline table in `lib/i18n.ts`. The generated shared table is
+ *  folded into the same object literal so the scanner sees one dictionary. */
 function dictionarySource(): string {
   const split = path.join(SRC_ROOT, "lib", "i18n", "en.ts");
-  if (fs.existsSync(split)) return fs.readFileSync(split, "utf8");
-  return fs.readFileSync(path.join(SRC_ROOT, "lib", "i18n.ts"), "utf8");
+  const base = fs.existsSync(split)
+    ? fs.readFileSync(split, "utf8")
+    : fs.readFileSync(path.join(SRC_ROOT, "lib", "i18n.ts"), "utf8");
+  const sharedPath = path.join(SRC_ROOT, "lib", "i18n", "shared.ts");
+  if (!fs.existsSync(sharedPath)) return base;
+
+  const shared = fs.readFileSync(sharedPath, "utf8");
+  const open = shared.indexOf("{");
+  const close = shared.lastIndexOf("}");
+  if (open < 0 || close < open) return base;
+  const marker = "const en: Record<string, string> = {";
+  const at = base.indexOf(marker);
+  if (at < 0) return base;
+  const insertAt = at + marker.length;
+  return (
+    base.slice(0, insertAt) +
+    shared.slice(open + 1, close) +
+    base.slice(insertAt)
+  );
 }
 
 /** Reads the flat `const en: Record<string, string> = { … }` object literal. */
@@ -174,6 +193,7 @@ function parseDictionary(source: string): Map<string, string> {
 }
 
 const T_CALL = /\b(?:t|tf)\(\s*(["'])((?:\\.|(?!\1).)*)\1/g;
+const TKEY_CALL = /\btKey\(\s*(["'])((?:\\.|(?!\1).)*)\1/g;
 const ANY_STRING = /(["'])((?:\\.|(?!\1).)*)\1/g;
 
 describe("i18n key coverage", () => {
@@ -204,6 +224,40 @@ describe("i18n key coverage", () => {
         }
       }
     }
+    expect(missing).toEqual([]);
+  });
+
+  it("checks tKey() literals against the dictionary", () => {
+    // `tKey()` is the typed entry point for stable copy: unlike `t()`, an
+    // unknown literal must fail here rather than silently rendering the
+    // Japanese fallback in `en` mode. The `used.length` assertion keeps the
+    // check live — it fails if the last `tKey` call site is ever removed.
+    const dict = parseDictionary(dictionarySource());
+    const used: string[] = [];
+    const unknown: string[] = [];
+    for (const file of sources) {
+      const code = fs.readFileSync(file, "utf8");
+      let match: RegExpExecArray | null;
+      TKEY_CALL.lastIndex = 0;
+      while ((match = TKEY_CALL.exec(code)) !== null) {
+        const key = unescape(match[2]);
+        used.push(key);
+        if (!dict.has(key)) {
+          const line = code.slice(0, match.index).split("\n").length;
+          const rel = path.relative(SRC_ROOT, file).split(path.sep).join("/");
+          unknown.push(`${rel}:${line}  ${JSON.stringify(key)}`);
+        }
+      }
+    }
+    expect(used.length).toBeGreaterThan(0);
+    expect(unknown).toEqual([]);
+  });
+
+  it("registers the settings keys that are passed to t() via constants", () => {
+    const dict = parseDictionary(dictionarySource());
+    // `t(anchor.label)` has no literal key for the scanner above to find, so
+    // check the exported key list as well.
+    const missing = SETTINGS_ANCHOR_KEYS.filter((key) => !dict.has(key));
     expect(missing).toEqual([]);
   });
 

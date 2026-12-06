@@ -21,7 +21,6 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
 import httpx
-
 from mix_agent.auth.security import encrypt, store_secret
 from mix_agent.db.models import Secret
 from mix_agent.providers.chatgpt_config import (
@@ -73,7 +72,7 @@ class ChatGptCredentials:
     auth_failed: bool = False
 
     @classmethod
-    def from_json(cls, raw: str | None) -> "ChatGptCredentials":
+    def from_json(cls, raw: str | None) -> ChatGptCredentials:
         if not raw:
             return cls()
         try:
@@ -237,12 +236,17 @@ async def refresh_credentials(creds: ChatGptCredentials) -> ChatGptCredentials:
         code = ""
         if isinstance(detail, dict):
             code = str(detail.get("error") or detail.get("code") or "")
-        if response.status_code == 400 and code in {
+        # Keep this classification byte-for-byte in sync with the Desktop
+        # edition's `classify_refresh_failure` (see chatgpt.json contract).
+        # A permanent code/marker is permanent at any status, not only 400;
+        # the backend sometimes answers 500 while the refresh token is gone.
+        detail_text = response.text
+        if code in {
             "invalid_grant",
             "refresh_token_expired",
             "refresh_token_reused",
             "refresh_token_invalidated",
-        }:
+        } or any(marker in detail_text for marker in ("invalid_grant", "refresh_token_invalidated")):
             raise ChatGptError(AUTH_EXPIRED, "refresh token is no longer valid")
         if response.status_code in {401, 403}:
             raise ChatGptError(AUTH_EXPIRED, f"refresh rejected with {response.status_code}")
@@ -653,7 +657,9 @@ def _window_id(seconds: int, fallback: str) -> str:
         return "5h"
     if seconds >= 6 * 86400:
         return "week"
-    return f"{max(1, round(seconds / 3600))}h"
+    # Half-up to match the Desktop edition. Python's round() is banker's
+    # rounding, so 9000s (2.5h) used to render as 2h while Rust rendered 3h.
+    return f"{max(1, (seconds + 1800) // 3600)}h"
 
 
 def _as_int(value) -> int:

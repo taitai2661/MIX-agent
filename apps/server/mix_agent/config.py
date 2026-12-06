@@ -66,6 +66,13 @@ PROBE_BATCH = 2
 PROBE_SELECT_BATCH = 3
 # Never let an unresponsive provider stall the scheduler loop.
 PROBE_TICK_TIMEOUT_SECONDS = 45
+# Model catalogues are refreshed in the background so a failed or stale fetch
+# never needs a user-triggered retry. Failed fetches back off exponentially.
+MODEL_SYNC_REFRESH_SECONDS = 6 * 3600
+MODEL_SYNC_RETRY_BASE_SECONDS = 5 * 60
+MODEL_SYNC_RETRY_MAX_SECONDS = 60 * 60
+MODEL_SYNC_BATCH = 2
+MODEL_SYNC_TICK_TIMEOUT_SECONDS = 60
 
 
 _ORIGIN_DNS_CACHE: dict[str, tuple[float, frozenset]] = {}
@@ -157,15 +164,31 @@ def allowed_origin(origin: str, *, scheme: str, host: str, forwarded: bool = Fal
 
 
 def initialize():
+    import logging
+
+    logger = logging.getLogger(__name__)
     for path in (DATA, KEYS, ARTIFACTS, SKILLS_DIR):
         path.mkdir(parents=True, exist_ok=True)
     if os.getenv("MIX_MODEL_INFO_URL") and not os.getenv("MIX_MODELS_DEV_URL"):
         # Kept for existing deployments, but say so: the alias silently kept
         # working long after the catalog moved, so nobody migrated.
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "MIX_MODEL_INFO_URL is deprecated; use MIX_MODELS_DEV_URL instead."
+        logger.warning("MIX_MODEL_INFO_URL is deprecated; use MIX_MODELS_DEV_URL instead.")
+    if not COOKIE_SECURE:
+        # Without https the session cookie cannot carry the Secure flag, so a
+        # network observer can steal it. Supported only behind a
+        # TLS-terminating proxy that sets PUBLIC_ORIGIN=https://....
+        logger.warning(
+            "PUBLIC_ORIGIN is %r: session cookie Secure flag is off. "
+            "Serve behind a TLS-terminating proxy with PUBLIC_ORIGIN=https://... in production.",
+            PUBLIC_ORIGIN,
+        )
+    if os.getenv("MIX_METRICS_PUBLIC", "").strip().lower() in ("1", "true", "yes"):
+        # /metrics without token or network restriction publishes request
+        # counters to the internet. Keep the default (loopback/private only
+        # or METRICS_TOKEN) unless Prometheus cannot use either.
+        logger.warning(
+            "MIX_METRICS_PUBLIC is enabled: /metrics answers any client. "
+            "Prefer METRICS_TOKEN or a private network in production."
         )
     key = KEYS / "master.key"
     try:

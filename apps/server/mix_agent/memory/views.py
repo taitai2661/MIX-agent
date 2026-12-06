@@ -57,11 +57,13 @@ def render(
     return view
 
 
-def render_compact(row: Memory) -> dict:
+def render_compact(row: Memory | dict[str, object]) -> dict[str, object]:
     # Accepts either a Memory row or an already-rendered dict.
     if isinstance(row, dict):
-        content = row.get("content", "") or row.get("gist", "")
-        return {"id": row.get("id"), "content": content, "gist": content[:300]}
+        content_obj = row.get("content", "") or row.get("gist", "")
+        content = content_obj if isinstance(content_obj, str) else str(content_obj)
+        id_value = row.get("id")
+        return {"id": id_value, "content": content, "gist": content[:300]}
     return {"id": row.id, "content": _content(row), "gist": _content(row)[:300]}
 
 

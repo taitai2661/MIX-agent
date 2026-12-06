@@ -61,7 +61,13 @@ pub fn spawn<R: Runtime>(
                     }
                 }
                 Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped))) => {
-                    tracing::warn!(skipped, "run event receiver lagged");
+                    // Metric, not just a message: the structured `lagged`
+                    // field lets operators count dropped events. NOTE: the UI
+                    // still has no gap display — the skipped events are
+                    // silently missing from the transcript until a
+                    // `replay_truncated`-style gap marker is delivered to the
+                    // WebView (unimplemented).
+                    tracing::warn!(lagged = skipped, "run event receiver lagged");
                     flush(&app, &mut pending);
                 }
                 Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {

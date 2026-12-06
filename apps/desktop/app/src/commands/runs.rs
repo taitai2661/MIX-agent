@@ -20,7 +20,28 @@ pub async fn steer_run(
         return Err("message is empty".to_string());
     }
     let id = Uuid::parse_str(&run_id).map_err(crate::error::cmd_err)?;
-    Ok(state.engine.steer(id, content).await)
+    let accepted = state.engine.steer(id, content).await;
+    if accepted {
+        // Steering an in-flight answer is a weak implicit "not quite" signal.
+        // It is recorded separately from explicit message feedback so 👍/👎
+        // keeps its own row and weight.
+        let conversation_id: Option<String> =
+            sqlx::query_scalar("SELECT conversation_id FROM runs WHERE id = ?")
+                .bind(&run_id)
+                .fetch_optional(state.storage.pool())
+                .await
+                .ok()
+                .flatten();
+        if let Some(conversation_id) = conversation_id {
+            crate::commands::auto::record_implicit_feedback_for_conversation(
+                state.storage.pool(),
+                &conversation_id,
+                "steer",
+            )
+            .await;
+        }
+    }
+    Ok(accepted)
 }
 
 #[derive(Serialize)]
@@ -477,10 +498,10 @@ pub async fn resume_run(state: State<'_, AppState>, input: ResumeInput) -> Resul
         .from_checkpoint
         .clone()
         .ok_or("from_checkpoint is required")?;
-    let snapshot = state
+    let (snapshot, checkpoint_state) = state
         .engine
         .checkpoints
-        .load(run_id, &checkpoint_id, state.storage.as_ref())
+        .load_with_state(run_id, &checkpoint_id, state.storage.as_ref())
         .await
         .ok_or("checkpoint not found")?;
 
@@ -636,6 +657,17 @@ pub async fn resume_run(state: State<'_, AppState>, input: ResumeInput) -> Resul
         step_models: Vec::new(),
         monthly_pressure: 0.0,
     };
+    // Restore generation parameters, Auto candidates and tier routing from the
+    // checkpoint. A checkpoint written before these were recorded carries an
+    // all-default state, so the request keeps the values resolved above.
+    let mut request = request;
+    mixd_core::runs::engine::apply_checkpoint_state_to_request(&mut request, &checkpoint_state);
+    // Undo history and the run-loop layers travel through the engine rather
+    // than the request, which remains the dispatch audit record.
+    state
+        .engine
+        .restore_checkpoint_state(run_id, checkpoint_state.clone())
+        .await;
 
     // Keep the `data` blob in sync with the status column (the UI and
     // `run_view_from_row` read `$.status` / `$.updatedAt` out of it).
@@ -671,6 +703,8 @@ pub async fn resume_run(state: State<'_, AppState>, input: ResumeInput) -> Resul
         )
         .await;
 
+    let embedding = state.embeddings.resolve().await;
+    state.engine.set_embedding(run_id, embedding).await;
     let engine = state.engine.clone();
     let pool = state.storage.pool().clone();
     tokio::spawn(async move {

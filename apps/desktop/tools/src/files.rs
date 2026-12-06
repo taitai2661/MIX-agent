@@ -196,6 +196,33 @@ fn canonicalize_partial(path: &Path) -> anyhow::Result<PathBuf> {
     Ok(base)
 }
 
+/// Open a file without following a symlink at the leaf.
+///
+/// The workspace guard resolves symlink *components*, but a symlink can be
+/// swapped in after that resolution and before the open. Opening with
+/// `O_NOFOLLOW` makes the open itself fail in that window instead of leaking
+/// the swapped target. On non-Unix targets there is no such flag, so the leaf
+/// is checked with `symlink_metadata` immediately before opening.
+pub(crate) fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).custom_flags(libc::O_NOFOLLOW);
+        options.open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "refusing to open a symlink",
+            ));
+        }
+        std::fs::File::open(path)
+    }
+}
+
 /// A line-addressed slice of a file, plus enough metadata for the model to know
 /// whether it saw everything.
 #[derive(Debug, Clone, Serialize)]
@@ -220,14 +247,20 @@ pub struct FilePage {
 
 /// Read a slice of `path`, paging by 1-based line numbers.
 fn read_page(path: &Path, args: &serde_json::Value, display: &str) -> anyhow::Result<FilePage> {
-    let meta = std::fs::metadata(path)?;
+    use std::io::Read;
+    // The leaf is opened with O_NOFOLLOW rather than a metadata check followed
+    // by `read_to_string`: a symlink swapped in between those two calls would
+    // otherwise expose its target.
+    let mut file = open_no_follow(path)?;
+    let meta = file.metadata()?;
     if meta.is_dir() {
         anyhow::bail!("{} is a directory; use action \"list\"", display);
     }
     if meta.len() as usize > MAX_READ_BYTES {
         return read_head_tail(path, display);
     }
-    let full = std::fs::read_to_string(path)?;
+    let mut full = String::new();
+    file.read_to_string(&mut full)?;
     let fingerprint = fingerprint_of(full.as_bytes());
     let all: Vec<&str> = full.lines().collect();
     let total_lines = all.len();
@@ -308,7 +341,7 @@ fn read_page(path: &Path, args: &serde_json::Value, display: &str) -> anyhow::Re
 fn read_head_tail(path: &Path, display: &str) -> anyhow::Result<FilePage> {
     use std::io::{Read, Seek, SeekFrom};
 
-    let mut file = std::fs::File::open(path)?;
+    let mut file = open_no_follow(path)?;
     let len = file.metadata()?.len() as usize;
     let head_len = HEAD_TAIL_BYTES.min(len);
     let tail_len = HEAD_TAIL_BYTES.min(len - head_len);
@@ -431,14 +464,24 @@ impl Tool for FilesTool {
          `offset` / `limit` (1-based line numbers) for large files. Without a `limit` \
          it returns at most 400 lines / 48 KiB; use `next_offset` to continue."
     }
-    /// Reading is free; changing the workspace is not. Deciding per action
-    /// rather than per tool is what lets an agent look at a repository without
-    /// a click while still gating every write and delete.
-    fn is_sensitive(&self, args: &serde_json::Value) -> bool {
-        !matches!(
-            args.get("action").and_then(|v| v.as_str()).unwrap_or(""),
-            "read" | "list" | "search"
-        )
+    /// Reads and listings are free; whole-file writes and deletes still need
+    /// an explicit approval because they are destructive and irreversible from
+    /// the user's point of view. A credential path is denied outright — that
+    /// `Deny` is a hard floor the run engine enforces even if a stored rule or
+    /// policy file says otherwise.
+    fn decision_for(&self, args: &serde_json::Value) -> super::permission::PermissionDecision {
+        use super::permission::PermissionDecision;
+        if args
+            .get("path")
+            .and_then(|v| v.as_str())
+            .is_some_and(|path| super::permission::is_secret_path_resolved(path, None))
+        {
+            return PermissionDecision::Deny;
+        }
+        match args.get("action").and_then(|v| v.as_str()) {
+            Some("write") | Some("delete") => PermissionDecision::Ask,
+            _ => PermissionDecision::Allow,
+        }
     }
     fn pattern_target(&self, args: &serde_json::Value) -> Option<String> {
         args.get("path")
@@ -528,6 +571,12 @@ impl FilesTool {
             .ok_or_else(|| anyhow::anyhow!("path required"))?;
         let workspace_root = Self::resolve_context_root(root_path.as_deref())?;
         let (resolved, writable) = Self::resolve_target_in(&workspace_root, &additional, path)?;
+        // `decision_for` only saw the raw argument. Resolution may have turned
+        // an innocuous name into a credential path (e.g. `safe.txt` -> `.env`),
+        // so re-run the deny check on the path we are actually about to use.
+        if super::permission::is_secret_path(&resolved.to_string_lossy()) {
+            anyhow::bail!("credential path is denied: {path}");
+        }
         match action {
             "read" => {
                 let page = read_page(&resolved, &args, path)?;
@@ -600,6 +649,16 @@ impl FilesTool {
                 };
                 if resolved.is_dir() {
                     'outer: for entry in super::search::workspace_entries(&resolved) {
+                        // `decision_for` only sees the requested root, so a
+                        // search rooted at `.` would otherwise read files the
+                        // tool denies by name (e.g. deploy/secrets.yaml).
+                        let relative = entry
+                            .path()
+                            .strip_prefix(&workspace_root)
+                            .unwrap_or(entry.path());
+                        if super::permission::is_secret_path(&relative.to_string_lossy()) {
+                            continue;
+                        }
                         if entry
                             .metadata()
                             .map(|m| m.len() > super::search::MAX_FILE_BYTES)
@@ -674,6 +733,68 @@ impl FilesTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_are_free_and_mutating_actions_ask() {
+        use crate::permission::PermissionDecision;
+        let tool = FilesTool;
+        for action in ["read", "list", "search"] {
+            let args = serde_json::json!({ "action": action, "path": "src/main.rs" });
+            assert_eq!(
+                tool.decision_for(&args),
+                PermissionDecision::Allow,
+                "{action}"
+            );
+        }
+        for action in ["write", "delete"] {
+            let args = serde_json::json!({ "action": action, "path": "src/main.rs" });
+            assert_eq!(
+                tool.decision_for(&args),
+                PermissionDecision::Ask,
+                "{action}"
+            );
+        }
+    }
+
+    #[test]
+    fn credential_paths_are_denied() {
+        let tool = FilesTool;
+        for path in ["src/.env", ".ssh/id_rsa", "config/.env.local"] {
+            let args = serde_json::json!({ "action": "read", "path": path });
+            assert_eq!(
+                tool.decision_for(&args),
+                crate::permission::PermissionDecision::Deny,
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn search_skips_credential_files_found_under_the_requested_root() {
+        let root = temp_root("search-secrets");
+        std::fs::create_dir_all(root.join("deploy")).unwrap();
+        std::fs::write(root.join("deploy/secrets.yaml"), "SENTINEL: value\n").unwrap();
+        std::fs::write(root.join("src.rs"), "let value = \"hello\";\n").unwrap();
+        let result = FilesTool
+            .invoke(
+                ToolContext {
+                    run_id: uuid::Uuid::new_v4(),
+                    workspace_id: uuid::Uuid::new_v4(),
+                    root_path: Some(root.to_string_lossy().to_string()),
+                    additional_paths: Vec::new(),
+                    approval_token: None,
+                },
+                serde_json::json!({"action": "search", "path": ".", "pattern": "SENTINEL"}),
+            )
+            .await
+            .expect("search");
+        let hits = result.content["hits"].as_array().expect("hits");
+        assert!(
+            hits.is_empty(),
+            "secret content must not reach the model: {hits:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn temp_root(name: &str) -> PathBuf {
         let dir =

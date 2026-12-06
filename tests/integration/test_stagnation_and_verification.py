@@ -2,8 +2,7 @@
 
 from types import SimpleNamespace
 
-from mix_agent.runs import stagnation
-from mix_agent.runs import verification
+from mix_agent.runs import stagnation, verification
 from mix_agent.runs.engine_support import agent_completion_issue
 
 

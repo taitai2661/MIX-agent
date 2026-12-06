@@ -8,6 +8,43 @@ use tauri::State;
 /// advertised maximum (often 128k) is a capability, not a sensible default.
 pub const DEFAULT_LOCAL_CONTEXT_WINDOW: u32 = 8192;
 
+/// Where a pending tool approval is surfaced in the conversation.
+///
+/// There is now one surface: the compact run status bar above the composer,
+/// whose 承認 action opens the review drawer. The stored document and the Tauri
+/// JSON contract keep the plain `"status"` string so older rows remain
+/// readable; `"banner"` is accepted as a legacy alias and normalised to
+/// `"status"` instead of being rejected or rendered.
+// No serde derives on purpose: the JSON contract is a plain `String` in
+// `SettingsView`. Deriving serde here would tempt callers to serialize the enum
+// and turn an unknown future value into a parse error instead of a normalised
+// view. `parse` / `as_str` are the only bridges to the stored string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ApprovalDisplay {
+    /// Compact run status bar above the composer; opens the approval drawer.
+    #[default]
+    Status,
+}
+
+impl ApprovalDisplay {
+    /// Parse the stored/JSON string form. `"banner"` is a legacy value from
+    /// builds that offered a transcript banner; it maps to the one surface we
+    /// still render, so a downgrade/upgrade cycle cannot poison the row.
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "status" | "banner" => Some(Self::Status),
+            _ => None,
+        }
+    }
+
+    /// The string form persisted in `app_settings` and sent over Tauri.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+        }
+    }
+}
+
 /// The single settings document.
 ///
 /// `#[serde(default)]` sits on the container rather than on individual fields
@@ -50,6 +87,14 @@ pub struct SettingsView {
     pub format_command: Option<String>,
     /// Refuse shell commands that write outside the workspace, and any
     /// privilege-escalation wrapper, instead of merely flagging them.
+    ///
+    /// Defaults **on** on macOS/Linux when the OS sandbox is available
+    /// (`sandbox-exec` / bwrap/firejail) and **off** on Windows, where a
+    /// Job Object plus a best-effort command gate is not write confinement.
+    /// The stored value is authoritative after the first run, so a user who
+    /// opts out stays unsandboxed; `MIXD_UNSANDBOXED_TERMINAL=1` also forces a
+    /// fresh install back to unsandboxed (with a warning in `--doctor` and the
+    /// startup banner).
     pub sandbox_terminal: bool,
     /// Also deny network inside the macOS terminal sandbox. Off by default:
     /// package installs and test suites need it. Only takes effect when
@@ -61,6 +106,17 @@ pub struct SettingsView {
     /// silently denied tools while the user was away. Defaults to a day;
     /// `0`, negative and absurd values are clamped by the executor.
     pub approval_ttl_minutes: u32,
+    /// Where a pending tool approval is surfaced in the conversation.
+    ///
+    /// Stored as the plain string form of [`ApprovalDisplay`] (`"status"`), so
+    /// the JSON contract is unchanged. A `String` rather than the enum itself
+    /// is deliberate: a legacy `"banner"` value must still deserialize, so
+    /// [`read_settings`] can normalise the returned view without rejecting or
+    /// rewriting the stored row.
+    ///
+    /// Always `"status"` in current builds: the compact bar leaves the
+    /// transcript in view and its 承認 action opens the review drawer.
+    pub approval_display: String,
     /// Hard monthly cloud-spend cap in USD. `None`/`0` disables the cap.
     ///
     /// Local providers are exempt: their estimated cost is zero and blocking
@@ -221,12 +277,16 @@ impl Default for SettingsView {
             project_doc_fallback_filenames: Vec::new(),
             verify_command: None,
             format_command: None,
-            // Opt-in: package installs and test suites commonly need writes
-            // outside the workspace, and switching this on changes how every
-            // shell behaves. The sandbox stays a deliberate user choice.
-            sandbox_terminal: false,
+            // Off by default on every platform: the user opts in from
+            // Settings → Terminal sandbox. This is the same helper the
+            // TerminalTool itself uses, so a missing row and a fresh tool
+            // cannot disagree about the default.
+            sandbox_terminal: mixd_tools::terminal::sandbox_default_enabled(),
             sandbox_terminal_network: false,
             approval_ttl_minutes: 24 * 60,
+            // One surface: the run status bar carries the 承認 action, and the
+            // drawer holds the details. Legacy `"banner"` rows normalise here.
+            approval_display: ApprovalDisplay::Status.as_str().to_string(),
             monthly_budget_usd: None,
             // Personal skills apply across projects; explicit opt-out only.
             discover_user_skills: true,
@@ -353,6 +413,15 @@ pub struct SandboxStatus {
     pub platform: String,
     /// Whether the stricter no-network profile is supported on this platform.
     pub network_supported: bool,
+    /// Caveat the Settings pane must show next to the sandbox toggle. Windows
+    /// has Job Object process-tree isolation plus a best-effort command check
+    /// (no OS-level filesystem writes gate), and the developer escape hatch
+    /// deliberately disables the sandbox.
+    pub warning: Option<String>,
+    /// `MIXD_UNSANDBOXED_TERMINAL` is set, so newly spawned shells skip the OS
+    /// sandbox. The shell shows a startup banner when this is true; a Windows
+    /// caveat alone must not trigger it on every launch.
+    pub escape_hatch: bool,
 }
 
 #[tauri::command]
@@ -366,16 +435,44 @@ pub fn sandbox_status() -> SandboxStatus {
     } else {
         "other"
     };
+    let warning = if cfg!(windows) {
+        Some(
+            "Windows の Job Object はプロセスツリーのみを隔離し、ファイルへの書き込みはOSレベルで隔離しません。\
+             サンドボックス有効時はワークスペース外への明示的な書き込みをコマンド文字列で検出して拒否しますが、\
+             実行時に組み立てるパスやバイナリ自身の書き込みはすり抜けます。\
+             完全な隔離が必要なら別の低権限ユーザーで実行するか、WSL2 / Docker コンテナ内で作業してください。\
+             / Windows Job Objects confine the process tree but NOT file writes at the OS level. \
+             An explicit command check rejects literal writes outside the workspace, but runtime-built paths \
+             and writes by binaries bypass it. Use a separate low-privilege user or a WSL2 / Docker container for full isolation."
+                .to_string(),
+        )
+    } else if mixd_tools::terminal::sandbox_escape_hatch_enabled() {
+        Some(
+            "MIXD_UNSANDBOXED_TERMINAL=1 is set: shells are running WITHOUT OS filesystem \
+             sandboxing (developer escape hatch)."
+                .to_string(),
+        )
+    } else {
+        None
+    };
     SandboxStatus {
         available: mixd_tools::terminal::os_sandbox_available(),
         reason: mixd_tools::terminal::os_sandbox_unavailable_reason().map(str::to_string),
         platform: platform.to_string(),
         network_supported: cfg!(any(target_os = "macos", target_os = "linux")),
+        warning,
+        escape_hatch: mixd_tools::terminal::sandbox_escape_hatch_enabled(),
     }
 }
 
 /// Reject empty, huge or malformed values before they reach the store.
 fn validate_settings(input: &SettingsView) -> Result<(), String> {
+    if cfg!(windows) && input.sandbox_terminal {
+        tracing::warn!(
+            "sandbox_terminal on Windows confines the process tree via a Job Object and \
+             applies a best-effort command gate; there is no OS-level filesystem write isolation"
+        );
+    }
     if input.sandbox_terminal && !mixd_tools::terminal::os_sandbox_available() {
         return Err(mixd_tools::terminal::os_sandbox_unavailable_reason()
             .unwrap_or("the terminal sandbox is unavailable on this machine")
@@ -391,6 +488,12 @@ fn validate_settings(input: &SettingsView) -> Result<(), String> {
     }
     if input.approval_ttl_minutes == 0 || input.approval_ttl_minutes > 7 * 24 * 60 {
         return Err("approval_ttl_minutes must be between 1 and 10080".to_string());
+    }
+    if ApprovalDisplay::parse(&input.approval_display).is_none() {
+        return Err(format!(
+            "invalid approval_display: {} (expected \"status\")",
+            input.approval_display
+        ));
     }
     if let Some(budget) = input.monthly_budget_usd {
         if !budget.is_finite() || !(0.0..=1_000_000.0).contains(&budget) {
@@ -512,6 +615,22 @@ fn valid_keep_alive(value: &str) -> bool {
     !numeric.is_empty() && numeric.chars().all(|ch| ch.is_ascii_digit())
 }
 
+/// Apply the same normalisations to any `SettingsView` the app hands back.
+///
+/// Both `get_settings` and `update_settings` return this shape, so they must
+/// agree: the legacy encryption flag never encrypted anything, and a display
+/// value this build cannot render is shown as the default. This only affects
+/// the returned view; it never silently rewrites a stored row.
+fn normalize_view(mut view: SettingsView) -> SettingsView {
+    view.database_encryption = false;
+    // `"banner"` is a legacy value, not a second surface: show the one mode we
+    // still render. Unknown future values take the same path.
+    if view.approval_display != ApprovalDisplay::Status.as_str() {
+        view.approval_display = ApprovalDisplay::Status.as_str().to_string();
+    }
+    view
+}
+
 /// Read the single settings row, falling back to the defaults.
 ///
 /// Kept separate from the command so the `ON CONFLICT` semantics below can be
@@ -524,14 +643,12 @@ pub async fn read_settings(pool: &sqlx::Pool<sqlx::Sqlite>) -> Result<SettingsVi
             .map_err(crate::error::cmd_err)?;
     Ok(match row {
         Some((data,)) => match serde_json::from_str::<SettingsView>(&data) {
-            // Older builds exposed an at-rest encryption toggle that only
-            // staged a Keychain key; the database was never encrypted. Read
-            // such a row back as `false` so the UI and diagnostics cannot keep
-            // reporting a protection that does not exist.
-            Ok(mut view) => {
-                view.database_encryption = false;
-                view
-            }
+            // Normalise the view only. A hand-edited row (or one written by a
+            // future build) may carry a display value this build cannot name;
+            // showing the default avoids an autosave that `validate_settings`
+            // would reject with no visible cause. The stored row is NOT
+            // rewritten here — it stays intact until an explicit save.
+            Ok(view) => normalize_view(view),
             Err(err) => {
                 // A corrupt row must stay visible instead of silently
                 // resetting every preference to the defaults: log it and
@@ -552,9 +669,13 @@ pub async fn read_settings(pool: &sqlx::Pool<sqlx::Sqlite>) -> Result<SettingsVi
 /// same row and the later write silently drop the earlier one.
 pub async fn write_settings(
     pool: &sqlx::Pool<sqlx::Sqlite>,
-    input: SettingsView,
+    mut input: SettingsView,
 ) -> Result<SettingsView, String> {
     validate_settings(&input)?;
+    // An older client may still send the legacy `"banner"` value. Validation
+    // accepts it for compatibility, but an explicit save is where the row is
+    // allowed to change: persist the single surface from now on.
+    input.approval_display = ApprovalDisplay::Status.as_str().to_string();
     let patch = serde_json::to_string(&input).map_err(crate::error::cmd_err)?;
     sqlx::query(
         "INSERT INTO app_settings (id, owner_id, data) VALUES ('singleton', ?, json(?)) \
@@ -566,20 +687,27 @@ pub async fn write_settings(
     .await
     .map_err(crate::error::cmd_err)?;
     // Return the merged row, not just the input, so callers see fields that
-    // were preserved from another writer.
+    // were preserved from another writer. Apply the same normalisation as
+    // `read_settings` so `get_settings` and `update_settings` never disagree.
+    // An explicit save does persist the normalised value: unlike a read, it
+    // is allowed to replace what a previous build stored.
     let raw: Option<(String,)> =
         sqlx::query_as("SELECT data FROM app_settings WHERE id = 'singleton'")
             .fetch_optional(pool)
             .await
             .map_err(crate::error::cmd_err)?;
-    Ok(raw
-        .and_then(|(raw,)| serde_json::from_str::<SettingsView>(&raw).ok())
-        .unwrap_or(input))
+    Ok(normalize_view(
+        raw.and_then(|(raw,)| serde_json::from_str::<SettingsView>(&raw).ok())
+            .unwrap_or(input),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{valid_keep_alive, SettingsView, DEFAULT_LOCAL_CONTEXT_WINDOW};
+    use super::{
+        normalize_view, valid_keep_alive, validate_settings, ApprovalDisplay, SettingsView,
+        DEFAULT_LOCAL_CONTEXT_WINDOW,
+    };
 
     #[test]
     fn keep_alive_accepts_only_ollama_durations() {
@@ -592,6 +720,19 @@ mod tests {
     }
 
     #[test]
+    fn sandbox_default_matches_the_terminal_tool() {
+        let settings = SettingsView::default();
+        assert_eq!(
+            settings.sandbox_terminal,
+            mixd_tools::terminal::sandbox_default_enabled()
+        );
+        // Fresh installs are never sandboxed implicitly: the user opts in
+        // from Settings, and the developer escape hatch forces it off.
+        assert!(!settings.sandbox_terminal);
+        assert!(!mixd_tools::terminal::sandbox_default_enabled());
+    }
+
+    #[test]
     fn auto_start_is_opt_in() {
         let settings = SettingsView::default();
         assert!(!settings.local_auto_start);
@@ -600,5 +741,55 @@ mod tests {
         // A system-wide search surface is opt-in.
         assert!(!settings.spotlight_enabled);
         assert!(!settings.spotlight_index_body);
+    }
+
+    #[test]
+    fn normalization_is_shared_by_the_read_and_write_paths() {
+        for raw in ["future-mode", "banner"] {
+            let view = SettingsView {
+                database_encryption: true,
+                approval_display: raw.into(),
+                ..Default::default()
+            };
+            let normalized = normalize_view(view);
+            assert!(!normalized.database_encryption);
+            assert_eq!(normalized.approval_display, "status", "raw = {raw}");
+        }
+    }
+
+    #[test]
+    fn approval_display_uses_the_enum_vocabulary() {
+        assert_eq!(
+            SettingsView::default().approval_display,
+            ApprovalDisplay::Status.as_str()
+        );
+        let value = ApprovalDisplay::Status;
+        let mut settings = SettingsView {
+            approval_display: value.as_str().to_string(),
+            ..Default::default()
+        };
+        assert_eq!(ApprovalDisplay::parse(value.as_str()), Some(value));
+        assert!(validate_settings(&settings).is_ok());
+
+        // Legacy rows still parse so they normalise instead of failing to read.
+        assert_eq!(
+            ApprovalDisplay::parse("banner"),
+            Some(ApprovalDisplay::Status)
+        );
+        settings.approval_display = "banner".into();
+        assert!(validate_settings(&settings).is_ok());
+
+        for value in ["", "top", "STATUS", "banner "] {
+            let settings = SettingsView {
+                approval_display: value.to_string(),
+                ..Default::default()
+            };
+            assert!(ApprovalDisplay::parse(value).is_none(), "{value}");
+            let err = validate_settings(&settings).expect_err(value);
+            assert!(
+                err.contains(value),
+                "offending value must be reported: {err}"
+            );
+        }
     }
 }

@@ -46,6 +46,31 @@ React (Web UI) ─► REST / SSE ─► FastAPI (apps/server)
                                                             egress-proxy ─► 許可ドメイン (HTTPS)
 ```
 
+### 起動順とネットワーク分離（一枚絵）
+
+```mermaid
+flowchart LR
+    subgraph boot [起動順]
+        init --> db --> backup[db-backup<br/>pg_dump -Fc ×10世代] --> migrate[alembic upgrade head] --> app
+        db --> test[test/preview DB<br/>trust×tmpfs]
+    end
+    subgraph nets [networks: internal]
+        app --- database & execution & mcp & internet
+        execution-runner --- execution
+        browser-runner --- execution
+        mcp-runner --- mcp
+        mcp-manager --- mcp & docker-proxy
+        docker-socket-proxy --- docker-proxy
+        egress-proxy --- execution & mcp & internet
+    end
+    browser[http://localhost:8080<br/>app:8080 のみ公開] --> app
+    execution-runner -.->|HTTP_PROXY<br/>egress-proxy:3128| egress-proxy
+    mcp-runner -.-> egress-proxy
+```
+
+* `app` の healthcheck はDB非依存の `/live`、準備確認は `/health`。詳細は `docs/operations.md`。
+* `docker-socket-proxy` は `docker-proxy` ネットワークに隔離（`ALLOW_START/STOP/RESTARTS` の残存リスクあり）。異常時は `docker events` で監視。
+
 ### 1. モジュール構成（Docker 版）
 
 `apps/server/mix_agent/api/routes.py` は互換 import の集約だけを持ち、エンドポイントは

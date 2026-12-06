@@ -89,6 +89,9 @@ impl WorkspaceTabs {
 pub struct WebviewBrowserHost {
     app: AppHandle,
     app_data: PathBuf,
+    /// Shared by the injected egress shim and the evaluate wrapper: a page
+    /// cannot flip the strict flag without this per-host secret.
+    eval_secret: String,
     allow_local: Arc<AtomicBool>,
     workspaces: Mutex<HashMap<uuid::Uuid, WorkspaceTabs>>,
     surface: Mutex<HashMap<uuid::Uuid, SurfaceBounds>>,
@@ -111,6 +114,7 @@ impl WebviewBrowserHost {
         Self {
             app,
             app_data,
+            eval_secret: uuid::Uuid::new_v4().simple().to_string(),
             allow_local: Arc::new(AtomicBool::new(false)),
             workspaces: Mutex::new(HashMap::new()),
             surface: Mutex::new(HashMap::new()),
@@ -216,6 +220,7 @@ impl WebviewBrowserHost {
             uuid::Uuid::new_v4()
         );
         let allow_local = self.allow_local.clone();
+        let eval_secret = self.eval_secret.clone();
         let app_page = self.app.clone();
         let app_title = self.app.clone();
         let event_workspace = workspace_id.to_string();
@@ -230,7 +235,10 @@ impl WebviewBrowserHost {
         // a network security boundary.
         let mut builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(parsed))
             .data_directory(profile_dir)
-            .initialization_script(js::egress_guard(allow_local.load(Ordering::Relaxed)))
+            .initialization_script(js::egress_guard(
+                allow_local.load(Ordering::Relaxed),
+                &eval_secret,
+            ))
             .on_navigation(move |url| {
                 if url.scheme() == "about" {
                     // `about:srcdoc` is used by same-document iframes; it
@@ -507,11 +515,15 @@ impl WebviewBrowserHost {
                     if let Err(err) = mixd_browser::validate_evaluate_script(script) {
                         return Ok(BrowserResponse::err(format!("{err:#}")));
                     }
-                    self.eval_value(webview, js::function_probe(script), Duration::from_secs(3))
-                        .await
-                        .ok()
-                        .and_then(|value| value.as_bool())
-                        .unwrap_or(false)
+                    self.eval_value(
+                        webview,
+                        js::function_probe(script, &self.eval_secret),
+                        Duration::from_secs(3),
+                    )
+                    .await
+                    .ok()
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false)
                 }
             };
             if ready {
@@ -682,28 +694,31 @@ impl WebviewBrowserHost {
             }
             BrowserAction::Screenshot { full_page } => {
                 let webview = self.active_webview(workspace_id).await?;
-                let png = match screenshot::capture(&webview).await {
-                    Ok(png) => png,
+                let capture = match screenshot::capture(&webview, full_page).await {
+                    Ok(capture) => capture,
                     Err(err) => return Ok(BrowserResponse::err(format!("{err:#}"))),
                 };
                 let id = self
-                    .save_artifact(workspace_id, &png, full_page)
+                    .save_artifact(workspace_id, &capture.png, full_page)
                     .await
                     .map_err(|err| anyhow!("saving screenshot failed: {err:#}"))?;
-                // P0 honesty: only a viewport is captured today. Echoing
-                // `full_page: true` would lie to the caller; report the
-                // fallback explicitly so the UI can show "viewport only".
-                let (reported_full_page, fallback) = if full_page {
-                    (false, Some("viewport"))
+                // Honest reporting: `full_page` is true only when the
+                // platform actually stitched the document. A capped document
+                // reports `truncated` rather than claiming a complete capture.
+                let fallback = if !capture.full_page {
+                    Some("viewport")
+                } else if capture.truncated {
+                    Some("truncated")
                 } else {
-                    (false, None)
+                    None
                 };
                 Ok(BrowserResponse {
                     ok: true,
                     payload: json!({
-                        "bytes": png.len(),
-                        "full_page": reported_full_page,
+                        "bytes": capture.png.len(),
+                        "full_page": capture.full_page,
                         "full_page_fallback": fallback,
+                        "height": capture.height,
                     }),
                     artifact_id: Some(id),
                     error: None,
@@ -713,7 +728,11 @@ impl WebviewBrowserHost {
                 mixd_browser::validate_evaluate_script(&script)?;
                 let webview = self.active_webview(workspace_id).await?;
                 let value = self
-                    .eval_value(&webview, js::evaluate(&script), EVAL_TIMEOUT)
+                    .eval_value(
+                        &webview,
+                        js::evaluate(&script, &self.eval_secret),
+                        EVAL_TIMEOUT,
+                    )
                     .await?;
                 Ok(BrowserResponse::ok(value))
             }
@@ -936,7 +955,7 @@ impl BrowserHost for WebviewBrowserHost {
         let workspaces = self.workspaces.lock().await;
         for state in workspaces.values() {
             for tab in &state.tabs {
-                let _ = tab.webview.eval(js::egress_guard(value));
+                let _ = tab.webview.eval(js::egress_guard(value, &self.eval_secret));
             }
         }
     }

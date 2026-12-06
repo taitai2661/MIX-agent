@@ -8,15 +8,41 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { RunEventPayload } from "@/lib/api";
-import type { MessageView } from "@/lib/types";
+import type { ConversationSummary, MessageView } from "@/lib/types";
 import { applyRunEvent, createTimeline } from "@/lib/runEvents";
+import { setLanguage } from "@/lib/i18n";
+import { useUi } from "@/lib/ui";
 import { ApprovalCard } from "@/features/chat/ApprovalCard";
 import { MessageItem } from "@/features/chat/MessageItem";
+import { CommandPalette } from "@/features/shell/CommandPalette";
+import { ThreadList } from "@/features/shell/ThreadList";
+import { ChangesPanel } from "@/features/files/ChangesPanel";
 
 vi.mock("@/lib/api", () => ({
   api: {
     decideApproval: vi.fn(async () => undefined),
+    listModels: vi.fn(async () => []),
+    searchMessages: vi.fn(async () => []),
+    searchConversations: vi.fn(async () => []),
+    listConversationsPage: vi.fn(async () => ({
+      items: [],
+      has_more: false,
+    })),
+    newWindow: vi.fn(async () => undefined),
+    listProjects: vi.fn(async () => []),
+    gitStatus: vi.fn(async () => ({
+      available: true,
+      branch: "main",
+      entries: [],
+    })),
+    gitDiff: vi.fn(async () => ({
+      available: true,
+      scope: "staged",
+      unified_diff: "",
+      truncated: false,
+    })),
   },
 }));
 
@@ -130,5 +156,160 @@ describe("auto answer accessibility", () => {
     expect(up).toHaveAttribute("aria-pressed", "true");
 
     await expectNoAxeViolations(container);
+  });
+});
+
+describe("command palette keyboard", () => {
+  function renderPalette() {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    setLanguage("en");
+    useUi.setState({ paletteOpen: true });
+    return {
+      ...render(
+        <QueryClientProvider client={client}>
+          <CommandPalette />
+        </QueryClientProvider>,
+      ),
+      client,
+    };
+  }
+
+  it("autofocuses the query box on open and closes on Escape", async () => {
+    const { unmount } = renderPalette();
+
+    // APG dialog pattern: the palette opens for typing, so focus must start
+    // in the query box rather than on the dialog body behind it.
+    const box = screen.getByRole("combobox");
+    expect(box).toHaveFocus();
+
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(useUi.getState().paletteOpen).toBe(false);
+
+    unmount();
+    useUi.setState({ paletteOpen: false });
+  });
+
+  it("moves the active option with ArrowDown/ArrowUp", async () => {
+    const { unmount } = renderPalette();
+    const box = screen.getByRole("combobox");
+
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    const options = await screen.findAllByRole("option");
+    expect(options.length).toBeGreaterThan(0);
+    expect(box.getAttribute("aria-activedescendant")).toBe(
+      options[1]?.id ?? options[0]?.id,
+    );
+
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    expect(box.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
+
+    unmount();
+    useUi.setState({ paletteOpen: false });
+  });
+});
+
+describe("thread list and changes panel focus", () => {
+  function thread(id: string, title: string): ConversationSummary {
+    return {
+      id,
+      title,
+      mode: "chat",
+      model_id: "prov:model-x",
+      updated_at: new Date().toISOString(),
+      cursor: "cursor",
+      preview: null,
+      message_count: 1,
+      project_id: null,
+      workspace_id: null,
+    };
+  }
+
+  it("moves focus into the rename field when renaming starts", () => {
+    setLanguage("en");
+    render(
+      <ThreadList
+        groups={new Map([["today", [thread("t1", "hello")]]])}
+        selectedId={null}
+        pinned={new Set()}
+        running={new Set()}
+        renamingId="t1"
+        renameDraft="hello"
+        onRenameDraftChange={() => undefined}
+        onCancelRename={() => undefined}
+        onStartRename={() => undefined}
+        onCommitRename={() => undefined}
+        onOpen={() => undefined}
+        onTogglePin={() => undefined}
+        onExport={() => undefined}
+        onRemove={() => undefined}
+        removePending={false}
+        now={Date.now()}
+        isAgent={false}
+        searching={false}
+        serverSearchPending={false}
+        filteredCount={1}
+        showThreadList
+        hasMore={false}
+        loadingMore={false}
+        onLoadMore={() => undefined}
+        onClearSearch={() => undefined}
+        conversationsError={null}
+        conversationsPending={false}
+        otherSurfaceLabel="coding"
+        onSwitchSurface={() => undefined}
+      />,
+    );
+
+    // Mounted only while renaming: keyboard users would otherwise be stranded
+    // with no indication of where their input goes.
+    expect(screen.getByDisplayValue("hello")).toHaveFocus();
+  });
+
+  it("moves focus into the commit message field when the dialog opens", async () => {
+    const { api } = await import("@/lib/api");
+    vi.mocked(api.gitStatus).mockResolvedValueOnce({
+      available: true,
+      branch: "main",
+      entries: [
+        {
+          path: "a.ts",
+          status: "M ",
+          index_status: "M",
+          worktree_status: " ",
+        },
+      ],
+    });
+    setLanguage("en");
+    useUi.setState({ activeProjectId: "p1" });
+    vi.mocked(api.listProjects).mockResolvedValueOnce([
+      {
+        id: "p1",
+        name: "proj",
+        rootPath: "/root",
+        additionalPaths: [],
+        sources: [],
+      },
+    ] as never);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <ChangesPanel />
+      </QueryClientProvider>,
+    );
+
+    // The staged entry above arms the commit button; opening the dialog is a
+    // typed answer, so focus must land in the message field.
+    const open = await screen.findByRole("button", { name: /Commit/ });
+    fireEvent.click(open);
+    const field = await screen.findByPlaceholderText(/one line/);
+    expect(field).toHaveFocus();
+
+    unmount();
+    useUi.setState({ activeProjectId: null });
   });
 });

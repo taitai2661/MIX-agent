@@ -1,8 +1,9 @@
 # Memory 仕様書（両エディション共通）
 
-> **この文書は `docs/memory-spec.md` と `docs/desktop/memory-spec.md` に同一内容で置く。**
-> `scripts/check-memory-parity.py` が本文の一致と、§2 の語の語彙が両エディションの実装で
-> 定義されていることを CI（`.github/workflows/ci.yml` の `memory-parity`）で検査する。
+> **この文書が両エディション共通の単一の正本。**
+> `scripts/check-memory-parity.py` が §2 の語彙・§5 の数値・§6 の抽出プロンプトが
+> 両エディションの実装で定義されていることを CI（`.github/workflows/ci.yml` の
+> `memory-parity`）で検査する。
 >
 > エディション固有の実装メモ・ファイルパスは**ここに書かない**。
 
@@ -71,7 +72,7 @@
 
 ## 2. 語彙（正）
 
-**状態: `移行中`（本 JSON が正。実装側の定義と `check-memory-parity.py` で突き合わせる）**
+**状態: `移行中`（本 JSON が正。両エディションの実装定義と `check-memory-parity.py` で突き合わせる）**
 
 この JSON ブロックは機械可読である。改変するときは**両エディションの実装定義を同時に**
 更新する（Docker: `memory/types.py`、Desktop: `core/src/memory.rs`）。
@@ -125,7 +126,7 @@
 ### 2.2 `ranking` の数値と重みの適用単位
 
 `ranking` の 9 つの数値は**実装側の定数と一致していなければならない**（
-`scripts/check-memory-parity.py` が両エディションで検査する）。
+`scripts/check-memory-parity.py` が両エディションの定数をこの節と照合する）。
 
 - Docker 版: `memory/common.py` の `LEXICAL_WEIGHT_*` / `VECTOR_WEIGHT_*` /
   `RECENCY_WEIGHT_*` / `MIN_SCORE` / `RESULT_LIMIT_*` / `ITEM_CHAR_LIMIT`

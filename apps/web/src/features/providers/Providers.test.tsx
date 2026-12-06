@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { beforeEach, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -6,6 +7,8 @@ import {
   visibleProviderFields,
   type ProviderPreset,
 } from "./Providers";
+
+beforeEach(() => setLanguage("ja"));
 
 const openai: ProviderPreset = {
   id: "openai",

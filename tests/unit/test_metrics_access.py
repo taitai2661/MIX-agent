@@ -7,7 +7,6 @@ for a public client here.
 """
 
 from fastapi.testclient import TestClient
-
 from mix_agent.main import app
 
 

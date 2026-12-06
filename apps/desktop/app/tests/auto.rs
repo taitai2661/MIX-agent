@@ -104,6 +104,16 @@ async fn resolves_to_an_eligible_candidate() {
     assert_eq!(resolved.model_id, "p1:gpt-4o");
     assert_eq!(resolved.provider_id, "p1");
     assert_eq!(resolved.selection.candidate_count, 1);
+    // The decision log is written without prompt text and carries the score
+    // breakdown used by the Auto diagnostics panel.
+    let row: (String,) = sqlx::query_as("SELECT data FROM auto_decisions LIMIT 1")
+        .fetch_one(storage.pool())
+        .await
+        .expect("decision row");
+    let data: serde_json::Value = serde_json::from_str(&row.0).expect("decision json");
+    assert_eq!(data["request_kind"], "initial");
+    assert_eq!(data["selected_id"], "p1:gpt-4o");
+    assert!(data["candidate_scores"].is_object());
 }
 
 #[tokio::test]
@@ -594,9 +604,25 @@ async fn turn_performance_updates_stats_and_failure_events() {
     // A failed turn must not overwrite the successful speed sample.
     assert!((row.2.unwrap() - 500.0).abs() < 1e-9);
 
-    let events: i64 = sqlx::query_scalar("SELECT count(*) FROM auto_reliability_events")
-        .fetch_one(storage.pool())
-        .await
-        .expect("event count");
-    assert_eq!(events, 1, "one failure event per failed turn");
+    // The table now records successful turns too, so count only failures.
+    // A success event must also exist for the shared call-breaker to reset.
+    let failures: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM auto_reliability_events \
+         WHERE json_extract(data, '$.outcome') = 'failure'",
+    )
+    .fetch_one(storage.pool())
+    .await
+    .expect("failure event count");
+    assert_eq!(failures, 1, "one failure event per failed turn");
+    let successes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM auto_reliability_events \
+         WHERE json_extract(data, '$.outcome') = 'success'",
+    )
+    .fetch_one(storage.pool())
+    .await
+    .expect("success event count");
+    assert_eq!(
+        successes, 1,
+        "successful turns feed the shared call-breaker"
+    );
 }

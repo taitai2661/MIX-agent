@@ -1,5 +1,8 @@
 use super::*;
 
+/// Row shape needed to decide whether an edit is a regeneration or a rewrite.
+type EditTargetRow = (String, String, i64, Option<String>, Option<String>);
+
 #[derive(Deserialize, Clone, Serialize)]
 pub struct AttachmentInput {
     pub kind: String,
@@ -82,9 +85,9 @@ pub async fn edit_message(
     // Locate the target by both id and conversation so a stray id from another
     // thread cannot be used to rewrite history. `created_at` + `rowid` is the
     // same ordering the transcript uses, so "onward" means what the UI shows.
-    let target: Option<(String, String, i64, Option<String>)> = sqlx::query_as(
+    let target: Option<EditTargetRow> = sqlx::query_as(
         "SELECT json_extract(data, '$.role'), created_at, rowid, \
-                json_extract(data, '$.attachments') \
+                json_extract(data, '$.attachments'), json_extract(data, '$.content') \
          FROM messages WHERE id = ? AND conversation_id = ?",
     )
     .bind(&input.message_id)
@@ -92,11 +95,40 @@ pub async fn edit_message(
     .fetch_optional(pool)
     .await
     .map_err(crate::error::cmd_err)?;
-    let Some((role, created_at, rowid, attachments_raw)) = target else {
+    let Some((role, created_at, rowid, attachments_raw, original_content)) = target else {
         return Err("メッセージが見つかりません".to_string());
     };
     if role != "user" {
         return Err("ユーザーのメッセージのみ編集できます".to_string());
+    }
+
+    // Implicit feedback: re-sending the identical text is a regeneration,
+    // changed text means the previous answer missed. Resolve the preceding
+    // Auto answer *before* `dispatch` truncates the tail, and record it away
+    // from `message_feedback` so explicit ratings keep their own row.
+    let implicit_kind = if original_content.as_deref().map(str::trim) == Some(content.as_str()) {
+        "regenerate"
+    } else {
+        "edit"
+    };
+    let prior_auto_answer: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM messages \
+          WHERE conversation_id = ? \
+            AND (created_at > ? OR (created_at = ? AND rowid > ?)) \
+            AND json_extract(data, '$.role') = 'assistant' \
+            AND json_extract(data, '$.autoSelection') IS NOT NULL \
+          ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(&input.conversation_id)
+    .bind(&created_at)
+    .bind(&created_at)
+    .bind(rowid)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    if let Some(answer_id) = prior_auto_answer {
+        crate::commands::auto::record_implicit_feedback(pool, &answer_id, implicit_kind).await;
     }
 
     // Attachments are not editable in the transcript yet, but dropping them

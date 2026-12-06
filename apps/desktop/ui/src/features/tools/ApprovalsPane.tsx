@@ -59,7 +59,7 @@ export function ApprovalsPane({
         <EmptyState
           icon={<ShieldCheck size={22} />}
           title={t("承認待ちのアクションはありません")}
-          sub={t("チャット内でもインラインで承認できます。")}
+          sub={t("スレッド内でもインラインで承認できます。")}
         />
       ) : (
         items.map((p) => (
@@ -224,7 +224,7 @@ function ApprovalRow({
               disabled={disabled || extend.isPending}
               title={t("承認の期限を延長します")}
             >
-              <Clock3 size={12} aria-hidden="true" /> {t("+5分")}
+              <Clock3 size={12} aria-hidden="true" /> {t("期限を延長")}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -250,7 +250,7 @@ function ApprovalRow({
             })
           }
         >
-          <ShieldX size={12} /> {t("拒否")}
+          <ShieldX size={12} /> {t("許可しない")}
         </Button>
         {!dangerous && (
           <>

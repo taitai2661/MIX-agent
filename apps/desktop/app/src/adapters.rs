@@ -133,7 +133,14 @@ impl mixd_tools::memory::MemoryDispatch for CoreMemoryDispatch {
         query: &str,
         limit: usize,
     ) -> anyhow::Result<serde_json::Value> {
-        let hits = mixd_core::retrieval::retrieve_knowledge(&self.storage, query, limit).await?;
+        let source = self.embeddings.resolve().await;
+        let hits = mixd_core::retrieval::retrieve_knowledge_hybrid(
+            &self.storage,
+            query,
+            limit,
+            source.as_ref(),
+        )
+        .await?;
         Ok(serde_json::json!({ "knowledge": hits }))
     }
 }
@@ -163,9 +170,36 @@ pub(crate) fn spawn_memory_embed(
     });
 }
 
+/// Re-embed one Knowledge document's chunks without holding up the caller.
+///
+/// The document is already durable when this runs, so every outcome — no
+/// embeddable provider, a rejected request, a timeout — costs at most a log
+/// line, and the chunks keep ranking lexically.
+pub(crate) fn spawn_knowledge_embed(
+    storage: Arc<Storage>,
+    embeddings: Arc<crate::embedding::EmbeddingResolver>,
+    doc_id: String,
+) {
+    tokio::spawn(async move {
+        let Some(source) = embeddings.resolve().await else {
+            return;
+        };
+        match mixd_core::knowledge::KnowledgeService::embed_doc(&storage, &source, &doc_id).await {
+            Ok(0) => {}
+            Ok(written) => {
+                tracing::debug!(doc = %doc_id, written, "knowledge chunks embedded");
+            }
+            Err(err) => tracing::warn!(doc = %doc_id, %err, "storing knowledge embeddings failed"),
+        }
+    });
+}
+
 /// Bridges the core Knowledge services into the `knowledge` Tool.
 pub(crate) struct CoreKnowledgeDispatch {
     pub(crate) storage: Arc<Storage>,
+    /// Supplies query embeddings for hybrid search and chunk embeddings after
+    /// ingest. `resolve` answering `None` leaves search lexical, as Memory does.
+    pub(crate) embeddings: Arc<crate::embedding::EmbeddingResolver>,
 }
 
 #[async_trait_impl::async_trait]
@@ -173,6 +207,11 @@ impl mixd_tools::knowledge::KnowledgeDispatch for CoreKnowledgeDispatch {
     async fn ingest(&self, filename: &str, text: &str) -> anyhow::Result<serde_json::Value> {
         let doc =
             mixd_core::knowledge::KnowledgeService::ingest(&self.storage, filename, text).await?;
+        spawn_knowledge_embed(
+            self.storage.clone(),
+            self.embeddings.clone(),
+            doc.doc_id.clone(),
+        );
         Ok(
             serde_json::json!({ "doc_id": doc.doc_id, "filename": doc.filename, "chunk_count": doc.chunk_count }),
         )
@@ -188,7 +227,14 @@ impl mixd_tools::knowledge::KnowledgeDispatch for CoreKnowledgeDispatch {
     }
 
     async fn search(&self, query: &str, limit: usize) -> anyhow::Result<serde_json::Value> {
-        let hits = mixd_core::retrieval::retrieve_knowledge(&self.storage, query, limit).await?;
+        let source = self.embeddings.resolve().await;
+        let hits = mixd_core::retrieval::retrieve_knowledge_hybrid(
+            &self.storage,
+            query,
+            limit,
+            source.as_ref(),
+        )
+        .await?;
         Ok(serde_json::json!({ "knowledge": hits }))
     }
 }

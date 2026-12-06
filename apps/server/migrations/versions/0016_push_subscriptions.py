@@ -1,7 +1,6 @@
 """Store browser Push API subscriptions and their notification cursors."""
 
 from alembic import op
-
 from mix_agent.db.models import PushSubscription
 
 revision = "0016"

@@ -112,6 +112,7 @@ export function UpdateSettings() {
               <div
                 className="h-1.5 w-full overflow-hidden rounded-full bg-inset"
                 role="progressbar"
+                aria-label={t("更新をダウンロード中…")}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={percent ?? undefined}

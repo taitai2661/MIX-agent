@@ -1,7 +1,10 @@
-import { expect, it } from "vitest";
+import { beforeEach, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Statistics } from "./Statistics";
+
+beforeEach(() => setLanguage("ja"));
 
 it("renders totals, per-model failures and latency from the statistics view", () => {
   const client = new QueryClient();

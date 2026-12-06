@@ -192,15 +192,15 @@ export function SchedulesPane() {
       >
         <div className="grid gap-2 sm:grid-cols-2">
           <Input
-            placeholder={t("Job 名")}
-            aria-label={t("Job 名")}
+            placeholder={t("ジョブ名")}
+            aria-label={t("ジョブ名")}
             value={draftName}
             onChange={(e) => setDraftName(e.target.value)}
           />
           <Input
             className="font-mono"
-            placeholder={t("Cron 式 (例: 0 9 * * *)")}
-            aria-label={t("Cron 式")}
+            placeholder={t("Cron式 (例: 0 9 * * *)")}
+            aria-label={t("Cron式")}
             value={draftCron}
             onChange={(e) => setDraftCron(e.target.value)}
           />
@@ -255,7 +255,7 @@ export function SchedulesPane() {
             value={draftModel}
             onChange={(e) => setDraftModel(e.target.value)}
           >
-            <option value="">{t("モデル: 会話の既定")}</option>
+            <option value="">{t("モデル: スレッドの既定")}</option>
             {(models.data ?? []).map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label ?? m.id}
@@ -274,7 +274,7 @@ export function SchedulesPane() {
             ) : (
               <Clock3 size={12} />
             )}{" "}
-            {editingId ? t("保存") : t("登録")}
+            {editingId ? t("保存") : t("追加する")}
           </Button>
           {editingId && (
             <Button size="sm" onClick={resetDraft}>
@@ -286,7 +286,7 @@ export function SchedulesPane() {
         </Row>
       </Card>
 
-      <SectionHeading>{t("登録済みジョブ")}</SectionHeading>
+      <SectionHeading>{t("保存済みジョブ")}</SectionHeading>
       {runNow.isError && <ErrorBox error={runNow.error} />}
       {(toggle.isError || remove.isError) && (
         <ErrorBox error={toggle.error ?? remove.error} />
@@ -303,7 +303,7 @@ export function SchedulesPane() {
       ) : (jobs.data ?? []).length === 0 ? (
         <EmptyState
           icon={<Clock3 size={22} />}
-          title={t("ジョブはまだありません。")}
+          title={t("ジョブはまだありません")}
         />
       ) : (
         <DataTable

@@ -98,16 +98,14 @@ export function StepWelcome({
           </span>
           <span className="text-xs leading-5 text-muted">
             {t(
-              "会話履歴や設定はあなたの端末ローカルに安全に保存されます。ファイルの編集やシェル実行などの操作は、必ず事前に承認を求める安全設計になっています。",
+              "スレッド履歴や設定はあなたの端末ローカルに安全に保存されます。ファイルの編集やシェル実行などの操作は、必ず事前に承認を求める安全設計になっています。",
             )}
           </span>
         </div>
       </div>
 
       <div className="flex flex-col gap-2">
-        <span className="text-2xs font-semibold uppercase tracking-[0.16em] text-faint">
-          {t("表示言語")}
-        </span>
+        <span className="text-2xs font-medium text-faint">{t("表示言語")}</span>
         <Row>
           <LanguageChoice
             language="ja"

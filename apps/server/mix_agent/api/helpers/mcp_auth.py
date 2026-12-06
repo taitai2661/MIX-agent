@@ -8,10 +8,9 @@ or the expiry sweep) left decryptable rows behind.
 import json
 from datetime import timedelta
 
-from sqlalchemy import select
-
 from mix_agent.auth.security import store_secret
 from mix_agent.db.models import MCPAuthState, Secret, now
+from sqlalchemy import select
 
 
 def replace_connection_secret(db, owner, credentials, previous_id):

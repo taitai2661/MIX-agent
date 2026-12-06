@@ -84,7 +84,7 @@ export function AssociationsView({
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<Link2 size={22} />}
-          title={t("リンクはまだありません。")}
+          title={t("リンクはまだありません")}
           sub={t(
             "想起のたびに関連する Memory と結び、上書き・矛盾の鏡は §3 の遷移が書き込みます。",
           )}

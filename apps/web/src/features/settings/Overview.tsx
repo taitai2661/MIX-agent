@@ -104,7 +104,7 @@ export function SettingsOverview() {
       />
       <section className="settings-hero">
         <div>
-          <p className="eyebrow">YOUR WORKSPACE</p>
+          <p className="eyebrow">{t("ワークスペース")}</p>
           <h2>{t("いつでも、あなたの使い方に。")}</h2>
           <p>{t("接続したAIと権限はこの環境だけで管理されます。")}</p>
         </div>

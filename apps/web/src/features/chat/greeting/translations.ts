@@ -1,12 +1,17 @@
 /**
  * English text for every greeting fragment and suggestion, keyed by its
- * stable id. Japanese is the canonical source (`pools.ts` /
- * `suggestions.ts`); this map is the only English copy, so editing the
- * Japanese wording cannot silently break the translation the way the old
- * Japanese-text-keyed dictionary did.
+ * stable id. Japanese is the canonical source (`pools.ts` / `suggestions.ts`);
+ * this map is the only English copy, so editing the Japanese wording cannot
+ * silently break the translation the way the old Japanese-text-keyed
+ * dictionary did.
+ *
+ * Canonical source for both editions: `scripts/sync-greeting.py` copies this
+ * file verbatim into `apps/web` and `apps/desktop/ui`. Edit this file, not
+ * the copies. It is the union of both editions' ids; shared ids have one
+ * common English wording, so an edition can no longer keep a private map.
  *
  * `scripts/check-greeting-parity.py` (run in CI) fails when a fragment or
- * suggestion has no entry here, or when the two editions disagree.
+ * suggestion has no entry here, or when an edition's copy has drifted.
  */
 export const greetingEn: Readonly<Record<string, string>> = {
   "ac-1":
@@ -145,6 +150,9 @@ export const greetingEn: Readonly<Record<string, string>> = {
   "nc-1": "In a quiet hour, let us clear up whatever came to mind.",
   "nc-2": "This can easily turn into work traded against sleep.",
   "nc-3": "Good work on a long stretch.",
+  "np-1": "No project is set.",
+  "np-2": "Set a folder to narrow the scope.",
+  "np-3": "You can start from any folder.",
   "nt-1": "Actions proceed with confirmation when needed",
   "nt-10": "With this much recorded, we check for gaps together.",
   "nt-11": "Older records are never deleted and can be read back later.",
@@ -153,7 +161,14 @@ export const greetingEn: Readonly<Record<string, string>> = {
   "nt-14": "We draw a line before sleepiness arrives first.",
   "nt-15": "I continue as a follow-up to last time, alongside the record.",
   "nt-16": "Changes are left behind so they can be traced later.",
+  "nt-17":
+    "Reading or writing files, and running shell commands, always ask first.",
+  "nt-18": "Edits are kept as a diff, so they stay reviewable.",
+  "nt-19":
+    "Everything is left behind so it can be read back after verification.",
   "nt-2": "I always explain what is about to happen before running it.",
+  "nt-20": "Only the folder set on the project is in scope.",
+  "nt-21": "Nothing is written outside that folder.",
   "nt-3": "Destructive operations always go through a confirmation.",
   "nt-4": "Where the judgement is open to question, I ask you.",
   "nt-5": "I explain what I am doing before I proceed.",
@@ -172,6 +187,9 @@ export const greetingEn: Readonly<Record<string, string>> = {
   "oc-6": "A completely different subject is fine too.",
   "oc-7": "Tell me once you are ready.",
   "oc-8": "If there is any reason behind it, we can start there.",
+  "pc-1": "The project folder is what is in scope.",
+  "pc-2": "Instructions are kept per project.",
+  "pc-3": "Any file inside the folder can be looked at.",
   "qc-1": "Where shall we start?",
   "qc-2": "Where shall we begin?",
   "qc-3": "What can I help you with?",
@@ -193,20 +211,39 @@ export const greetingEn: Readonly<Record<string, string>> = {
   "sg-agent.label": "Put assistants to their best use",
   "sg-agent.prompt":
     "List the saved assistants and suggest which to use for what.",
+  "sg-browser.label": "Check it in the browser",
+  "sg-browser.prompt":
+    "Open it in the browser and confirm it matches what you intended.",
   "sg-daylog.label": "Summarise today's work log",
   "sg-daylog.prompt": "Summarise today's conversations into a work log.",
+  "sg-diff.label": "Review the latest changes",
+  "sg-diff.prompt":
+    "Show me the remaining changes as a diff so I can check they match what you intended.",
+  "sg-explain.label": "Summarise what this code does and why, in Japanese",
+  "sg-explain.prompt": "Summarise what this code does and why, in Japanese",
   "sg-first.label": "Start the first conversation",
   "sg-first.prompt":
     "Show me how MIX agent works, using a realistic situation.",
+  "sg-folder.label": "Show me the folder layout",
+  "sg-folder.prompt": "List the contents of this folder.",
+  "sg-instructions.label": "Review the project instructions",
+  "sg-instructions.prompt":
+    "List this project's instructions and check for gaps or contradictions.",
   "sg-memory.label": "Keep a preference as a memory",
   "sg-memory.prompt":
     "Save the preference you picked up this time as a memory.",
   "sg-pinned.label": "Bring pinned conversations together",
   "sg-pinned.prompt":
     "List the pinned conversations and organise how they relate.",
+  "sg-plan.label": "Break it down into steps",
+  "sg-plan.prompt": "Lay out what to do next as a sequence of steps.",
   "sg-project.label": "Review the project instructions",
   "sg-project.prompt":
     "List the project instructions and check for gaps or contradictions.",
+  "sg-readme.label": "Draft a README for this project",
+  "sg-readme.prompt": "Draft a README for this project",
+  "sg-refactor.label": "Suggest a refactor, with the safety net for it",
+  "sg-refactor.prompt": "Suggest a refactor, with the safety net for it",
   "sg-research.label": "Research the web and write a report",
   "sg-research.prompt": "Research the web and create a report with citations.",
   "sg-resume.label": "Continue from yesterday",
@@ -221,9 +258,13 @@ export const greetingEn: Readonly<Record<string, string>> = {
   "sg-season.label": "Organise the seasonal schedule",
   "sg-season.prompt":
     "Organise the seasonal events and plans, then suggest what to do next.",
+  "sg-tests.label": "Run the tests and show me the result",
+  "sg-tests.prompt": "Run the relevant tests and investigate any failures.",
   "sg-tidy.label": "Tidy up recent conversations",
   "sg-tidy.prompt":
     "List the recent conversations and suggest where the title and the content disagree.",
+  "sg-todos.label": "Collect every TODO in this repository",
+  "sg-todos.prompt": "Collect every TODO in this repository",
   "sm-1": "In the heat, short stretches are easier to keep up.",
   "sm-2": "Through summer, plans are easier when they stay light.",
   "sm-3": "The sun is strong at this hour.",

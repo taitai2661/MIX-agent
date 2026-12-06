@@ -19,7 +19,11 @@ x-restricted: &restricted
 
 services:
   init:
-    image: python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7
+    # Directly pulled: float the 3.12 patch line (no digest) so `docker compose
+    # pull` picks up Debian/Python security rebuilds. Major (3.12) stays pinned;
+    # 3.13+ must be a reviewed change. Build bases in deploy/docker/Dockerfile
+    # keep their digests for reproducible GHCR releases.
+    image: python:3.12-slim-bookworm
     entrypoint: [python, /bootstrap.py]
     # init runs as root only to chown fresh volumes, then exits. Keep the
     # filesystem read-only and drop everything except the chown-related caps.
@@ -48,7 +52,11 @@ services:
       - packages:/packages
       - mcp-shared:/shared
   db:
-    image: postgres:17.5-bookworm@sha256:fbcea1bd13b6a882cd6caa6b58db3ae5c102efe50ec625b3e2a5cbc50db5bfe4
+    # Directly pulled: float the 17 minor line (no digest) so `docker compose
+    # pull` picks up PostgreSQL/Debian security fixes without waiting for a
+    # MIX-agent release. Major (17) stays pinned — 18 needs a data migration
+    # and must be a reviewed change. Never use :latest here.
+    image: postgres:17-bookworm
     restart: unless-stopped
     # Same bound as x-restricted: PostgreSQL logs are verbose during recovery.
     logging:
@@ -70,7 +78,8 @@ services:
       timeout: 3s
       retries: 20
   db-backup:
-    image: postgres:17.5-bookworm@sha256:fbcea1bd13b6a882cd6caa6b58db3ae5c102efe50ec625b3e2a5cbc50db5bfe4
+    # Same floating 17 line as `db`: pg_dump must track the server major.
+    image: postgres:17-bookworm
     # One-shot: a completed dump must not be restarted forever.
     restart: "no"
     # pg_dump only writes to /backups, so the root filesystem stays read-only.
@@ -193,6 +202,15 @@ services:
     mem_limit: 2g
     cpus: 2
     shm_size: 256m
+    # TCP-only probe: the runner exposes POST-only authenticated actions,
+    # so an HTTP GET would always 405. A socket connect still detects
+    # silent death (runner stop / egress 403 loop) for `docker ps` triage.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8001), 3); s.close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       init: {condition: service_completed_successfully}
   browser-runner:
@@ -207,6 +225,12 @@ services:
     mem_limit: 2g
     cpus: 2
     shm_size: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8005), 3); s.close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       init: {condition: service_completed_successfully}
   browser-provisioner:
@@ -220,6 +244,12 @@ services:
     networks: [execution]
     mem_limit: 1g
     cpus: 1
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8006), 3); s.close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       init: {condition: service_completed_successfully}
   mcp-runner:
@@ -235,13 +265,21 @@ services:
     networks: [mcp]
     mem_limit: 512m
     cpus: 1
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8002), 3); s.close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       init: {condition: service_completed_successfully}
   docker-socket-proxy:
-    # Reduces the mcp-manager's Docker API surface.  The manager still needs
+    # Directly pulled: float the 0.3 patch line (no digest) so proxy security
+    # fixes arrive via `docker compose pull`. Minor/major bumps stay manual.
+    # Reduces the mcp-manager's Docker API surface. The manager still needs
     # container creation for isolated MCP workloads, which is inherently
     # powerful; build, swarm, secrets, configs and system endpoints are denied.
-    image: tecnativa/docker-socket-proxy:0.3.0@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
+    image: tecnativa/docker-socket-proxy:0.3
     restart: unless-stopped
     # The image writes its generated HAProxy config at startup, so the root
     # filesystem cannot be read-only.  Everything that can be dropped is.
@@ -249,20 +287,34 @@ services:
     security_opt: [no-new-privileges:true]
     pids_limit: 64
     mem_limit: 128m
+    cpus: 0.25
+    # Same bounded logging as x-restricted: without this a compromised
+    # manager could flood the proxy logs and fill the host disk.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    tmpfs:
+      - /tmp:size=16m,mode=1777
     environment:
       # CONTAINERS+POST are enabled for `docker create` of isolated MCP
       # workloads. POST is the broad switch and cannot be scoped to
       # create-only, so the granular ALLOW_* flags re-guard the state-changing
       # verbs we actually need. START is required by install() and the volume
       # snapshot/copy helpers; STOP and RESTARTS back the manager's lifecycle
-      # actions. Tradeoff: a caller that reaches this proxy can start, stop and
-      # restart *any* container the proxy can see, not just MCP workloads. EXEC,
+      # actions. Tradeoff (residual risk, accepted): a caller that reaches
+      # this proxy can start, stop and restart *any* container the proxy can
+      # see, not just MCP workloads. EXEC,
       # BUILD and the system/swarm/secret endpoints stay denied, so this is the
       # smallest set that keeps the manager functional. Because POST cannot be
       # narrowed to create-only, the proxy is isolated on a dedicated
       # `docker-proxy` network with *only* mcp-manager as a peer: mcp-runner and
       # egress-proxy stay on `mcp` and can no longer reach it. The raw host
       # socket is never mounted into the manager.
+      # Monitoring: unexpected start/stop/restart of non-MCP containers
+      # (see `docker events`) indicates manager compromise; restrict host
+      # access to the Docker socket and review manager logs promptly.
       CONTAINERS: 1
       VOLUMES: 1
       NETWORKS: 1
@@ -316,6 +368,12 @@ services:
     networks: [mcp, docker-proxy]
     mem_limit: 384m
     cpus: 0.5
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8003), 3); s.close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     depends_on:
       init: {condition: service_completed_successfully}
       egress-proxy: {condition: service_healthy}
@@ -347,7 +405,8 @@ services:
     depends_on:
       init: {condition: service_completed_successfully}
   postgres-test:
-    image: postgres:17.5-bookworm@sha256:fbcea1bd13b6a882cd6caa6b58db3ae5c102efe50ec625b3e2a5cbc50db5bfe4
+    # Throwaway CI/test instance: same floating 17 line as `db`.
+    image: postgres:17-bookworm
     profiles: [test]
     environment:
       POSTGRES_DB: mix
@@ -383,7 +442,8 @@ services:
     depends_on:
       postgres-test: {condition: service_healthy}
   preview-db:
-    image: postgres:17.5-bookworm@sha256:fbcea1bd13b6a882cd6caa6b58db3ae5c102efe50ec625b3e2a5cbc50db5bfe4
+    # Throwaway preview instance: same floating 17 line as `db`.
+    image: postgres:17-bookworm
     profiles: [preview]
     environment:
       POSTGRES_DB: mix

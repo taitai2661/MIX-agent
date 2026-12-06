@@ -12,6 +12,34 @@
 //!   passphrase wiring is not done yet, so the database file stays plaintext
 //!   (owner-only 0o600 permissions are the only current protection; see
 //!   `db.rs`). Do not claim at-rest encryption until the wiring lands.
+//!
+//! ## Split outline (prep; single file for now)
+//!
+//! `secrets.rs` is ~1500 lines. The planned split is:
+//!
+//! - `secrets/mod.rs` — `SecretStore`, `SecretBackend`, slot helpers
+//!   (`keyring_key`), backend selection (`SecretStore::open`/`new`)
+//! - `secrets/crypto.rs` — `SealedPayload`, `encrypt_with_key`,
+//!   `decrypt_with_key` (AES-GCM + AAD binding)
+//! - `secrets/keyring.rs` — `FileBackend`, `KeychainBackend`, `SeedStore`
+//! - `secrets/migrate.rs` — `KeychainSeedBackend`, `FileSeedBackend` migration
+//! - `secrets_kdf.rs` (done, top-level) — Argon2 [`derive_master_key`]
+//!
+//! First seam already cut: the Argon2 KDF lives in
+//! `crate::secrets_kdf::derive_master_key` and is re-exported below. Move the
+//! next unit (`SealedPayload` + encrypt/decrypt) before touching the backends.
+//!
+//! ## Zeroize audit
+//!
+//! Status: master keys, the raw seed bytes fed to the KDF, `put` payloads and
+//! the staged DB key are wrapped in `zeroize::Zeroizing`, so they are scrubbed
+//! when their scope ends. The base64 seed *strings* returned by the seed
+//! backends are ordinary `String`s: they are re-wrapped before derivation, but
+//! the copies held by `seed_candidates()` callers are not wiped. The value
+//! returned from `get` is likewise the caller's secret and is intentionally not
+//! wrapped (wrapping it would zeroize the buffer the caller still needs). A
+//! memory dump of a live process remains a larger exposure than an at-rest
+//! file, but freed heap pages no longer keep plaintext keys around.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,12 +48,15 @@ use std::sync::{Arc, OnceLock, RwLock};
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use anyhow::{anyhow, Context};
-use argon2::password_hash::SaltString;
-use argon2::{Algorithm, Argon2, Params, Version};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+// Split-prep seam: the Argon2 KDF lives in `crate::secrets_kdf`; re-exported
+// so existing `derive_master_key(..)` call sites keep working unchanged.
+pub(crate) use crate::secrets_kdf::derive_master_key;
 
 /// Keychain service name. This is the single source of truth for the bundle
 /// identifier: it must stay identical to `identifier` in `app/tauri.conf.json`
@@ -41,6 +72,14 @@ const MASTER_SEED_SLOT: &str = "_master_seed";
 const KEYCHAIN_MIGRATION_MARKER: &str = ".keychain_seed_migrated";
 /// Stale file seed kept next to `.master_seed` after a Keychain import.
 const MASTER_SEED_BACKUP: &str = ".master_seed_backup";
+/// How long a stale backup seed stays usable after migration.
+/// After this window the backup is deleted on next access so a forgotten
+/// plaintext copy does not linger indefinitely next to the active seed.
+const SEED_BACKUP_TTL_SECS: u64 = 30 * 24 * 60 * 60;
+
+fn backup_is_expired(age_secs: u64) -> bool {
+    age_secs > SEED_BACKUP_TTL_SECS
+}
 
 /// Abstract backend interface for secret storage.
 pub trait SecretBackend: Send + Sync {
@@ -196,6 +235,22 @@ impl FileBackend {
         let path = self.dir.join(MASTER_SEED_BACKUP);
         if !path.exists() {
             return Ok(None);
+        }
+        // A stale backup is a recovery aid, not permanent storage: expire it
+        // after SEED_BACKUP_TTL_SECS so a forgotten copy does not linger.
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if let Ok(mtime) = meta.modified() {
+                if let Ok(age) = mtime.elapsed() {
+                    if backup_is_expired(age.as_secs()) {
+                        let _ = std::fs::remove_file(&path);
+                        tracing::info!(
+                            path = %path.display(),
+                            "removed an expired stale master-seed backup"
+                        );
+                        return Ok(None);
+                    }
+                }
+            }
         }
         let seed = std::fs::read_to_string(&path)
             .with_context(|| format!("reading {}", path.display()))?;
@@ -388,9 +443,9 @@ impl SecretBackend for KeychainBackend {
 fn generate_seed() -> String {
     use rand::RngCore;
     let mut rng = rand::thread_rng();
-    let mut buf = [0u8; 32];
-    rng.fill_bytes(&mut buf);
-    BASE64.encode(buf)
+    let mut buf = Zeroizing::new([0u8; 32]);
+    rng.fill_bytes(&mut buf[..]);
+    BASE64.encode(&buf[..])
 }
 
 fn atomic_write_file(path: &Path, content: &[u8]) -> anyhow::Result<()> {
@@ -734,7 +789,7 @@ impl SecretBackend for FileSeedBackend {
 #[derive(Clone)]
 pub struct SecretStore {
     backend: Arc<dyn SecretBackend>,
-    master_keys_cache: Arc<OnceLock<Vec<[u8; 32]>>>,
+    master_keys_cache: Arc<OnceLock<Zeroizing<Vec<[u8; 32]>>>>,
 }
 
 impl Default for SecretStore {
@@ -831,13 +886,16 @@ impl SecretStore {
         }
     }
 
-    fn master_keys(&self) -> anyhow::Result<Vec<[u8; 32]>> {
+    fn master_keys(&self) -> anyhow::Result<Zeroizing<Vec<[u8; 32]>>> {
         if let Some(keys) = self.master_keys_cache.get() {
             return Ok(keys.clone());
         }
         let seeds = self.backend.seed_candidates()?;
-        let mut keys: Vec<[u8; 32]> = Vec::with_capacity(seeds.len());
+        let mut keys = Zeroizing::new(Vec::with_capacity(seeds.len()));
         for seed in seeds {
+            // The seed is an input to the KDF, not a stored secret, but it can
+            // still reconstruct every key; scrub it as soon as the key exists.
+            let seed = Zeroizing::new(seed);
             let key = derive_master_key(&seed)?;
             if !keys.contains(&key) {
                 keys.push(key);
@@ -853,16 +911,19 @@ impl SecretStore {
             .ok_or_else(|| anyhow!("master keys not cached"))
     }
 
-    fn master_key(&self) -> anyhow::Result<[u8; 32]> {
-        self.master_keys()?
-            .into_iter()
-            .next()
-            .ok_or_else(|| anyhow!("the secret backend returned no master seed"))
+    fn master_key(&self) -> anyhow::Result<Zeroizing<[u8; 32]>> {
+        let keys = self.master_keys()?;
+        let key = keys
+            .first()
+            .copied()
+            .ok_or_else(|| anyhow!("the secret backend returned no master seed"))?;
+        Ok(Zeroizing::new(key))
     }
 
     pub async fn put(&self, purpose: &str, name: &str, value: &[u8]) -> anyhow::Result<()> {
         let store = self.clone();
-        let (purpose, name, value) = (purpose.to_string(), name.to_string(), value.to_vec());
+        let (purpose, name) = (purpose.to_string(), name.to_string());
+        let value = Zeroizing::new(value.to_vec());
         offload!(move || {
             let slot = keyring_key(&purpose, &name);
             let master = store.master_key()?;
@@ -938,10 +999,14 @@ impl SecretStore {
     /// SQLite connection is currently opened without a passphrase, so staging
     /// it does NOT encrypt the database at rest. Do not report the DB as
     /// encrypted on the strength of this key alone.
-    pub async fn ensure_db_key(&self) -> anyhow::Result<[u8; 32]> {
+    ///
+    /// The key is returned inside `Zeroizing` so the caller's copy is scrubbed
+    /// when it goes out of scope instead of being left in a plain array.
+    pub async fn ensure_db_key(&self) -> anyhow::Result<Zeroizing<[u8; 32]>> {
         if let Ok(plain) = self.get(DB_KEY_PURPOSE, "master").await {
+            let plain = Zeroizing::new(plain);
             if plain.len() == 32 {
-                let mut key = [0u8; 32];
+                let mut key = Zeroizing::new([0u8; 32]);
                 key.copy_from_slice(&plain);
                 return Ok(key);
             }
@@ -949,15 +1014,15 @@ impl SecretStore {
         let bytes = {
             use rand::RngCore;
             let mut rng = rand::thread_rng();
-            let mut bytes = [0u8; 32];
-            rng.fill_bytes(&mut bytes);
+            let mut bytes = Zeroizing::new([0u8; 32]);
+            rng.fill_bytes(&mut bytes[..]);
             bytes
         };
-        self.put(DB_KEY_PURPOSE, "master", &bytes).await?;
+        self.put(DB_KEY_PURPOSE, "master", &bytes[..]).await?;
         Ok(bytes)
     }
 
-    pub async fn db_master_key(&self) -> anyhow::Result<[u8; 32]> {
+    pub async fn db_master_key(&self) -> anyhow::Result<Zeroizing<[u8; 32]>> {
         self.ensure_db_key().await
     }
 
@@ -986,17 +1051,6 @@ struct SealedPayload {
     p: String,
     n: String,
     c: String,
-}
-
-fn derive_master_key(seed: &str) -> anyhow::Result<[u8; 32]> {
-    let salt = SaltString::from_b64(&BASE64.encode(format!("{}|master", SERVICE)))
-        .map_err(|e| anyhow!("salt: {}", e))?;
-    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::default());
-    let mut out = [0u8; 32];
-    argon
-        .hash_password_into(seed.as_bytes(), salt.as_str().as_bytes(), &mut out)
-        .map_err(|e| anyhow!("argon2: {}", e))?;
-    Ok(out)
 }
 
 /// Test hook: a fixed seed so the crypto tests never touch the OS Keychain
@@ -1174,7 +1228,7 @@ mod tests {
         assert_eq!(value2, "sk-test-12345");
 
         let db_key2 = store2.db_master_key().await.expect("read db key");
-        assert_eq!(db_key, db_key2);
+        assert_eq!(*db_key, *db_key2);
 
         // Delete secret
         store2
@@ -1206,14 +1260,14 @@ mod tests {
             if self.fail {
                 anyhow::bail!("keychain is locked");
             }
-            Ok(self.seed.lock().unwrap().clone())
+            Ok(self.seed.lock().expect("test seed mutex poisoned").clone())
         }
 
         fn store_master_seed(&self, seed: &str) -> anyhow::Result<()> {
             if self.fail {
                 anyhow::bail!("keychain is locked");
             }
-            *self.seed.lock().unwrap() = Some(seed.to_string());
+            *self.seed.lock().expect("test seed mutex poisoned") = Some(seed.to_string());
             Ok(())
         }
 
@@ -1524,6 +1578,30 @@ mod tests {
                 .trim(),
             "stale-file-seed"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_seed_backup_expires_after_ttl() {
+        assert!(!backup_is_expired(0));
+        assert!(!backup_is_expired(SEED_BACKUP_TTL_SECS));
+        assert!(backup_is_expired(SEED_BACKUP_TTL_SECS + 1));
+        assert!(backup_is_expired(u64::MAX / 2));
+    }
+
+    #[test]
+    fn a_fresh_stale_seed_backup_is_kept() {
+        let dir =
+            std::env::temp_dir().join(format!("mixd_test_backup_ttl_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let backend = FileBackend::new(&dir);
+        backend.backup_seed("stale-seed");
+        // Fresh file: mtime is now, so it must be kept.
+        assert_eq!(
+            backend.backup_seed_value().expect("read backup").as_deref(),
+            Some("stale-seed")
+        );
+        assert!(dir.join(MASTER_SEED_BACKUP).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

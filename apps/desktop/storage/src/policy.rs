@@ -5,9 +5,11 @@
 //! the database — the DB rows written by "Always Allow" / Settings always win
 //! (see `docs/policy-spec.md` §2.1).
 //!
-//! All failures are fail-closed to [`PolicyFile::default`]: a missing,
-//! unreadable or invalid file parses as "ask everything" plus a warning, so a
-//! typo can never silently allow a destructive Tool.
+//! A file that exists but is unreadable or invalid is fail-closed to
+//! [`PolicyFile::fail_closed`] — an explicit `ask` default that the run engine
+//! honours even when the tool's own decision is `Allow`. A *missing* file is
+//! not loaded at all: ordinary tools keep their permissive defaults instead of
+//! prompting on every call.
 //!
 //! The app can wire the A5 checks in after `Storage::open` with
 //! [`verify_on_startup`], which loads the file, applies its retention window
@@ -72,8 +74,11 @@ pub struct PolicyRule {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct DefaultsSection {
+    /// `None` when the file does not explicitly set `[defaults] decision`.
+    /// The schema default (`ask`) must not silently override the tool's own
+    /// `decision_for` for a file that only declares a few rules.
     #[serde(default)]
-    decision: PolicyDecision,
+    decision: Option<PolicyDecision>,
     #[serde(default = "default_true")]
     audit_enabled: bool,
 }
@@ -144,6 +149,10 @@ struct RawPolicyFile {
 pub struct PolicyFile {
     pub version: u32,
     pub default_decision: PolicyDecision,
+    /// True only when the file explicitly declared `[defaults] decision`.
+    /// When false, `default_decision` is just the schema fallback and must not
+    /// override the tool's own per-call decision.
+    pub default_decision_explicit: bool,
     pub audit_enabled: bool,
     pub rules: Vec<PolicyRule>,
     pub verify_on_startup: bool,
@@ -156,12 +165,31 @@ pub struct PolicyFile {
     pub org_signature: Option<String>,
 }
 
+impl PolicyFile {
+    /// A policy file that exists but could not be read or parsed.
+    ///
+    /// Unlike the schema fallback, the `ask` default here is *explicit*: the
+    /// run engine must not fall through to a tool's permissive decision when
+    /// a deployed file turned out to be broken.
+    pub fn fail_closed() -> Self {
+        Self {
+            default_decision: PolicyDecision::Ask,
+            default_decision_explicit: true,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for PolicyFile {
-    /// Fail-closed default: ask everything, audit on.
+    /// Schema fallback: ask, audit on. Only used when parsing a file that does
+    /// not declare `[defaults] decision`, or as a base for [`Self::fail_closed`].
+    /// Callers that have a tool decision should prefer it unless the file
+    /// explicitly declared a default.
     fn default() -> Self {
         Self {
             version: POLICY_VERSION,
             default_decision: PolicyDecision::Ask,
+            default_decision_explicit: false,
             audit_enabled: true,
             rules: Vec::new(),
             verify_on_startup: false,
@@ -262,7 +290,8 @@ impl PolicyFile {
         }
         Ok(Self {
             version: raw.version,
-            default_decision: raw.defaults.decision,
+            default_decision_explicit: raw.defaults.decision.is_some(),
+            default_decision: raw.defaults.decision.unwrap_or_default(),
             audit_enabled: raw.defaults.audit_enabled,
             rules: raw.rules,
             verify_on_startup: raw.audit.verify_on_startup,
@@ -318,15 +347,15 @@ pub fn load_policy_file(path: &Path) -> PolicyFile {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) => {
-            tracing::debug!(path = %path.display(), %e, "no policy file; using fail-closed defaults");
-            return PolicyFile::default();
+            tracing::warn!(path = %path.display(), %e, "unreadable policy file; asking for every tool");
+            return PolicyFile::fail_closed();
         }
     };
     match parse_policy_toml(&text) {
         Ok(f) => f,
         Err(e) => {
-            tracing::warn!(path = %path.display(), %e, "invalid policy file; using fail-closed defaults");
-            PolicyFile::default()
+            tracing::warn!(path = %path.display(), %e, "invalid policy file; asking for every tool");
+            PolicyFile::fail_closed()
         }
     }
 }
@@ -340,17 +369,38 @@ pub fn decide_from_file<'a>(
     tool: &str,
     pattern_target: Option<&str>,
 ) -> Option<&'a PolicyRule> {
+    decide_from_file_any(
+        file,
+        tool,
+        pattern_target.into_iter().collect::<Vec<_>>().as_slice(),
+    )
+}
+
+/// [`decide_from_file`] for calls that touch more than one target (batch edits).
+///
+/// `deny`/`ask` rules match *any* target, so a later file in a batch cannot
+/// slip past a rule that names an earlier one. An `allow` rule must match *all*
+/// targets: approving one file must not silently approve unrelated files added
+/// to a later batch. A pattern that cannot be parsed never matches.
+pub fn decide_from_file_any<'a>(
+    file: &'a PolicyFile,
+    tool: &str,
+    pattern_targets: &[&str],
+) -> Option<&'a PolicyRule> {
     file.rules.iter().find(|rule| {
         if rule.tool != "*" && rule.tool != tool {
             return false;
         }
-        match (&rule.pattern, pattern_target) {
-            (None, _) => true,
-            // A pattern that cannot be parsed does not match (fail closed),
-            // matching the executor's `permission_rules` behaviour instead of
-            // the old substring fallback that silently widened the rule.
-            (Some(pattern), Some(target)) => glob_matches(pattern, target).unwrap_or(false),
-            (Some(_), None) => false,
+        match &rule.pattern {
+            None => true,
+            Some(pattern) => {
+                let matches = |target: &&str| glob_matches(pattern, target).unwrap_or(false);
+                if rule.decision == PolicyDecision::Allow {
+                    !pattern_targets.is_empty() && pattern_targets.iter().all(matches)
+                } else {
+                    pattern_targets.iter().any(matches)
+                }
+            }
         }
     })
 }
@@ -364,8 +414,10 @@ pub fn policy_path(data_dir: &Path) -> PathBuf {
 ///
 /// Call this only after no DB `permission_rules` row matched: durable DB rules
 /// always win over the file (see `docs/policy-spec.md` §2.1). Returns the first
-/// matching rule's decision, or the file's fail-closed default (`Ask` when the
-/// file is missing or invalid).
+/// matching rule's decision, or the file's explicit `[defaults] decision`
+/// (schema fallback `Ask`). The executor uses [`decide_from_file_any`] directly
+/// so that a file with no explicit default falls back to the tool's own
+/// per-call decision instead of forcing `Ask`.
 pub fn evaluate_tool_policy(
     policy: &PolicyFile,
     tool: &str,
@@ -483,6 +535,23 @@ ttl_secs = 86400
     }
 
     #[test]
+    fn allow_rules_must_cover_every_target_of_a_batch() {
+        let (path, dir) = temp_policy(
+            "version = 1\n[[rules]]\ntool = \"edit\"\ndecision = \"allow\"\npattern = \"src/*\"\n",
+        );
+        let file = load_policy_file(&path);
+        assert_eq!(
+            decide_from_file_any(&file, "edit", &["src/main.rs"]).map(|r| r.decision.clone()),
+            Some(PolicyDecision::Allow)
+        );
+        assert!(
+            decide_from_file_any(&file, "edit", &["src/main.rs", "README.md"]).is_none(),
+            "an allow rule for one file must not cover an unrelated batch target"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn bad_version_and_bad_pattern_rejected() {
         assert!(parse_policy_toml("version = 99").is_err());
         let bad = "version = 1\n[[rules]]\ntool = \"x\"\ndecision = \"allow\"\npattern = \"[\"";
@@ -569,6 +638,10 @@ ttl_secs = 86400
         assert_eq!(
             evaluate_tool_policy(&file, "terminal", None),
             PolicyDecision::Ask
+        );
+        assert!(
+            file.default_decision_explicit,
+            "a broken file must carry an explicit ask, not the schema fallback"
         );
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.8"
+version = "0.5.9"
 edition = "2021"
 rust-version = "1.91"
 authors = ["MIX-agent contributors"]
@@ -45,6 +45,14 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "json", "chrono", "uuid"] }
 rand = "0.8"
 base64 = "0.22"
+# Unified repeated transitive deps (single version line each; member crates use
+# `workspace = true`). Versions are the ones already pinned across the members,
+# so this is a no-op for the lockfile — it only stops future version drift.
+futures-util = "0.3"
+async-stream = "0.3"
+url = "2.5"
+regex = "1.10"
+glob = "0.3"
 # `dirs` 6 (unified; was a mix of `dirs 5`): same data_dir/config_dir API used
 # in app/src/lib.rs and storage migrations. `directories` was considered but
 # would rename every call site for no benefit.
@@ -57,6 +65,19 @@ mixd-tools = { path = "tools" }
 mixd-browser = { path = "browser" }
 mixd-mcp = { path = "mcp" }
 mixd-storage = { path = "storage" }
+
+# New-code lint policy. Member crates opt in with `[lints] workspace = true`;
+# crates that still carry legacy `unwrap()` call sites stay opted out until
+# they are cleaned up, so this table documents the direction without breaking
+# the build. Test modules stay exempt via crate-level
+# `#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]` when a
+# crate opts in.
+[workspace.lints.clippy]
+# Poisoned-mutex and malformed-input panics are the historical crash class
+# here (see storage/src/secrets.rs): new production code must not add
+# `unwrap()`; `expect()` with a message keeps the failure site greppable.
+unwrap_used = "deny"
+expect_used = "warn"
 
 # 既定の debug = true は完全 debuginfo を生成し、1つの .o が約800KB に達して
 # target/ が数十GB に膨張する。line-tables-only は行番号を残すため anyhow/thiserror

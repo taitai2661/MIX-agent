@@ -43,6 +43,10 @@ import { gitStatusLabel, gitStatusLetter, gitStatusTone } from "@/lib/git";
 
 type Scope = "unstaged" | "staged";
 
+/** Rendering every file in a large diff froze the panel; the rest is reported
+ *  with an explicit omission count instead of silently disappearing. */
+const MAX_DIFF_BLOCKS = 50;
+
 /** Which side of git's XY pair belongs to the selected list. Older backend
  *  builds only sent the trimmed two-letter status, so fall back to that. */
 export function entryMatchesScope(
@@ -57,7 +61,7 @@ export function entryMatchesScope(
 }
 
 /** Render a `git diff` payload: split into per-file blocks for headers. */
-const GitDiffBody = memo(function GitDiffBody({
+export const GitDiffBody = memo(function GitDiffBody({
   unified,
   root,
   scope,
@@ -66,13 +70,11 @@ const GitDiffBody = memo(function GitDiffBody({
   root?: string | null;
   scope?: Scope;
 }) {
-  const blocks = useMemo(() => {
+  const { blocks, omitted } = useMemo(() => {
     const seen = new Map<string, number>();
-    return unified
-      .split(/^diff --git /m)
-      .filter((b) => b.trim())
-      .slice(0, 50)
-      .map((block) => {
+    const all = unified.split(/^diff --git /m).filter((b) => b.trim());
+    return {
+      blocks: all.slice(0, MAX_DIFF_BLOCKS).map((block) => {
         // `GitDiffBlock` keeps local state (split view, expansion). An index
         // key moved that state to another file whenever a file was added or
         // removed above it. Derive the key from the diff header instead.
@@ -81,13 +83,20 @@ const GitDiffBody = memo(function GitDiffBody({
         const occurrence = (seen.get(path) ?? 0) + 1;
         seen.set(path, occurrence);
         return { key: occurrence > 1 ? `${path}#${occurrence}` : path, block };
-      });
+      }),
+      omitted: Math.max(0, all.length - MAX_DIFF_BLOCKS),
+    };
   }, [unified]);
   if (!unified.trim()) {
     return <EmptyState title={t("差分はありません")} />;
   }
   return (
     <div className="flex flex-col gap-2.5">
+      {omitted > 0 && (
+        <p className="m-0 text-xs text-faint">
+          {tf("{count}件を省略しました", { count: omitted })}
+        </p>
+      )}
       {blocks.map(({ key, block }) => (
         <GitDiffBlock key={key} block={block} root={root} scope={scope} />
       ))}

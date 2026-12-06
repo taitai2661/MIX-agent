@@ -90,10 +90,13 @@ impl RunEngine {
 
         // Permission gate: a stored rule may allow, deny, or prompt.
         //
-        // The fallback is per-*call*, not per tool: `files` is one tool but its
-        // read and write actions warrant different answers, and an unknown tool
-        // is always treated as sensitive rather than optimistically allowed.
+        // The fallback is per-*call*, not per tool: `files.read` and
+        // `files.delete` can get different answers, and an unknown tool is
+        // always treated as sensitive rather than optimistically allowed.
+        // Multiple targets (batch edits) are supplied so pattern rules cannot
+        // be bypassed by listing a denied file later in the batch.
         let pattern_target = registry.pattern_target_for(&tool_name, &arguments);
+        let pattern_targets = registry.pattern_targets_for(&tool_name, &arguments);
         let default_decision = match registry.get(&tool_name) {
             Some(tool) => tool.decision_for(&arguments),
             None => mixd_tools::permission::PermissionDecision::Ask,
@@ -101,6 +104,7 @@ impl RunEngine {
         let permission_ctx = mixd_tools::execute::PermissionContext {
             workspace_id: Some(request.workspace_id),
             pattern_target: pattern_target.as_deref(),
+            pattern_targets: pattern_targets.clone(),
         };
         // A stored rule still wins, so a user can lock a read-only tool down or
         // silence a prompt for a mutating one. Scope and pattern now participate
@@ -111,6 +115,12 @@ impl RunEngine {
             .executor
             .resolve_permission(&tool_name, &permission_ctx, default_decision)
             .await;
+        // A tool-level `Deny` is a hard floor. Stored rules and policy files are
+        // user configuration: they may tighten a call, but must never re-enable
+        // one the tool itself refuses (credential paths in `files`/`edit`).
+        if default_decision == mixd_tools::permission::PermissionDecision::Deny {
+            decision = mixd_tools::permission::PermissionDecision::Deny;
+        }
         if decision == mixd_tools::permission::PermissionDecision::Deny {
             return self
                 .deny_tool(run_id, record, "permission denied by rule")
@@ -157,6 +167,7 @@ impl RunEngine {
                     display_arguments.clone(),
                     Some(request.workspace_id),
                     pattern_target.clone(),
+                    pattern_targets,
                     risk.clone(),
                 )
                 .await;
@@ -292,6 +303,16 @@ impl RunEngine {
                 }
                 result
             });
+
+        // A `skill` call is what activates (or resets) the `allowed-tools`
+        // allowlist. If it errored or reported a failure, no skill was actually
+        // loaded, so drop any grant from an earlier call — including the error
+        // path where the tool returned `Err` rather than a ToolResult. The
+        // registry's own reset covers the successful no-name/unknown-name
+        // cases; this is the engine-side defence in depth.
+        if tool_name == "skill" && !outcome.as_ref().is_ok_and(|result| result.ok) {
+            registry.clear_skill(run_id);
+        }
 
         if tool_name == "ask_user" {
             if let Ok(result) = &outcome {

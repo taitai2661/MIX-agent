@@ -135,6 +135,7 @@ pub(crate) fn build_registry(
         }))
         .with_knowledge(Arc::new(CoreKnowledgeDispatch {
             storage: storage.clone(),
+            embeddings: embeddings.clone(),
         }));
     // The native child WebView is always available in the GUI. The headless
     // CLI has no window, so it omits the browser Tool rather than advertising
@@ -397,14 +398,35 @@ pub async fn build_app_state(
             let Some(source) = embeddings.resolve().await else {
                 return;
             };
-            match mixd_core::memory::MemoryService::backfill_embeddings(&storage, &source).await {
-                Ok(0) => {}
-                Ok(written) => tracing::info!(written, "memory embeddings backfilled"),
-                Err(err) => tracing::warn!(
-                    %err,
-                    "memory embedding backfill failed; the remaining rows rank lexically"
-                ),
-            }
+            // Memory and Knowledge share the resolver and the background
+            // embedding semaphore, but not a queue: running them concurrently
+            // keeps a large Memory store from delaying semantic Knowledge
+            // search for the whole backfill. The semaphore bounds the provider
+            // calls either way.
+            let memory = async {
+                match mixd_core::memory::MemoryService::backfill_embeddings(&storage, &source).await
+                {
+                    Ok(0) => {}
+                    Ok(written) => tracing::info!(written, "memory embeddings backfilled"),
+                    Err(err) => tracing::warn!(
+                        %err,
+                        "memory embedding backfill failed; the remaining rows rank lexically"
+                    ),
+                }
+            };
+            let knowledge = async {
+                match mixd_core::knowledge::KnowledgeService::backfill_embeddings(&storage, &source)
+                    .await
+                {
+                    Ok(0) => {}
+                    Ok(written) => tracing::info!(written, "knowledge embeddings backfilled"),
+                    Err(err) => tracing::warn!(
+                        %err,
+                        "knowledge embedding backfill failed; the remaining chunks rank lexically"
+                    ),
+                }
+            };
+            tokio::join!(memory, knowledge);
         });
     }
     let local_runtime =

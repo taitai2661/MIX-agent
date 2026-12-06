@@ -36,6 +36,7 @@ import { api, type Row } from "@/app/api";
 import { t } from "@/app/i18n";
 import { ja } from "@/app/strings";
 import { ConfirmModal, PromptModal } from "@/components/modal";
+import { Kbd, StatusDot } from "@/components/primitives";
 import { Logo } from "@/components/shared";
 import { ThemeController } from "@/components/theme";
 import { useToast } from "@/components/toast";
@@ -206,11 +207,15 @@ export function AppSidebar(props: AppSidebarProps) {
         setOpenConversationMenu(null);
       }
     };
+    // Single-key shortcuts belong to the open menu only. A document-level
+    // listener also fired while a rename/delete dialog had focus, acting on a
+    // conversation the user was no longer looking at.
+    const menu = conversationMenuRef.current;
     document.addEventListener("click", close);
-    document.addEventListener("keydown", keydown);
+    menu?.addEventListener("keydown", keydown);
     return () => {
       document.removeEventListener("click", close);
-      document.removeEventListener("keydown", keydown);
+      menu?.removeEventListener("keydown", keydown);
     };
   }, [openConversationMenu, rows, updateConversation]);
 
@@ -321,7 +326,7 @@ export function AppSidebar(props: AppSidebarProps) {
             setOpenConversationMenu(menuOpen ? null : conversation.id);
           }}
         >
-          <MoreVertical size={17} />
+          <MoreVertical size={15} />
         </button>
         {menuOpen && (
           <div
@@ -361,29 +366,31 @@ export function AppSidebar(props: AppSidebarProps) {
           >
             <button
               role="menuitem"
+              aria-keyshortcuts="P"
               onClick={() =>
                 updateConversation(conversation.id, {
                   pinned: !conversation.data.pinned,
                 })
               }
             >
-              <Pin size={17} />
+              <Pin size={15} />
               {t(conversation.data.pinned ? "ピン留めを外す" : "ピン留め")}
-              <kbd>P</kbd>
+              <Kbd>P</Kbd>
             </button>
             <button
               role="menuitem"
+              aria-keyshortcuts="R"
               onClick={() => {
                 setRenameTarget(conversation);
                 setOpenConversationMenu(null);
               }}
             >
-              <Pencil size={17} />
+              <Pencil size={15} />
               {t("名前を変更")}
-              <kbd>R</kbd>
+              <Kbd>R</Kbd>
             </button>
             <div className="conversation-sidebar-menu-group">
-              <Folder size={17} />
+              <Folder size={15} />
               <span>{t("グループに移動")}</span>
               <select
                 aria-label={t("グループに移動")}
@@ -408,20 +415,21 @@ export function AppSidebar(props: AppSidebarProps) {
                 updateConversation(conversation.id, { archived: true })
               }
             >
-              <Archive size={17} />
+              <Archive size={15} />
               {t("アーカイブ")}
             </button>
             <button
               className="danger"
               role="menuitem"
+              aria-keyshortcuts="D"
               onClick={() => {
                 setTrashTarget(conversation);
                 setOpenConversationMenu(null);
               }}
             >
-              <Trash2 size={17} />
+              <Trash2 size={15} />
               {t("削除")}
-              <kbd>D</kbd>
+              <Kbd>D</Kbd>
             </button>
           </div>
         )}
@@ -516,7 +524,7 @@ export function AppSidebar(props: AppSidebarProps) {
               aria-label={t("サイドバーを折りたたむ")}
               title={t("サイドバーを折りたたむ")}
             >
-              <PanelLeftClose size={18} />
+              <PanelLeftClose size={15} />
             </button>
             <button
               className="icon mobile"
@@ -524,7 +532,7 @@ export function AppSidebar(props: AppSidebarProps) {
               onClick={() => onOpenChange(false)}
               aria-label={t("閉じる")}
             >
-              <X size={18} />
+              <X size={15} />
             </button>
           </div>
         </div>
@@ -538,7 +546,7 @@ export function AppSidebar(props: AppSidebarProps) {
               aria-label={t(ja.chat)}
               data-tooltip={t(ja.chat)}
             >
-              <MessageSquare size={18} />
+              <MessageSquare size={15} />
               {t(ja.chat)}
             </NavLink>
             <button
@@ -547,7 +555,7 @@ export function AppSidebar(props: AppSidebarProps) {
               aria-label={t(ja.newChat)}
               data-tooltip={t(ja.newChat)}
             >
-              <Plus size={17} />
+              <Plus size={15} />
             </button>
           </div>
           <NavLink
@@ -556,7 +564,7 @@ export function AppSidebar(props: AppSidebarProps) {
             aria-label={t(ja.agents)}
             data-tooltip={t(ja.agents)}
           >
-            <Bot size={18} />
+            <Bot size={15} />
             {t(ja.agents)}
           </NavLink>
           <NavLink
@@ -565,7 +573,7 @@ export function AppSidebar(props: AppSidebarProps) {
             aria-label={t("プロジェクト")}
             data-tooltip={t("プロジェクト")}
           >
-            <Folder size={18} />
+            <Folder size={15} />
             {t("プロジェクト")}
           </NavLink>
           <NavLink
@@ -574,7 +582,7 @@ export function AppSidebar(props: AppSidebarProps) {
             aria-label={t(ja.skills)}
             data-tooltip={t(ja.skills)}
           >
-            <BookOpen size={18} />
+            <BookOpen size={15} />
             {t(ja.skills)}
           </NavLink>
           <NavLink
@@ -583,7 +591,7 @@ export function AppSidebar(props: AppSidebarProps) {
             aria-label={t("定期実行")}
             data-tooltip={t("定期実行")}
           >
-            <Clock3 size={18} />
+            <Clock3 size={15} />
             {t("定期実行")}
           </NavLink>
         </nav>
@@ -691,8 +699,8 @@ export function AppSidebar(props: AppSidebarProps) {
         </div>
         <div className="sidebar-bottom">
           <div className="local-badge">
-            <span />
-            SELF-HOSTED
+            <StatusDot tone="live" />
+            {t("セルフホスト")}
             <span className="version">v{__APP_VERSION__}</span>
           </div>
           <NavLink
@@ -701,7 +709,7 @@ export function AppSidebar(props: AppSidebarProps) {
             aria-label={t(ja.settings)}
             data-tooltip={t(ja.settings)}
           >
-            <Settings2 size={18} />
+            <Settings2 size={15} />
             {t(ja.settings)}
           </NavLink>
           <div className="profile">

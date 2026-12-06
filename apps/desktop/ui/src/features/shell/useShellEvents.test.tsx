@@ -51,4 +51,20 @@ describe("global Escape handling", () => {
     });
     expect(useUi.getState().rightPanel).toBe("none");
   });
+
+  it("closes the right panel even while its own overlay dialog is painted", () => {
+    renderHook(() => useAppShortcuts());
+    useUi.setState({ rightPanel: "changes" });
+    const panel = document.createElement("div");
+    panel.dataset.testOverlay = "";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("data-state", "open");
+    panel.setAttribute("data-side-panel", "right");
+    document.body.append(panel);
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    expect(useUi.getState().rightPanel).toBe("none");
+  });
 });

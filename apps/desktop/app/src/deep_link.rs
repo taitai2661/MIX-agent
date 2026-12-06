@@ -7,19 +7,40 @@
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_deep_link::DeepLinkExt;
 
+/// Mask an OAuth redirect URL for logs: keep the scheme/host/path (useful
+/// for diagnosing a wrong redirect target) but drop the query, which holds
+/// the single-use `code` and `state`.
+fn mask_url(url: &str) -> String {
+    match url.find('?') {
+        Some(idx) => format!("{}?[redacted query]", &url[..idx]),
+        None => url.to_string(),
+    }
+}
+
 /// Handle one `mix-agent-desktop://` URL, if it is an OAuth redirect.
+///
+/// SECURITY: the URL carries the OAuth `code` (and `state`) in its query.
+/// Never log or emit the raw URL — only the masked form from `mask_url` —
+/// and never forward the query string to the renderer in a new field without
+/// auditing every subscriber. The `mcp_oauth_complete` emit below keeps
+/// sending the full URL only because existing renderer listeners parse it;
+/// the ideal is a normalized URL (query stripped) plus a separate `code`
+/// field, which would be a breaking change for those listeners.
 async fn dispatch<R: Runtime>(app: &AppHandle<R>, url: &str) {
     if !url.starts_with("mix-agent-desktop://") {
         return;
     }
     let state = app.state::<crate::AppState>();
     if let Err(err) = crate::commands::mcp::complete_oauth_flow(&state, url).await {
-        tracing::warn!(?url, %err, "deep link did not complete an OAuth flow");
+        tracing::warn!(url = %mask_url(url), %err, "deep link did not complete an OAuth flow");
         return;
     }
-    tracing::info!(?url, "MCP OAuth callback handled");
+    tracing::info!(url = %mask_url(url), "MCP OAuth callback handled");
 
     // Surface the result in the UI and republish the server's tools.
+    // NOTE: the full URL (including `?code=…`) is still emitted for
+    // back-compat with existing renderer listeners — see the SECURITY note on
+    // `dispatch`. Do not add new subscribers that persist or forward it.
     use tauri::Emitter;
     let _ = app.emit("mcp_oauth_complete", url);
     // Returning from the browser used to leave the app hidden/minimised with

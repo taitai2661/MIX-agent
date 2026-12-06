@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,3 +72,19 @@ async def handler():
 """
     function = ast.parse(source).body[0]
     assert check_async_db.await_targets(function) == {"provider_call", "other_call"}
+
+
+def test_check_async_db_imports_without_scripts_dir_on_syspath(monkeypatch):
+    """Regression: importlib loading used to die with ModuleNotFoundError.
+
+    `scripts/` is normally sys.path[0] when the gate runs directly, but pytest
+    loads the module from tests/ and does not add scripts/ for us.
+    """
+    saved = sys.modules.pop("_contract", None)
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != str(ROOT / "scripts")])
+    try:
+        module = load_script("check-async-db")
+        assert module.ROOT == ROOT
+    finally:
+        if saved is not None:
+            sys.modules["_contract"] = saved

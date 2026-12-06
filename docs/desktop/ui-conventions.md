@@ -1,10 +1,53 @@
-# UI conventions (統一基準)
+# UI conventions (共通基準)
 
-The design tokens live in `ui/src/styles/tokens.css`; the shared primitives live in
-`ui/src/components/{layout,common,shared}.tsx` and `ui/src/components/ui/*`.
-This document is the single source of truth for the *choices* those primitives encode.
-When a pane needs one of these roles, it must use the listed primitive or class — never
-retype the markup.
+This document is the single source of truth for the visual *choices* shared by
+both editions of MIX agent. When a pane needs one of these roles, it must use
+the listed primitive or class — never retype the markup.
+
+| Edition | Token file | Primitives | Guard |
+| --- | --- | --- | --- |
+| Desktop | `apps/desktop/ui/src/styles/tokens.css` | `components/ui/*`, `components/{layout,common,shared}.tsx` | `lib/designTokens.test.ts` |
+| Web | `apps/web/src/style.css` (canonical `:root` at the top) | `components/{button,primitives,shared,modal}.tsx` | `src/designTokens.test.ts` |
+| Both | — | — | `apps/desktop/ui/src/lib/sharedTokens.test.ts` |
+
+The two editions keep separate token files because their pnpm workspaces and
+CI builds are deliberately independent. `sharedTokens.test.ts` is the contract
+between them: changing a palette role, type step, radius, shadow, default
+accent, sidebar width or a shared English translation fails until both files
+change together.
+
+## Shared decisions
+
+- **Palette.** Tinted warm neutrals on surfaces, one accent for focus /
+  selection / primary actions, semantic colours only for meaning. Light bg
+  `#f7f6f4`, fg `#232529`, accent `#3b6ef0`; dark bg `#141518`, fg `#e7e8ea`,
+  accent `#6f96ff`. Values live in the token files, not here — the test above
+  keeps them identical.
+- **Accent picker.** Both editions offer the same seven swatches and default
+  to blue. The palettes are mirrored in `lib/accent.ts` (desktop) and
+  `components/accent.tsx` (web); changing one must change the other.
+- **Type.** 12px is the floor for Japanese text (`text-2xs` / `--text-2xs`);
+  10px is reserved for numeric counters and single-letter avatars. No negative
+  tracking on small text.
+- **Radius.** 7 / 10 / 13 / 17 / 22 / 28, role-based; never a bare `rounded`.
+- **Motion.** One easing curve `cubic-bezier(0.22, 1, 0.36, 1)` and three
+  durations: 140ms feedback, 180ms enter, 220ms panel. Hover changes colour or
+  surface only — no lift, no glow, no looping motion. One short entrance on
+  load, not a stagger on every card.
+- **Shell rhythm.** Both shells open with a 256px sidebar. Desktop is a fixed
+  three-pane workbench with a 40px titlebar; the web edition keeps the same
+  token rhythm inside a responsive, scrollable page.
+- **Signature.** `StatusDot` (live / warning / danger / idle) and `Kbd` are the
+  two recurring details. The live dot means a run or a self-hosted instance is
+  active; a keycap means a keyboard shortcut. Neither is decorative.
+- **Copy.** Japanese keys are canonical; shared English text lives in
+  `packages/i18n/en.shared.json` and is generated into each edition by
+  `scripts/sync-i18n.py`. Edition-specific labels stay in
+  `apps/desktop/ui/src/lib/i18n/en.ts` and `apps/web/src/app/i18n.ts`.
+  No hardcoded UI labels, no exclamation marks, no trailing periods on labels.
+- **Shared greeting logic.** `packages/greeting-core` is the canonical source
+  for the calendar and translator; `scripts/sync-greeting.py` writes the
+  copies into both editions. Edit the package, not the generated files.
 
 ## Icon scale
 
@@ -67,6 +110,9 @@ Hero display sizes come from `text-display-sm` / `text-display`; do not write
   Translucent `border-line/…` is banned; `border-line-strong` is the only emphasis.
 * Panel headers are `PanelHeader` (h-titlebar, `px-3`, close `X` 14). No padding or
   `titleClass` overrides.
+* Panel destinations are a single tablist in `PanelTabStrip` below the titlebar;
+  the right panel header carries only full/width/dock/close. Never render a
+  second tab strip inside the panel.
 * A right panel's scroll body is the exported `PANEL_BODY` constant
   (`p-3 gap-3` + `stable-scroll` so content does not shift when a scrollbar appears).
 * Popover/dialog overlay is `bg-scrim` (a token), not a literal `bg-black/…`.
@@ -127,9 +173,31 @@ falls back to the `.markdown-body pre` rule in `tokens.css`.
 * Arbitrary values (`text-[14px]`, `rounded-[20px]`, `min-h-[64px]`) are banned where a
   token exists (`text-base`, `rounded-2xl`, `min-h-16`).
 
+## Web primitive parity
+
+The web edition expresses the same roles with plain CSS classes. Use the
+primitives in `apps/web/src/components/primitives.tsx` instead of retyping
+control chrome:
+
+| Desktop role | Web component / class |
+| --- | --- |
+| `Card` | `Card` / `.card` |
+| `Input`, `Textarea` | `Input`, `Textarea` / `.ui-input`, `.ui-textarea` |
+| `Segmented` | `Segmented` / `.ui-segmented` |
+| `Kbd`, `StatusDot` | `Kbd`, `StatusDot` / `.ui-kbd`, `.status-dot` |
+| `DialogContent` | `ModalFrame` / `.modal-backdrop`, `.modal-panel` |
+| `Button` | `Button` / `.button` with `btn-primary`, `btn-outline`, `btn-ghost` |
+
+The old `.mcp-install-backdrop` / `.mcp-install-panel` selectors remain as
+aliases so the MCP installer keeps its layout, but new dialogs must use the
+canonical modal classes.
+
 ## Enforcement
 
-`src/lib/designTokens.test.ts` scans every `.ts`/`.tsx` file and fails when a
-colour utility names a token that does not exist, a bare `rounded` appears, a
-translucent `border-line/…` is used, or text drops below the 10px floor. Add a
-token instead of working around the test.
+Desktop: `src/lib/designTokens.test.ts` scans every `.ts`/`.tsx` file for unknown
+colour utilities, bare `rounded`, translucent dividers, off-scale icon sizes and
+text below the 10px floor. Web: `src/designTokens.test.ts` checks the same
+choices in `style.css` (12px floor, one easing curve, no `transition: all`, no
+undeclared bare variables). `sharedTokens.test.ts` in the desktop workspace
+checks the contract between the two. Add a token or fix the call site instead of
+working around a test.

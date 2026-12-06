@@ -3,7 +3,7 @@
 //! lifecycle of an explicit vs an automatically formed Memory.
 //!
 //! Everything runs against a temporary SQLite file, so the suite never touches
-//! the network. The contract of record is `desktop/docs/memory-spec.md` §1–§3.
+//! the network. The contract of record is `docs/memory-spec.md` §1–§3.
 
 use chrono::{Duration as ChronoDuration, Utc};
 use mixd_core::memory::{

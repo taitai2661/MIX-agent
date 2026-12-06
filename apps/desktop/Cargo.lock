@@ -3164,7 +3164,7 @@ dependencies = [
 
 [[package]]
 name = "mix-agent-desktop"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3173,6 +3173,7 @@ dependencies = [
  "chrono",
  "dirs 6.0.0",
  "futures",
+ "httparse",
  "ignore",
  "libc",
  "mixd-browser",
@@ -3218,7 +3219,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-browser"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3233,7 +3234,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-core"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3259,7 +3260,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-mcp"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3284,7 +3285,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-providers"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3304,7 +3305,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-storage"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3333,7 +3334,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-tools"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "anyhow",
  "async-trait",

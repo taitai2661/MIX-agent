@@ -4,6 +4,7 @@ from datetime import timedelta
 import httpx
 from mix_agent.api import routes_messages
 from mix_agent.db.models import (
+    AutoDecision,
     AutoReliabilityEvent,
     Conversation,
     Event,
@@ -25,7 +26,12 @@ from mix_agent.providers.adapters import (
 )
 from mix_agent.reliability import classify_failure, reliability, retry_after, speed
 from mix_agent.reliability import record as record_reliability
-from mix_agent.routing import routing_context, routing_profile, select_auto_model
+from mix_agent.routing import (
+    routing_context,
+    routing_profile,
+    select_auto_model,
+    select_summary_model,
+)
 from mix_agent.runs import engine, engine_provider, engine_support
 from sqlalchemy import select
 
@@ -1275,3 +1281,106 @@ def test_auto_priority_setting_persists_and_is_snapshotted(signed, monkeypatch):
         run = db.get(Run, response.json()["run_id"])
         assert run.data["snapshot"]["auto_priority"] == "speed"
         assert run.data["auto_routing"]["priority"] == "speed"
+
+
+def test_auto_decision_is_persisted_without_prompt_text(signed, monkeypatch):
+    model_id = make_model({}, model_id="decision-log")
+    assert (
+        signed.put(
+            "/api/v1/settings",
+            json={"default_model_id": "auto", "auto_model_ids": [model_id], "allowed_domains": []},
+        ).status_code
+        == 200
+    )
+    monkeypatch.setattr(routes_messages, "launch", lambda _: None)
+    conversation = signed.post("/api/v1/conversations", json={}).json()["id"]
+    response = signed.post(
+        f"/api/v1/conversations/{conversation}/messages",
+        json={"model_id": "auto", "content": "secret prompt text", "mode": "chat"},
+        headers={"Idempotency-Key": "decision-log"},
+    )
+    assert response.status_code == 200, response.text
+    with SessionLocal() as db:
+        decision = db.scalar(select(AutoDecision).where(AutoDecision.run_id == response.json()["run_id"]))
+        assert decision is not None
+        assert decision.data["policy_version"] == 2
+        assert decision.data["request_kind"] == "initial"
+        assert decision.data["selected_model_id"] == model_id
+        assert "secret prompt text" not in str(decision.data)
+        assert decision.data["candidate_scores"]
+
+
+def test_summary_route_prefers_a_free_local_model(signed):
+    local = make_model(
+        {"tools": False},
+        model_id="qwen3:8b",
+        provider_data={"kind": "ollama", "base_url": "http://127.0.0.1:11434/v1"},
+    )
+    strong = make_model(
+        {"tools": True},
+        model_id="gpt-4.1",
+        provider_data={"kind": "openai"},
+    )
+    with SessionLocal() as db:
+        owner = db.scalar(select(User.id))
+        selected, details = select_summary_model(
+            db,
+            owner,
+            [local, strong],
+            "summarise the conversation",
+            ["summarise the conversation"],
+            "summary-route",
+        )
+        assert selected is not None
+        assert selected.id == local
+        assert details["request_kind"] == "summary"
+        assert details["cost"]["selected"] == 0.0
+        assert details["reason_codes"]
+
+
+def test_cost_priority_rewards_a_free_local_model(signed):
+    local = make_model(
+        {},
+        model_id="llama3.1:8b",
+        provider_data={"kind": "ollama", "base_url": "http://127.0.0.1:11434/v1"},
+    )
+    cloud = make_model(
+        {},
+        model_id="gpt-4o-mini",
+        provider_data={"kind": "openai"},
+        extra={"pricing_override": {"input": 10.0, "output": 20.0}},
+    )
+    with SessionLocal() as db:
+        owner = db.scalar(select(User.id))
+        selected, details = select_auto_model(
+            db,
+            owner,
+            [local, cloud],
+            "hello",
+            "chat",
+            [],
+            False,
+            ["hello"],
+            10,
+            "local-cost",
+            priority="cost",
+        )
+        assert selected.id == local
+        assert details["cost"]["selected"] == 0.0
+        assert "local.free" in details["reason_codes"]
+
+
+def test_evidence_does_not_change_the_task_profile():
+    base = routing_context("translate this", "chat", [], False, 100)
+    noisy = routing_context(
+        "translate this",
+        "chat",
+        [],
+        False,
+        100,
+        intent_text="translate this",
+        evidence_text="python bug code ```",
+        system_text="You are a coding agent. Always write code.",
+    )
+    assert base.exact == noisy.exact
+    assert "task:translation" in noisy.exact

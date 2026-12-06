@@ -1,6 +1,5 @@
 import pytest
 from fastapi import HTTPException
-
 from mix_agent.api.error_codes import APIError, code_for_detail, message_for
 
 

@@ -6,9 +6,6 @@ response shapes are unchanged.
 """
 
 from fastapi import APIRouter, Depends, Request, Response
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-
 from mix_agent.api.common import audit, context, record_login, revoke_sessions
 from mix_agent.api.error_codes import APIError
 from mix_agent.api.schemas import (
@@ -35,6 +32,8 @@ from mix_agent.auth.security import (
 from mix_agent.client_ip import request_client_ip
 from mix_agent.db.models import LoginEvent, Settings, User, Workspace
 from mix_agent.db.session import get_db
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/api/v1")
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
@@ -40,6 +40,7 @@ import {
   type TrajectoryPoint,
 } from "@/lib/runEvents";
 import { useRunEvents } from "@/lib/runStore";
+import { useTablistKeyboard } from "@/lib/useTablistKeyboard";
 import { Card, PanelHeader, PANEL_BODY } from "@/components/layout";
 import { useUi } from "@/lib/ui";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
@@ -55,6 +56,7 @@ import {
 } from "@/components/shared";
 import { TerminalResultView } from "./TerminalResultView";
 import { ContextCompactionNotice } from "./ContextCompaction";
+import { TodoListItems, todoProgress } from "./TodoListItems";
 
 function toolIcon(name: string) {
   if (name === "files") return FileText;
@@ -225,7 +227,7 @@ function ToolRow({ tool }: { tool: ToolActivity }) {
 
 /** The agent's current plan, so the user can see what it thinks it is doing. */
 function TodoList({ items }: { items: TodoItem[] }) {
-  const done = items.filter((i) => i.status === "completed").length;
+  const done = todoProgress(items);
   return (
     <Card
       title={t("計画")}
@@ -237,30 +239,7 @@ function TodoList({ items }: { items: TodoItem[] }) {
       }
       bodyClassName="gap-0 p-2.5"
     >
-      <ul className="flex flex-col gap-1.5">
-        {items.map((item) => (
-          <li
-            key={item.id}
-            className={cn(
-              "flex items-start gap-2 text-xs leading-5",
-              item.status === "completed"
-                ? "text-faint line-through"
-                : "text-fg",
-            )}
-          >
-            <span className="mt-0.5 shrink-0">
-              {item.status === "completed" ? (
-                <CheckCircle2 size={12} className="text-success" />
-              ) : item.status === "in_progress" ? (
-                <Spinner size={12} className="text-warning" />
-              ) : (
-                <span className="block size-3 rounded-sm border border-line" />
-              )}
-            </span>
-            <span className="min-w-0 flex-1">{item.content}</span>
-          </li>
-        ))}
-      </ul>
+      <TodoListItems items={items} />
     </Card>
   );
 }
@@ -528,6 +507,18 @@ export function ActivityPanel({
   // bounded buffer the store keeps per run; finished runs read the persisted
   // history query both tabs already share.
   const [tab, setTab] = useState<"activity" | "trajectory">("activity");
+  // Same WAI-ARIA tab model as the right-panel switcher: arrows wrap, Home/End
+  // jump to the ends, and only the selected tab is in the Tab order.
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+  const tabIds = ["activity", "trajectory"] as const;
+  const { onKeyDown, tabIndexFor } = useTablistKeyboard({
+    listRef: tablistRef,
+    activeId: tab,
+    liveIds: tabIds,
+    onSelect: (id) => {
+      if (id === "activity" || id === "trajectory") setTab(id);
+    },
+  });
   const liveEvents = liveEntry?.events ?? EMPTY_EVENTS;
   const rawEvents = isLive ? liveEvents : (history.data ?? EMPTY_EVENTS);
   const points = useMemo(
@@ -583,8 +574,13 @@ export function ActivityPanel({
       <div className={PANEL_BODY}>
         {runId && (
           <div
+            ref={tablistRef}
             className="flex gap-1 rounded-lg border border-line bg-inset p-0.5"
             role="tablist"
+            aria-label={t("アクティビティ")}
+            aria-orientation="horizontal"
+            tabIndex={-1}
+            onKeyDown={onKeyDown}
           >
             {(
               [
@@ -596,7 +592,11 @@ export function ActivityPanel({
                 key={key}
                 type="button"
                 role="tab"
+                id={`activity-tab-${key}`}
+                data-tab={key}
+                tabIndex={tabIndexFor(key)}
                 aria-selected={tab === key}
+                aria-controls="activity-panel-body"
                 onClick={() => setTab(key)}
                 className={cn(
                   "flex-1 rounded-md px-2 py-1 text-xs transition-colors",
@@ -610,193 +610,203 @@ export function ActivityPanel({
             ))}
           </div>
         )}
-        {tab === "trajectory" ? (
-          <>
-            {runId && <TrajectoryView points={points} />}
-            {runId && <RunIoCard runId={runId} />}
-          </>
-        ) : (
-          <>
-            {runId && !history.isError && !timeline && (
-              <ListSkeleton rows={1} />
-            )}
-            {runId && history.isError && <ErrorBox error={history.error} />}
-            {resumeError && <ErrorBox error={resumeError} />}
-            {empty && (
-              <EmptyState compact title={t("アクティビティはありません")} />
-            )}
+        <div
+          id="activity-panel-body"
+          role={runId ? "tabpanel" : undefined}
+          aria-labelledby={runId ? `activity-tab-${tab}` : undefined}
+          className="flex min-w-0 flex-col gap-3 [&>*]:shrink-0"
+        >
+          {tab === "trajectory" ? (
+            <>
+              {runId && <TrajectoryView points={points} />}
+              {runId && <RunIoCard runId={runId} />}
+            </>
+          ) : (
+            <>
+              {runId && !history.isError && !timeline && (
+                <ListSkeleton rows={1} />
+              )}
+              {runId && history.isError && <ErrorBox error={history.error} />}
+              {resumeError && <ErrorBox error={resumeError} />}
+              {empty && (
+                <EmptyState compact title={t("アクティビティはありません")} />
+              )}
 
-            {runId && timeline && timeline.tools.length > 0 && (
-              <div className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface shadow-xs">
-                {timeline.tools.map((tool) => (
-                  <ToolRow key={tool.id} tool={tool} />
-                ))}
-              </div>
-            )}
+              {runId && timeline && timeline.tools.length > 0 && (
+                <div className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface shadow-xs">
+                  {timeline.tools.map((tool) => (
+                    <ToolRow key={tool.id} tool={tool} />
+                  ))}
+                </div>
+              )}
 
-            {runId && timeline && timeline.todos.length > 0 && (
-              <TodoList items={timeline.todos} />
-            )}
+              {runId && timeline && timeline.todos.length > 0 && (
+                <TodoList items={timeline.todos} />
+              )}
 
-            {runId && timeline && timeline.contextCompactions.length > 0 && (
-              <ContextCompactionNotice items={timeline.contextCompactions} />
-            )}
+              {runId && timeline && timeline.contextCompactions.length > 0 && (
+                <ContextCompactionNotice items={timeline.contextCompactions} />
+              )}
 
-            {runId && timeline?.verificationFailed && (
-              <Card
-                className="border-danger"
-                title={t("検証に失敗しました")}
-                icon={<ShieldAlert size={13} className="text-danger" />}
-                bodyClassName="p-2.5"
-              >
-                <p className="m-0 text-xs text-muted">
-                  {timeline.verificationFailed}
-                </p>
-              </Card>
-            )}
-
-            {runId &&
-              timeline?.verification &&
-              !timeline.verificationFailed && (
+              {runId && timeline?.verificationFailed && (
                 <Card
-                  title={t("変更の確認中")}
-                  icon={<ShieldAlert size={13} />}
+                  className="border-danger"
+                  title={t("検証に失敗しました")}
+                  icon={<ShieldAlert size={13} className="text-danger" />}
                   bodyClassName="p-2.5"
                 >
                   <p className="m-0 text-xs text-muted">
-                    {timeline.verification.reason || timeline.verification.tool}
+                    {timeline.verificationFailed}
                   </p>
                 </Card>
               )}
 
-            {runId && !isLive && (checkpoints.data?.length ?? 0) > 0 && (
-              <Card
-                title={t("チェックポイント")}
-                icon={<History size={13} />}
-                bodyClassName="gap-0 p-0"
-              >
-                <ul className="flex flex-col divide-y divide-line">
-                  {(checkpoints.data ?? []).map((c) => (
-                    <li
-                      key={c.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5"
-                    >
-                      <span className="flex items-center gap-1.5 text-xs text-muted">
-                        <Clock3 size={13} /> {t("ステップ")} {c.step_index}
-                      </span>
-                      <Button
-                        size="sm"
-                        disabled={resumingId === c.id}
-                        onClick={() => void resumeFromCheckpoint(runId, c.id)}
-                      >
-                        <RotateCcw size={12} /> {t("再開")}
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            )}
-
-            {runId && !isLive && (
-              <Card
-                title={t("実行の取り消し")}
-                icon={<Undo2 size={13} />}
-                bodyClassName="p-2.5"
-              >
-                <p className="m-0 text-xs text-muted">
-                  {workspaceChanges.data?.available
-                    ? t(
-                        "このRunの変更をGitのスナップショットまで戻します。edit / files に加え、ターミナルが作成・変更したファイルも対象です。Run終了後に手で加えた変更も失われます。",
-                      )
-                    : t(
-                        "このRunが edit / files で変更したファイルを、実行前の内容に戻します。ターミナル経由の変更は対象外です。",
-                      )}
-                </p>
-                {workspaceChanges.data?.available &&
-                  workspaceChanges.data.files.length > 0 && (
-                    <details className="group text-xs">
-                      <summary className="cursor-pointer list-none text-faint transition-colors hover:text-muted">
-                        {tf("{count} 件の変更を確認", {
-                          count: workspaceChanges.data.files.length,
-                        })}
-                      </summary>
-                      <ul className="mt-1 flex max-h-40 list-none flex-col gap-0.5 overflow-y-auto p-0 font-mono text-2xs text-muted">
-                        {workspaceChanges.data.files.map((file) => (
-                          <li
-                            key={file.path}
-                            className="flex items-center gap-1.5"
-                          >
-                            <span className="w-4 shrink-0 text-faint">
-                              {file.status}
-                            </span>
-                            <span
-                              className="min-w-0 flex-1 truncate"
-                              title={file.path}
-                            >
-                              {file.path}
-                            </span>
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              className="shrink-0 gap-1 px-1.5 text-2xs"
-                              disabled={revertPaths.isPending}
-                              title={tf("{path} を実行前に戻す", {
-                                path: file.path,
-                              })}
-                              onClick={async () => {
-                                if (
-                                  await confirm({
-                                    title:
-                                      t("このファイルの変更を取り消しますか？"),
-                                    description: t(
-                                      "選択したファイルだけを実行前の内容に戻します。Run終了後にこのファイルへ手で加えた変更も失われます。",
-                                    ),
-                                    confirmLabel: t("戻す"),
-                                    tone: "danger",
-                                  })
-                                ) {
-                                  revertPaths.mutate([file.path]);
-                                }
-                              }}
-                            >
-                              <Undo2 size={11} aria-hidden="true" />
-                              {t("戻す")}
-                            </Button>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                <Button
-                  variant="ghost-danger"
-                  size="sm"
-                  disabled={revert.isPending}
-                  onClick={async () => {
-                    if (
-                      await confirm({
-                        title: t("このRunの変更を取り消しますか？"),
-                        description: t(
-                          "実行前の内容に上書きします。取り消し後に手で加えた変更も失われます。",
-                        ),
-                        confirmLabel: t("取り消す"),
-                        tone: "danger",
-                      })
-                    ) {
-                      revert.mutate(runId);
-                    }
-                  }}
-                >
-                  <Undo2 size={12} /> {t("実行前の状態に戻す")}
-                </Button>
-                {revertNote && (
-                  <p className="m-0 text-xs text-muted">{revertNote}</p>
+              {runId &&
+                timeline?.verification &&
+                !timeline.verificationFailed && (
+                  <Card
+                    title={t("変更の確認中")}
+                    icon={<ShieldAlert size={13} />}
+                    bodyClassName="p-2.5"
+                  >
+                    <p className="m-0 text-xs text-muted">
+                      {timeline.verification.reason ||
+                        timeline.verification.tool}
+                    </p>
+                  </Card>
                 )}
-                {dialog}
-              </Card>
-            )}
-            {runId && <RunIoCard runId={runId} />}
-          </>
-        )}
+
+              {runId && !isLive && (checkpoints.data?.length ?? 0) > 0 && (
+                <Card
+                  title={t("チェックポイント")}
+                  icon={<History size={13} />}
+                  bodyClassName="gap-0 p-0"
+                >
+                  <ul className="flex flex-col divide-y divide-line">
+                    {(checkpoints.data ?? []).map((c) => (
+                      <li
+                        key={c.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                      >
+                        <span className="flex items-center gap-1.5 text-xs text-muted">
+                          <Clock3 size={13} /> {t("ステップ")} {c.step_index}
+                        </span>
+                        <Button
+                          size="sm"
+                          disabled={resumingId === c.id}
+                          onClick={() => void resumeFromCheckpoint(runId, c.id)}
+                        >
+                          <RotateCcw size={12} /> {t("再開")}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
+
+              {runId && !isLive && (
+                <Card
+                  title={t("実行の取り消し")}
+                  icon={<Undo2 size={13} />}
+                  bodyClassName="p-2.5"
+                >
+                  <p className="m-0 text-xs text-muted">
+                    {workspaceChanges.data?.available
+                      ? t(
+                          "このRunの変更をGitのスナップショットまで戻します。edit / files に加え、ターミナルが作成・変更したファイルも対象です。Run終了後に手で加えた変更も失われます。",
+                        )
+                      : t(
+                          "このRunが edit / files で変更したファイルを、実行前の内容に戻します。ターミナル経由の変更は対象外です。",
+                        )}
+                  </p>
+                  {workspaceChanges.data?.available &&
+                    workspaceChanges.data.files.length > 0 && (
+                      <details className="group text-xs">
+                        <summary className="cursor-pointer list-none text-faint transition-colors hover:text-muted">
+                          {tf("{count} 件の変更を確認", {
+                            count: workspaceChanges.data.files.length,
+                          })}
+                        </summary>
+                        <ul className="mt-1 flex max-h-40 list-none flex-col gap-0.5 overflow-y-auto p-0 font-mono text-2xs text-muted">
+                          {workspaceChanges.data.files.map((file) => (
+                            <li
+                              key={file.path}
+                              className="flex items-center gap-1.5"
+                            >
+                              <span className="w-4 shrink-0 text-faint">
+                                {file.status}
+                              </span>
+                              <span
+                                className="min-w-0 flex-1 truncate"
+                                title={file.path}
+                              >
+                                {file.path}
+                              </span>
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                className="shrink-0 gap-1 px-1.5 text-2xs"
+                                disabled={revertPaths.isPending}
+                                title={tf("{path} を実行前に戻す", {
+                                  path: file.path,
+                                })}
+                                onClick={async () => {
+                                  if (
+                                    await confirm({
+                                      title:
+                                        t(
+                                          "このファイルの変更を取り消しますか？",
+                                        ),
+                                      description: t(
+                                        "選択したファイルだけを実行前の内容に戻します。Run終了後にこのファイルへ手で加えた変更も失われます。",
+                                      ),
+                                      confirmLabel: t("戻す"),
+                                      tone: "danger",
+                                    })
+                                  ) {
+                                    revertPaths.mutate([file.path]);
+                                  }
+                                }}
+                              >
+                                <Undo2 size={11} aria-hidden="true" />
+                                {t("戻す")}
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  <Button
+                    variant="ghost-danger"
+                    size="sm"
+                    disabled={revert.isPending}
+                    onClick={async () => {
+                      if (
+                        await confirm({
+                          title: t("このRunの変更を取り消しますか？"),
+                          description: t(
+                            "実行前の内容に上書きします。取り消し後に手で加えた変更も失われます。",
+                          ),
+                          confirmLabel: t("取り消す"),
+                          tone: "danger",
+                        })
+                      ) {
+                        revert.mutate(runId);
+                      }
+                    }}
+                  >
+                    <Undo2 size={12} /> {t("実行前の状態に戻す")}
+                  </Button>
+                  {revertNote && (
+                    <p className="m-0 text-xs text-muted">{revertNote}</p>
+                  )}
+                  {dialog}
+                </Card>
+              )}
+              {runId && <RunIoCard runId={runId} />}
+            </>
+          )}
+        </div>
       </div>
     </>
   );

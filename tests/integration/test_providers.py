@@ -366,7 +366,12 @@ def test_provider_save_syncs_models_and_auto_candidates(signed, monkeypatch):
         },
     )
     assert response.status_code == 200, response.text
-    assert response.json()["model_sync"] == {"status": "ok", "count": 2, "auto_count": 1, "error": None}
+    sync = response.json()["model_sync"]
+    assert sync["status"] == "ok"
+    assert sync["count"] == 2
+    assert sync["auto_count"] == 1
+    assert sync["attempt"] == 0
+    assert sync["next_sync_at"]
     with SessionLocal() as db:
         settings = db.get(Settings, "settings")
         models = list(db.scalars(select(Model)))
@@ -443,6 +448,56 @@ def test_provider_sync_failure_keeps_saved_provider(signed, monkeypatch):
     assert response.status_code == 200, response.text
     assert response.json()["model_sync"]["status"] == "failed"
     assert len(signed.get("/api/v1/providers").json()) == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_model_sync_is_retried_automatically(signed, monkeypatch):
+    from mix_agent import config
+    from mix_agent.api.provider_sync import sync_due_providers
+
+    # Make the first retry immediately due and the following refresh distant.
+    monkeypatch.setattr(config, "MODEL_SYNC_RETRY_BASE_SECONDS", 0)
+    monkeypatch.setattr(config, "MODEL_SYNC_REFRESH_SECONDS", 3600)
+    calls = 0
+
+    async def list_models(self):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("offline")
+        return [
+            {
+                "model_id": "gpt-4o-mini",
+                "name": "GPT",
+                "capabilities": {},
+                "context_window": 128000,
+                "context_source": "provider_api",
+                "source": "provider_api",
+                "overrides": {},
+            }
+        ]
+
+    monkeypatch.setattr(Adapter, "list_models", list_models)
+    with SessionLocal() as db:
+        owner = db.scalar(select(User.id))
+        provider = Provider(owner_id=owner, data={"kind": "openai"})
+        db.add(provider)
+        db.flush()
+        first = await routes_providers.sync_provider_models(db, owner, provider)
+        db.commit()
+        assert first["status"] == "failed"
+
+        assert await sync_due_providers(db) == 1
+        db.commit()
+        assert calls == 2
+        refreshed = db.get(Provider, provider.id)
+        assert refreshed.data["model_sync"]["status"] == "ok"
+        assert refreshed.data["model_sync"]["attempt"] == 0
+        models = list(db.scalars(select(Model)))
+        assert {model.data["model_id"] for model in models} == {"gpt-4o-mini"}
+
+        # A successful fetch schedules a periodic refresh instead of a retry.
+        assert await sync_due_providers(db) == 0
 
 
 def test_auto_model_setting_accepts_more_than_one_hundred_ids(signed):

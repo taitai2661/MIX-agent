@@ -223,8 +223,8 @@ const DirRows = memo(function DirRows({
                 e.stopPropagation();
                 ctx.onAddToChat(childPath);
               }}
-              title={tf("チャットに入力 (@{path})", { path: childPath })}
-              aria-label={t("チャットに入力")}
+              title={tf("スレッドに入力 (@{path})", { path: childPath })}
+              aria-label={t("スレッドに入力")}
               className="absolute right-1 hidden bg-surface shadow-xs hover:bg-surface hover:text-brand group-hover/row:flex group-focus-within/row:flex"
             >
               <AtSign size={11} />

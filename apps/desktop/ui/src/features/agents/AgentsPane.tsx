@@ -107,7 +107,7 @@ export function AgentsPane() {
         <Field
           label={t("モデル（任意）")}
           hint={t(
-            "空欄なら親の会話と同じモデルを使います。例: openai:gpt-5-mini",
+            "空欄なら親のスレッドと同じモデルを使います。例: openai:gpt-5-mini",
           )}
         >
           <Input

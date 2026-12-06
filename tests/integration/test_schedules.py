@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from mix_agent.db.models import Conversation, Run, ScheduledJob, User, uid
@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 def test_five_field_cron_validation_and_next_time():
     assert parse("*/15 9-17 * * 1-5")
-    after = datetime(2026, 9, 1, 0, 7, tzinfo=timezone.utc)
+    after = datetime(2026, 9, 1, 0, 7, tzinfo=UTC)
     result = next_at("*/15 9 * * *", "Asia/Tokyo", after)
     assert result.isoformat() == "2026-09-01T00:15:00+00:00"
     assert matches("*/15 9 * * *", result, "Asia/Tokyo")

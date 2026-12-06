@@ -64,7 +64,7 @@ export function KnowledgePane() {
 
   return (
     <Section>
-      <Card title={t("取り込む")} icon={<Upload size={13} />}>
+      <Card title={t("インポート")} icon={<Upload size={13} />}>
         <Row className="gap-1.5">
           <Input
             className="min-w-0 flex-1"
@@ -149,7 +149,7 @@ export function KnowledgePane() {
         )}
       </Card>
 
-      <SectionHeading>{t("登録済みドキュメント")}</SectionHeading>
+      <SectionHeading>{t("保存済みドキュメント")}</SectionHeading>
       {docs.isPending ? (
         <TableSkeleton />
       ) : docs.isError ? (
@@ -157,7 +157,7 @@ export function KnowledgePane() {
       ) : (docs.data ?? []).length === 0 ? (
         <EmptyState
           icon={<BookOpen size={22} />}
-          title={t("まだドキュメントがありません。")}
+          title={t("まだドキュメントがありません")}
         />
       ) : (
         <DataTable

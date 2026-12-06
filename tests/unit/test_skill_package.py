@@ -3,7 +3,6 @@ import io
 import zipfile
 
 import pytest
-
 from mix_agent.skills import package
 
 VALID = """---

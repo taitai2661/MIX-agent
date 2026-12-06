@@ -80,7 +80,9 @@ export const TerminalResultView = memo(function TerminalResultView({
             {copied ? (
               <>
                 <Check size={12} className="text-success" />
-                <span className="text-2xs text-success">{t("コピー済み")}</span>
+                <span className="text-2xs text-success">
+                  {t("コピーしました")}
+                </span>
               </>
             ) : (
               <>

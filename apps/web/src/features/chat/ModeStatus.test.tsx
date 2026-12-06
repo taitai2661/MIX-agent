@@ -1,7 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { beforeEach, describe, it, expect } from "vitest";
+import { setLanguage } from "@/app/i18n";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ModeStatus, ReasoningSummary } from "./ModeStatus";
 import type { Row } from "@/app/api";
+
+beforeEach(() => setLanguage("ja"));
 const model = (data: Record<string, unknown>) =>
   ({ id: "m", data, created_at: "" }) as Row;
 describe("mode availability", () => {

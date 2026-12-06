@@ -4,12 +4,15 @@ import {
   buildTrajectory,
   createTimeline,
   describeToolCall,
+  groupTools,
   isBusy,
   isFileWrite,
   isTerminal,
   reduceRunEvents,
+  shortToolLabel,
   summarizeRunEvent,
   TERMINAL_STATUSES,
+  toolPreview,
 } from "./runEvents";
 import type { RunEventPayload } from "./api";
 
@@ -704,5 +707,84 @@ describe("buildTrajectory", () => {
       kind: "tool_started",
       label: "tool_started:terminal",
     });
+  });
+});
+
+describe("shortToolLabel", () => {
+  const tool = (name: string, args: unknown) => ({
+    id: "x",
+    name,
+    status: "done" as const,
+    arguments: args,
+  });
+  it("uses screenshot-style short labels", () => {
+    expect(shortToolLabel(tool("terminal", {}))).toBe("Shell");
+    expect(shortToolLabel(tool("edit", { path: "a" }))).toBe("編集");
+    expect(shortToolLabel(tool("files", { action: "read", path: "a" }))).toBe(
+      "読み込み",
+    );
+    expect(shortToolLabel(tool("grep", { pattern: "x" }))).toBe("Grep");
+    expect(shortToolLabel(tool("search", { query: "x" }))).toBe("検索");
+  });
+});
+
+describe("toolPreview", () => {
+  const tool = (name: string, args: unknown) => ({
+    id: "x",
+    name,
+    status: "done" as const,
+    arguments: args,
+  });
+  it("exposes only the command or path", () => {
+    expect(
+      toolPreview(
+        tool("terminal", { command: "pnpm update", background: false }),
+      ),
+    ).toBe("pnpm update");
+    expect(toolPreview(tool("edit", { path: "a.ts" }))).toBe("a.ts");
+    // Contents and diffs never leak into the preview.
+    expect(
+      toolPreview(tool("edit", { old_string: "secret", new_string: "x" })),
+    ).toBeUndefined();
+    expect(toolPreview(tool("skill", {}))).toBeUndefined();
+  });
+
+  it("stringifies object argv elements instead of [object Object]", () => {
+    expect(
+      toolPreview(tool("terminal", { command: "git", args: [{ a: 1 }] })),
+    ).toBe('git {"a":1}');
+  });
+});
+
+describe("groupTools", () => {
+  const tool = (id: string, startedAt?: string) => ({
+    id,
+    name: "terminal",
+    status: "done" as const,
+    arguments: {},
+    ...(startedAt ? { startedAt } : {}),
+  });
+  it("groups burst-adjacent calls and numbers from the oldest", () => {
+    const groups = groupTools([
+      tool("c", "2026-01-01T00:01:00Z"),
+      tool("a", "2026-01-01T00:00:00Z"),
+      tool("b", "2026-01-01T00:00:02Z"),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].tools.map((t) => t.id)).toEqual(["a", "b"]);
+    expect(groups[0].startIndex).toBe(1);
+    expect(groups[1].startIndex).toBe(3);
+  });
+
+  it("merges adjacent calls when either timestamp is missing", () => {
+    const groups = groupTools([tool("a"), tool("b"), tool("c")]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].tools.map((t) => t.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("merges when only one side has a timestamp", () => {
+    const groups = groupTools([tool("a", "2026-01-01T00:00:00Z"), tool("b")]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].tools.map((t) => t.id)).toEqual(["a", "b"]);
   });
 });

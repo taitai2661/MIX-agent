@@ -1,5 +1,6 @@
-import type { Row } from "@/app/api";
+import { api, type Row } from "@/app/api";
 import { t } from "@/app/i18n";
+import { modKey } from "@/app/platform";
 import { Button } from "@/components/button";
 import { ModelPicker } from "@/components/model-picker";
 import { SelectMenu } from "@/components/select-menu";
@@ -9,17 +10,30 @@ import {
   ArrowUp,
   Bot,
   Brain,
+  Check,
   FileText,
   FolderKanban,
+  ListChecks,
   MessageSquare,
   Paperclip,
+  Pencil,
   ShieldCheck,
   SlidersHorizontal,
   Square,
+  Trash2,
   UserCog,
   X,
 } from "lucide-react";
-import { useEffect, useRef, type FormEvent, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from "react";
+
+import { safeStorage } from "@/lib/storage";
 
 import { ModeStatus } from "./ModeStatus";
 import type {
@@ -37,6 +51,18 @@ const modes = [
   "thinking",
   "agent",
 ] as const satisfies readonly ChatMode[];
+
+/** Same values and localStorage key as the Desktop `sendShortcut` setting. */
+export type SendShortcut = "enter" | "modifier";
+const SEND_SHORTCUT_KEY = "mix-agent-send-shortcut";
+
+function readSendShortcut(): SendShortcut {
+  const stored = safeStorage.get(SEND_SHORTCUT_KEY);
+  return stored === "modifier" || stored === "enter" ? stored : "enter";
+}
+
+/** A queued mid-run instruction, as returned by `/runs/{id}/steering`. */
+export type SteeringItem = { seq: number; content: string };
 
 export type ChatComposerProps = {
   text: string;
@@ -56,6 +82,8 @@ export type ChatComposerProps = {
   onModelChange: (id: string) => void;
   mode: ChatMode;
   onModeChange: (mode: ChatMode) => void;
+  reasoningEffort?: string;
+  onReasoningEffortChange?: (value: string) => void;
   researchMode: boolean;
   onResearchModeChange: (value: boolean) => void;
   agent: string;
@@ -77,6 +105,10 @@ export type ChatComposerProps = {
   onConnectProvider: () => void;
   onStop: () => void;
   run?: Run;
+  /** Overrides the stored "Modifier send" preference (used in tests/hosts). */
+  sendShortcut?: SendShortcut;
+  /** Overrides the built-in REST steering writer (used in tests/hosts). */
+  onSteer?: (content: string) => void | Promise<void>;
 };
 
 /** The composer form plus its footer; send/stop and model settings live here. */
@@ -119,8 +151,136 @@ export function ChatComposer({
   onConnectProvider,
   onStop,
   run,
+  sendShortcut: sendShortcutProp,
+  onSteer,
+  reasoningEffort = "",
+  onReasoningEffortChange,
 }: ChatComposerProps) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const [storedShortcut, setStoredShortcut] =
+    useState<SendShortcut>(readSendShortcut);
+  const sendShortcut = sendShortcutProp ?? storedShortcut;
+
+  // A Run being streamed accepts fresh instructions through the steering queue.
+  // The queue lives on the server (run.data), so poll it twice a second like
+  // Desktop does; editing/removing happens before the next turn consumes it.
+  const runId = run?.id;
+  const steeringEnabled = active && !!runId;
+  const [steeringItems, setSteeringItems] = useState<SteeringItem[]>([]);
+  const [steeringError, setSteeringError] = useState<unknown>(null);
+  const [editingSeq, setEditingSeq] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [steeringBusy, setSteeringBusy] = useState(false);
+  const steerEditRef = useRef<HTMLInputElement>(null);
+
+  const refreshSteering = useCallback(async () => {
+    if (!runId) {
+      setSteeringItems([]);
+      return;
+    }
+    try {
+      const items = await api<SteeringItem[]>(
+        `/runs/${encodeURIComponent(runId)}/steering`,
+      );
+      setSteeringItems(Array.isArray(items) ? items : []);
+      setSteeringError(null);
+    } catch (error) {
+      // A finished Run or a transient network error just means "nothing shown".
+      setSteeringError(error);
+    }
+  }, [runId]);
+
+  useEffect(() => {
+    const sync = () => setStoredShortcut(readSendShortcut());
+    if (typeof window !== "undefined") {
+      window.addEventListener("storage", sync);
+      window.addEventListener("mix-agent-send-shortcut", sync);
+    }
+    return () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("storage", sync);
+        window.removeEventListener("mix-agent-send-shortcut", sync);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!steeringEnabled) {
+      setSteeringItems([]);
+      setSteeringError(null);
+      setEditingSeq(null);
+      return;
+    }
+    void refreshSteering();
+    const timer = window.setInterval(() => void refreshSteering(), 2_000);
+    return () => window.clearInterval(timer);
+  }, [steeringEnabled, refreshSteering]);
+
+  useEffect(() => {
+    if (editingSeq === null) return;
+    steerEditRef.current?.focus();
+    steerEditRef.current?.select();
+  }, [editingSeq]);
+
+  // A Run that finishes can consume the item being edited.
+  useEffect(() => {
+    if (!active) setEditingSeq(null);
+  }, [active]);
+
+  const steer = async () => {
+    const content = text.trim();
+    if (!content || steeringBusy) return;
+    if (!runId && !onSteer) return;
+    setSteeringBusy(true);
+    try {
+      if (onSteer) await onSteer(content);
+      else
+        await api(`/runs/${encodeURIComponent(runId!)}/steer`, "POST", {
+          content,
+        });
+      onTextChange("");
+      await refreshSteering();
+    } catch (error) {
+      setSteeringError(error);
+    } finally {
+      setSteeringBusy(false);
+    }
+  };
+
+  const saveSteering = async (seq: number, content: string) => {
+    if (!runId || !content.trim() || steeringBusy) return;
+    setSteeringBusy(true);
+    try {
+      await api(
+        `/runs/${encodeURIComponent(runId)}/steering/${seq}/update`,
+        "POST",
+        { content },
+      );
+      setEditingSeq(null);
+      await refreshSteering();
+    } catch (error) {
+      setSteeringError(error);
+    } finally {
+      setSteeringBusy(false);
+    }
+  };
+
+  const removeSteering = async (seq: number) => {
+    if (!runId || steeringBusy) return;
+    setSteeringBusy(true);
+    try {
+      await api(
+        `/runs/${encodeURIComponent(runId)}/steering/${seq}/remove`,
+        "POST",
+      );
+      await refreshSteering();
+    } catch (error) {
+      setSteeringError(error);
+    } finally {
+      setSteeringBusy(false);
+    }
+  };
+
   const selected = models?.find((x) => x.id === model);
   const selectedAgent = agents?.find((a) => a.id === agent);
   const modeLabels: Record<ChatMode, string> = {
@@ -171,6 +331,82 @@ export function ChatComposer({
         </div>
       )}
       <ErrorBox error={pageError} onRetry={onRetry} retryLabel={retryLabel} />
+      {steeringEnabled && steeringItems.length > 0 && (
+        <div className="steering-queue">
+          <div className="steering-heading">
+            <ListChecks size={12} aria-hidden="true" />
+            <span>
+              {t("{count}件の指示を次のターンで送信します", {
+                count: steeringItems.length,
+              })}
+            </span>
+          </div>
+          {steeringError !== null && (
+            <div className="send-hint" role="alert">
+              {t("操作できませんでした")}
+            </div>
+          )}
+          <ul className="steering-items">
+            {steeringItems.map((item) => (
+              <li key={item.seq} className="steering-item">
+                {editingSeq === item.seq ? (
+                  <>
+                    <input
+                      ref={steerEditRef}
+                      value={editDraft}
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setEditingSeq(null);
+                        } else if (e.key === "Enter") {
+                          e.preventDefault();
+                          if (editDraft.trim() && !steeringBusy)
+                            void saveSteering(item.seq, editDraft);
+                        }
+                      }}
+                      aria-label={t("指示を編集")}
+                    />
+                    <button
+                      type="button"
+                      aria-label={t("保存")}
+                      title={t("保存")}
+                      disabled={!editDraft.trim() || steeringBusy}
+                      onClick={() => void saveSteering(item.seq, editDraft)}
+                    >
+                      <Check size={12} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span>{item.content}</span>
+                    <button
+                      type="button"
+                      aria-label={t("指示を編集")}
+                      title={t("指示を編集")}
+                      onClick={() => {
+                        setEditDraft(item.content);
+                        setEditingSeq(item.seq);
+                      }}
+                    >
+                      <Pencil size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("指示を削除")}
+                      title={t("指示を削除")}
+                      disabled={steeringBusy}
+                      onClick={() => void removeSteering(item.seq)}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <form className="composer" onSubmit={onSubmit}>
         {temporaryMode && (
           <p className="temporary-notice" role="status">
@@ -234,11 +470,18 @@ export function ChatComposer({
           }}
           onKeyDown={(e) => {
             if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing &&
-              e.nativeEvent.keyCode !== 229
-            ) {
+              e.key !== "Enter" ||
+              e.nativeEvent.isComposing ||
+              e.nativeEvent.keyCode === 229
+            )
+              return;
+            // Mirrors Desktop's useComposerState: in "modifier" mode plain
+            // Enter inserts a newline; in "enter" mode Cmd/Ctrl+Enter also
+            // sends. IME composition is never treated as a send.
+            const modifier = e.metaKey || e.ctrlKey;
+            const send =
+              sendShortcut === "modifier" ? modifier : modifier || !e.shiftKey;
+            if (send) {
               e.preventDefault();
               onSubmit();
             }
@@ -305,6 +548,29 @@ export function ChatComposer({
                       ))}
                     </div>
                   </div>
+                  {mode === "thinking" && (
+                    <div className="assistant-setting-row">
+                      <span>{t("思考の深さ")}</span>
+                      <SelectMenu
+                        value={reasoningEffort}
+                        disabled={active}
+                        icon={<Brain size={14} />}
+                        ariaLabel={t("思考の深さ")}
+                        onChange={onReasoningEffortChange ?? (() => {})}
+                        options={[
+                          {
+                            value: "",
+                            label: t("アシスタント既定"),
+                          },
+                          { value: "low", label: "low" },
+                          { value: "medium", label: "medium" },
+                          { value: "high", label: "high" },
+                          { value: "xhigh", label: "xhigh" },
+                          { value: "max", label: "max" },
+                        ]}
+                      />
+                    </div>
+                  )}
                 </section>
                 <section className="assistant-section">
                   <h4 className="assistant-section-title">{t("文脈")}</h4>
@@ -379,6 +645,7 @@ export function ChatComposer({
                     budget={
                       active && run?.mode === mode ? run.budget : undefined
                     }
+                    reasoningEffort={reasoningEffort}
                   />
                 </section>
               </div>
@@ -391,7 +658,9 @@ export function ChatComposer({
               </span>
             )}
             <span className="send-hint">
-              {t("Enterで送信 / Shift+Enterで改行")}
+              {sendShortcut === "modifier"
+                ? t("{mod}+Enterで送信 / Enterで改行", { mod: modKey() })
+                : t("Enterで送信 / Shift+Enterで改行")}
             </span>
             <button
               type="button"
@@ -414,18 +683,36 @@ export function ChatComposer({
               }}
             />
             {active ? (
-              <button
-                type="button"
-                className="send"
-                aria-label={t("停止")}
-                onClick={onStop}
-              >
-                <Square size={15} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="send"
+                  aria-label={t("停止")}
+                  title={t("停止")}
+                  onClick={onStop}
+                >
+                  <Square size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="send steer"
+                  aria-label={t("実行中に追加指示を送る")}
+                  title={t("実行中に追加指示を送る")}
+                  disabled={!text.trim() || steeringBusy}
+                  onClick={() => void steer()}
+                >
+                  <ArrowUp size={19} />
+                </button>
+              </>
             ) : (
               <button
                 className="send"
                 aria-label={t("送信")}
+                aria-keyshortcuts={
+                  sendShortcut === "modifier"
+                    ? "meta+Enter ctrl+Enter"
+                    : "Enter meta+Enter ctrl+Enter"
+                }
                 disabled={
                   busy ||
                   uploading ||

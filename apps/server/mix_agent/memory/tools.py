@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from mix_agent.memory import runtime as mem_runtime
 from mix_agent.memory import service as mem_service
 from mix_agent.memory import views as mem_views
 from mix_agent.memory.service import RESULT_LIMIT_MAX
 
 
-def _safe_text(value: Any, limit: int = 2000) -> str:
+def _safe_text(value: object, limit: int = 2000) -> str:
     text = str(value or "")
     if len(text) > limit:
         return text[:limit] + "…"
@@ -71,13 +69,17 @@ def forget(
     **kwargs,
 ) -> dict:
     target_id = memory_id or kwargs.get("id")
-    if not target_id:
+    if not isinstance(target_id, str) or not target_id:
         if not query:
             raise ValueError("memory_id or query required")
         matches = mem_runtime.recall(db, owner, {"text": query, "kind": "tool_forget"}, limit=5)
         if not matches:
             return {"forgotten": [], "reason": "no match"}
-        target_id = matches[0]["id"]
+        first = matches[0] if isinstance(matches, list) else (matches.get("memories") or [{}])[0]
+        candidate = first.get("id") if isinstance(first, dict) else getattr(first, "id", None)
+        if not isinstance(candidate, str) or not candidate:
+            return {"forgotten": [], "reason": "no match"}
+        target_id = candidate
     from mix_agent.db.models import Memory as _Memory
 
     row = db.get(_Memory, target_id)

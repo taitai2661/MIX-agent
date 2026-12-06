@@ -74,7 +74,7 @@ export function StepStart({
           done={folderName !== null}
           label={t("作業フォルダ")}
           value={
-            folderName ?? t("未設定（チャットはプロジェクトなしで始まります）")
+            folderName ?? t("未設定（スレッドはプロジェクトなしで始まります）")
           }
         />
       </ul>
@@ -104,7 +104,7 @@ export function StepStart({
           )}
           {folderName
             ? t("このフォルダでエージェントを始める")
-            : t("チャットを始める")}
+            : t("スレッドを始める")}
         </Button>
         {folderName && (
           <Button
@@ -113,7 +113,7 @@ export function StepStart({
             onClick={() => start("chat")}
             disabled={createThread.isPending}
           >
-            {t("チャットを始める")}
+            {t("スレッドを始める")}
           </Button>
         )}
         <span className="flex items-center gap-1 text-xs text-faint">

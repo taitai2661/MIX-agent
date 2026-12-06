@@ -7,25 +7,21 @@ recreating a cycle.
 
 import logging
 import re
-from typing import TypeVar
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import delete, select
-
 from mix_agent.auth.security import authenticate
 from mix_agent.db.models import Audit, LoginEvent, Session
 from mix_agent.db.session import get_db
+from sqlalchemy import delete, select
 
 LOGGER = logging.getLogger("mix_agent.api")
-
-T = TypeVar("T")
 
 
 def context(request: Request, db=Depends(get_db)):
     return db, authenticate(request, db)
 
 
-def own(db, cls: type[T], key, owner) -> T:
+def own[T](db, cls: type[T], key, owner) -> T:
     """Fetch one owned row or raise 404.
 
     Typed as ``T`` so callers can rely on the row after the ownership check;

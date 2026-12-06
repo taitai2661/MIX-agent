@@ -79,6 +79,9 @@ export function Agents() {
                     ...(f.get("temperature") !== ""
                       ? { temperature: Number(f.get("temperature")) }
                       : {}),
+                    ...(f.get("reasoning_effort") !== ""
+                      ? { reasoning_effort: String(f.get("reasoning_effort")) }
+                      : {}),
                   },
                 },
               );
@@ -162,6 +165,26 @@ export function Agents() {
                 max="2"
                 defaultValue={editing?.data.model_settings?.temperature}
               />
+            </Field>
+            <Field
+              label={t("思考の深さ（thinking用）")}
+              hint={t(
+                "thinkingモードの推論量。未設定はモデル既定（OpenAI系はmedium等）を使用します。",
+              )}
+            >
+              <select
+                name="reasoning_effort"
+                defaultValue={
+                  editing?.data.model_settings?.reasoning_effort || ""
+                }
+              >
+                <option value="">{t("未設定（モデル既定）")}</option>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="xhigh">xhigh</option>
+                <option value="max">max</option>
+              </select>
             </Field>
           </div>
           <Field label="System Prompt">

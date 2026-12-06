@@ -19,6 +19,7 @@ import { errorMessage } from "@/lib/errors";
 import { t, tf } from "@/lib/i18n";
 import { threadGroup } from "@/lib/format";
 import { useNow } from "@/lib/clock";
+import { chord } from "@/lib/platform";
 import { loadPinnedThreadIds, togglePinnedThreadId } from "@/lib/pinnedThreads";
 import { useUi, surfaceForMode, type View } from "@/lib/ui";
 import { useToasts } from "@/lib/toast";
@@ -69,11 +70,11 @@ const NAV_GROUPS: {
     ],
   },
   {
-    title: "エージェント",
+    title: "自動化",
     items: [
       {
-        // Not just "エージェント": that word is the workspace and the run mode.
-        // This page is the list of saved agent profiles.
+        // 保存済みエージェントプロファイルの一覧。作業面・実行モードと区別するため
+        // 単独の「エージェント」は見出しに使わない (docs/desktop/ui-glossary.md)。
         id: "agents",
         label: "エージェント設定",
         icon: <Bot size={15} />,
@@ -100,9 +101,9 @@ const LANGUAGES = [
   { value: "en", label: "English" },
 ] as const;
 
-/** Codex-like default width. The user can drag the right edge to resize
- * (210–440px); the width is remembered across launches. */
-const SIDEBAR_WIDTH = 264;
+/** Shared default with the web edition. The user can drag the right edge to
+ * resize (210–440px); the width is remembered across launches. */
+const SIDEBAR_WIDTH = 256;
 const SIDEBAR_MIN_WIDTH = 210;
 const SIDEBAR_MAX_WIDTH = 440;
 const SIDEBAR_WIDTH_KEY = "mix-agent-sidebar-width";
@@ -162,7 +163,7 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
 
   const isAgent = surface === "desktop-agent";
   const otherSurface = isAgent ? "chat" : "desktop-agent";
-  const otherSurfaceLabel = isAgent ? t("チャット") : t("コーディング");
+  const otherSurfaceLabel = isAgent ? t("チャット") : t("エージェント");
   const projects = useProjects();
   const activeProject =
     projects.data?.find((p) => p.id === activeProjectId) ?? null;
@@ -296,7 +297,7 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
     const ok = await confirm({
       title: t("スレッドを削除しますか？"),
       description: conversation.title,
-      confirmLabel: t("削除"),
+      confirmLabel: t("削除する"),
       tone: "danger",
     });
     if (ok) scheduleDelete(conversation);
@@ -457,22 +458,16 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
             onClick={() => newThread()}
           >
             {isAgent ? <Bot size={15} /> : <Plus size={15} />}
-            {isAgent ? t("新規タスク") : t("新規チャット")}
+            {t("新規スレッド")}
           </Button>
           <SearchField
             icon={<Search size={13} />}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={
-              isAgent
-                ? t("コーディングの履歴を検索")
-                : t("チャットの履歴を検索")
-            }
-            aria-label={
-              isAgent
-                ? t("コーディングの履歴を検索（全履歴は ⌘K）")
-                : t("チャットの履歴を検索（全履歴は ⌘K）")
-            }
+            placeholder={t("スレッド履歴を検索")}
+            aria-label={tf("スレッド履歴を検索（全履歴は {shortcut}）", {
+              shortcut: chord("Mod", "K"),
+            })}
             {...(search
               ? { onClear: () => setSearch(""), clearLabel: t("クリア") }
               : {})}
@@ -481,9 +476,7 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
               to give no sign that the other one existed: switching made the
               list look empty. Name the current scope and offer the other side. */}
           <div className="flex items-center justify-between gap-2 px-1 text-2xs text-faint">
-            <span className="truncate">
-              {isAgent ? t("コーディングの履歴") : t("チャットの履歴")}
-            </span>
+            <span className="truncate">{t("スレッド履歴")}</span>
             <button
               type="button"
               onClick={() => setSurface(otherSurface)}

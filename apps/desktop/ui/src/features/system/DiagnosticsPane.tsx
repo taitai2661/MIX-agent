@@ -143,7 +143,7 @@ export function DiagnosticsPane() {
                 onClick={() => void handleCopyReport()}
               >
                 <Copy size={13} className="mr-1" />
-                {copied ? t("コピー完了") : t("診断をコピー")}
+                {copied ? t("コピーしました") : t("診断をコピー")}
               </Button>
               <Button
                 size="sm"
@@ -151,7 +151,7 @@ export function DiagnosticsPane() {
                 onClick={() => void handleDownloadReport()}
               >
                 <Download size={13} className="mr-1" />
-                {t("書き出し")}
+                {t("エクスポート")}
               </Button>
               <Button
                 size="sm"
@@ -165,6 +165,24 @@ export function DiagnosticsPane() {
           </div>
 
           {actionError != null && <ErrorAlert error={actionError} />}
+
+          {d?.warnings && d.warnings.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-md border border-warning p-3 text-xs"
+            >
+              <p className="m-0 text-warning">
+                {t("起動時のセキュリティ検査で問題が見つかりました")}
+              </p>
+              <ul className="mb-0 mt-1 list-disc pl-4">
+                {d.warnings.map((warning, index) => (
+                  <li key={`${index}-${warning}`} className="text-fg">
+                    {warning}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Check label={t("ストレージ")} ok={d.db_ok}>
@@ -212,7 +230,7 @@ export function DiagnosticsPane() {
                 {t("モデル")}: {d.model_count}
               </Badge>
               <Badge size="sm">
-                {t("メモリー")}: {d.memory_count}
+                {t("保存済みメモリ")}: {d.memory_count}
               </Badge>
               <Badge size="sm">
                 {t("スキル")}: {d.skill_count}
@@ -236,7 +254,7 @@ export function DiagnosticsPane() {
                 }}
                 disabled={uxEvents.length === 0}
               >
-                {t("計測をクリア")}
+                {t("計測を消去")}
               </Button>
             }
           >
@@ -275,7 +293,7 @@ export function DiagnosticsPane() {
             <Card title={t("最近の実行ログ")} icon={<FileText size={13} />}>
               {recentLogs.isPending ? (
                 <div className="py-2 text-xs text-muted">
-                  {t("ログ読み込み中...")}
+                  {t("ログ読み込み中…")}
                 </div>
               ) : recentLogs.isError ? (
                 <ErrorAlert error={recentLogs.error} />

@@ -1,0 +1,55 @@
+name: Feature request
+description: 機能要望・改善提案
+title: "[feat] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 対象エディション
+      options:
+        - Desktop (Tauri)
+        - Docker (自宅鯖 / Web)
+        - 両方 / 共通
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 解決したい課題
+      description: 誰が、どんな場面で困っているか
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 提案する解決策
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 検討した代替案
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 想定する優先度
+      options:
+        - P0（事故・データ損失・セキュリティ）
+        - P1（導入・主要導線の摩擦）
+        - P2（品質・最適化）
+        - わからない
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 確認
+      options:
+        - label: 既存の Issue を検索し、重複がないことを確認しました
+          required: true

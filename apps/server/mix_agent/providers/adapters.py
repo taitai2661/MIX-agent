@@ -10,6 +10,24 @@ import httpx
 from anthropic import AsyncAnthropic
 from google import genai
 from google.genai import types
+from mix_agent.providers import chatgpt as chatgpt_oauth
+from mix_agent.providers.adapter_errors import (
+    EmbeddingNotSupported,
+    ProviderConfigurationError,
+    ProviderContextLimitError,
+    ProviderIncompleteResponseError,
+    anthropic_base_url,
+    is_context_limit_error,
+    is_nvidia_nim_chat_incompatible,
+    is_nvidia_nim_function_not_found,
+    is_retryable_provider_error,
+)
+from mix_agent.providers.capability_probe import VISION_DATA_URL
+from mix_agent.providers.catalog import get_preset
+from mix_agent.providers.chatgpt_config import CODEX_CLIENT_VERSION
+from mix_agent.providers.metadata import context_limit, resolve
+from mix_agent.providers.model_roles import chat_capability
+from mix_agent.providers.reasoning import request_options, show_summary
 from openai import (
     APIConnectionError,
     APIStatusError,
@@ -17,14 +35,6 @@ from openai import (
     BadRequestError,
     UnprocessableEntityError,
 )
-
-from mix_agent.providers import chatgpt as chatgpt_oauth
-from mix_agent.providers.capability_probe import VISION_DATA_URL
-from mix_agent.providers.catalog import get_preset
-from mix_agent.providers.chatgpt_config import CODEX_CLIENT_VERSION
-from mix_agent.providers.metadata import context_limit, resolve
-from mix_agent.providers.model_roles import chat_capability
-from mix_agent.providers.reasoning import request_options, show_summary
 
 PROVIDER_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 
@@ -102,86 +112,24 @@ EMBEDDING_DEFAULT_MODELS = {
 }
 
 
-class EmbeddingNotSupported(RuntimeError):
-    """This provider cannot embed; callers must fall back to lexical ranking."""
-
-
-class ProviderConfigurationError(ValueError):
-    pass
-
-
-class ProviderContextLimitError(RuntimeError):
-    """A provider explicitly rejected the request for exceeding its context limit."""
-
-
-class ProviderIncompleteResponseError(RuntimeError):
-    """The provider stream ended before returning its final response."""
-
-
-def is_retryable_provider_error(exc):
-    """Return whether a provider failure is safe to retry on another model."""
-    if isinstance(exc, ProviderIncompleteResponseError) or is_context_limit_error(exc):
-        return True
-    if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError)):
-        return True
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code in {408, 425, 429, 500, 502, 503, 504}
-    return False
-
-
-def is_nvidia_nim_function_not_found(provider, exc):
-    """Identify NVIDIA's catalog-visible but unavailable hosted-model response.
-
-    NVIDIA NIM may list a model while its hosted inference function is not
-    available to the current account.  Keep this narrow so ordinary 404s never
-    become Auto retry candidates.
-    """
-    if provider.get("preset_id") != "nvidia-nim":
-        return False
-    response = getattr(exc, "response", None)
-    status_code = getattr(response, "status_code", None) or getattr(exc, "status_code", None)
-    if status_code != 404:
-        return False
-    details = " ".join(
-        str(value) for value in (exc, getattr(exc, "body", ""), getattr(response, "text", "")) if value
-    ).casefold()
-    return "function" in details and "not found" in details
-
-
-def is_nvidia_nim_chat_incompatible(provider, model_id, exc):
-    """Identify a known NIM special-purpose model rejected by chat completions."""
-    if provider.get("preset_id") != "nvidia-nim" or chat_capability("nvidia", model_id) is not False:
-        return False
-    response = getattr(exc, "response", None)
-    status_code = getattr(response, "status_code", None) or getattr(exc, "status_code", None)
-    return status_code == 400
-
-
-def anthropic_base_url(url):
-    """Base URL for the Anthropic SDK, which appends ``/v1/messages`` itself.
-
-    OpenCode gateways and user-entered Anthropic URLs commonly already end in
-    ``/v1``; passing those straight through would request ``/v1/v1/messages``.
-    """
-    return url.rstrip("/").removesuffix("/v1")
-
-
-def is_context_limit_error(exc):
-    if isinstance(exc, ProviderContextLimitError):
-        return True
-    text = " ".join(str(value) for value in (exc, getattr(exc, "body", ""))).lower()
-    return any(
-        marker in text
-        for marker in (
-            "context length",
-            "context window",
-            "context limit",
-            "maximum context",
-            "too many tokens",
-            "input is too long",
-            "prompt is too long",
-        )
-    )
+# Re-exported from adapter_errors.py (split 2026-12); kept here for
+# backward compat: `from mix_agent.providers.adapters import X` still works.
+__all__ = [
+    "EmbeddingNotSupported",
+    "ProviderConfigurationError",
+    "ProviderContextLimitError",
+    "ProviderIncompleteResponseError",
+    "is_retryable_provider_error",
+    "is_nvidia_nim_function_not_found",
+    "is_nvidia_nim_chat_incompatible",
+    "anthropic_base_url",
+    "is_context_limit_error",
+    "Adapter",
+    "DEFAULT_URLS",
+    "CAPABILITIES",
+    "EMBEDDING_DEFAULT_MODELS",
+    "PROVIDER_TIMEOUT",
+]
 
 
 class Adapter:

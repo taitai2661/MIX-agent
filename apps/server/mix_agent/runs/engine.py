@@ -3,8 +3,6 @@ import logging
 import threading
 from datetime import UTC, datetime
 
-from sqlalchemy import select
-
 from mix_agent.auth.security import read_secret
 from mix_agent.context.types import ContextBudgetError
 from mix_agent.db.models import (
@@ -25,12 +23,6 @@ from mix_agent.providers.adapters import (
 )
 from mix_agent.reliability import classify_failure, retry_after, usage_scope
 from mix_agent.reliability import record as record_reliability
-from mix_agent.runs.state import TERMINAL, can_transition, transition_run
-from mix_agent.tools.execute import is_user_artifact, runner_request
-from mix_agent.tools.registry import registry
-from mix_agent.usage import record as record_usage
-
-
 from mix_agent.runs.engine_context import _maybe_compact_context
 from mix_agent.runs.engine_provider import _handle_provider_stream, _process_provider_response
 from mix_agent.runs.engine_routing import (
@@ -56,6 +48,12 @@ from mix_agent.runs.engine_tools import (
     complete_tool_call,
     execute_prepared_calls,
 )
+from mix_agent.runs.state import TERMINAL, can_transition, transition_run
+from mix_agent.runs.steering import take as take_steering
+from mix_agent.tools.execute import is_user_artifact, runner_request
+from mix_agent.tools.registry import registry
+from mix_agent.usage import record as record_usage
+from sqlalchemy import select
 
 LOGGER = logging.getLogger(__name__)
 
@@ -229,6 +227,21 @@ async def drive(run_id):
                 db.refresh(run)
                 if run.status == "cancelled":
                     return
+                # Turn boundary: fold messages queued mid-run into history as
+                # user turns, exactly like the Desktop engine's steering drain.
+                # Editing/removing is only possible before this point.
+                steerings = take_steering(run)
+                if steerings:
+                    update(
+                        run,
+                        history=[
+                            *run.data.get("history", []),
+                            *({"role": "user", "content": text} for text in steerings),
+                        ],
+                    )
+                    emit(db, run.id, "steering_applied", {"count": len(steerings)})
+                    db.commit()
+                    db.refresh(run)
                 if run.data.get("browser_pause_requested"):
                     update(
                         run,
@@ -822,6 +835,20 @@ async def scheduler():
                     import logging
 
                     logging.getLogger(__name__).exception("capability probe pass failed")
+                # Re-fetch provider catalogues whose refresh/retry is due so a
+                # failed or stale model list recovers without manual action.
+                from mix_agent.api.provider_sync import sync_due_providers
+
+                try:
+                    with SessionLocal() as db:
+                        await asyncio.wait_for(
+                            sync_due_providers(db),
+                            timeout=config.MODEL_SYNC_TICK_TIMEOUT_SECONDS,
+                        )
+                except Exception:
+                    import logging
+
+                    logging.getLogger(__name__).exception("automatic model sync pass failed")
         except Exception:
             delay = 30.0
             import logging

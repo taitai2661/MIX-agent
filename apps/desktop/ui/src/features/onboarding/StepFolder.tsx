@@ -91,7 +91,7 @@ export function StepFolder({
         <div className="flex flex-col gap-4">
           <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-line-strong bg-inset px-5 py-7 text-center">
             <span className="grid size-11 place-items-center rounded-2xl bg-brand-soft text-brand">
-              <Folder size={20} aria-hidden="true" />
+              <Folder size={16} aria-hidden="true" />
             </span>
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-sm font-medium text-fg">

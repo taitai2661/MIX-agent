@@ -73,16 +73,18 @@ function PresetChips({
   return (
     <div className="provider-chip-row">
       {items.map((preset) => (
-        <button
+        <Button
           key={preset.id}
           type="button"
+          variant="outline"
           className={
             "provider-chip" + (selectedId === preset.id ? " is-selected" : "")
           }
+          aria-pressed={selectedId === preset.id}
           onClick={() => onPick(preset)}
         >
           {preset.name}
-        </button>
+        </Button>
       ))}
     </div>
   );
@@ -303,7 +305,7 @@ export function Providers() {
         setNotice(
           "Providerは保存しましたが、" +
             missing +
-            " 接続を確認して「モデル取得」で再試行してください。",
+            " バックグラウンドで自動再試行します。",
         );
       }
       void qc.invalidateQueries({ queryKey: ["/providers"] });
@@ -361,7 +363,7 @@ export function Providers() {
       <Title
         title="AI Providers"
         sub={t(
-          "接続を選んでAPI Keyを保存すると、モデル一覧とAuto候補を自動設定します。",
+          "接続を選んでAPI Keyを保存すると、モデル一覧とAuto候補を自動設定します。取得は後も自動で更新されます。",
         )}
         action={
           <Button
@@ -723,7 +725,7 @@ export function Providers() {
                   onClick={() => action(row, "sync-models")}
                 >
                   <RefreshCw size={14} />
-                  {t("モデル取得")}
+                  {t("今すぐ取得")}
                 </Button>
                 <Button
                   variant="ghost"

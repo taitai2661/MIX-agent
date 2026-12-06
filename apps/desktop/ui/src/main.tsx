@@ -7,6 +7,7 @@ import { applyTheme, storedTheme } from "./lib/theme";
 import { detectPlatformFromUa } from "./lib/platform";
 import { pruneComposerDrafts } from "./lib/drafts";
 import { Button } from "./components/ui/button";
+import { reportUIError } from "./components/ErrorBoundary";
 import "./styles/tokens.css";
 
 // Apply the persisted theme before the first paint to avoid a flash.
@@ -67,6 +68,8 @@ class AppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
       error,
       info.componentStack,
     );
+    // Also emit a structured tracing event so support bundles include it.
+    reportUIError("AppRoot", error, info);
   }
 
   render(): ReactNode {

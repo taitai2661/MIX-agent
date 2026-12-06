@@ -117,54 +117,54 @@ Where a package resolves to different versions in different workspaces, all are 
 | Package | Version | Ecosystem |
 | :--- | :--- | :--- |
 | `@eslint/js` | `9.39.5` | npm |
-| `@playwright/test` | `1.62.1` | npm |
-| `@radix-ui/react-dialog` | `1.1.23` | npm |
-| `@radix-ui/react-dropdown-menu` | `2.1.24` | npm |
-| `@radix-ui/react-label` | `2.1.15` | npm |
-| `@radix-ui/react-popover` | `1.1.23` | npm |
-| `@radix-ui/react-separator` | `1.1.15` | npm |
-| `@radix-ui/react-slot` | `1.3.3` | npm |
-| `@radix-ui/react-switch` | `1.3.7` | npm |
-| `@radix-ui/react-tabs` | `1.1.21` | npm |
-| `@radix-ui/react-tooltip` | `1.2.16` | npm |
-| `@tailwindcss/vite` | `4.3.3` | npm |
-| `@tanstack/react-query` | `5.102.8, 5.104.0` | npm |
-| `@tanstack/react-virtual` | `3.14.25` | npm |
-| `@tauri-apps/api` | `2.12.0` | npm |
-| `@tauri-apps/cli` | `2.12.1, 2.12.4` | npm |
-| `@tauri-apps/plugin-notification` | `2.5.0` | npm |
+| `@playwright/test` | `1.65.2` | npm |
+| `@radix-ui/react-dialog` | `1.3.1` | npm |
+| `@radix-ui/react-dropdown-menu` | `2.2.1` | npm |
+| `@radix-ui/react-label` | `2.1.17` | npm |
+| `@radix-ui/react-popover` | `1.3.1` | npm |
+| `@radix-ui/react-separator` | `1.2.0` | npm |
+| `@radix-ui/react-slot` | `1.5.0` | npm |
+| `@radix-ui/react-switch` | `1.4.1` | npm |
+| `@radix-ui/react-tabs` | `1.2.1` | npm |
+| `@radix-ui/react-tooltip` | `1.4.1` | npm |
+| `@tailwindcss/vite` | `4.3.5` | npm |
+| `@tanstack/react-query` | `5.108.4` | npm |
+| `@tanstack/react-virtual` | `3.14.31` | npm |
+| `@tauri-apps/api` | `2.13.0` | npm |
+| `@tauri-apps/cli` | `2.12.4, 2.13.0` | npm |
+| `@tauri-apps/plugin-notification` | `2.8.1` | npm |
 | `@tauri-apps/plugin-os` | `2.4.0` | npm |
-| `@tauri-apps/plugin-window-state` | `2.5.0` | npm |
+| `@tauri-apps/plugin-window-state` | `2.5.1` | npm |
 | `@testing-library/jest-dom` | `7.0.1` | npm |
 | `@testing-library/react` | `16.3.3` | npm |
-| `@testing-library/user-event` | `14.6.7` | npm |
-| `@types/node` | `22.20.4` | npm |
-| `@types/react` | `19.2.18, 19.3.0` | npm |
-| `@types/react-dom` | `19.2.5, 19.3.0` | npm |
+| `@testing-library/user-event` | `14.6.14` | npm |
+| `@types/node` | `22.20.7` | npm |
+| `@types/react` | `19.3.3` | npm |
+| `@types/react-dom` | `19.3.0` | npm |
 | `@vitejs/plugin-react` | `4.7.0` | npm |
-| `@vitest/coverage-v8` | `3.2.7` | npm |
+| `@vitest/coverage-v8` | `4.1.12` | npm |
 | `axe-core` | `4.14.0` | npm |
 | `class-variance-authority` | `0.7.1` | npm |
 | `clsx` | `2.1.1` | npm |
 | `eslint` | `9.39.5` | npm |
 | `eslint-plugin-jsx-a11y` | `6.10.2` | npm |
 | `eslint-plugin-react-hooks` | `5.2.0` | npm |
-| `jsdom` | `30.1.1, 30.1.3` | npm |
+| `jsdom` | `30.1.3` | npm |
 | `lucide-react` | `0.511.0` | npm |
 | `openapi-typescript` | `7.13.0` | npm |
 | `prettier` | `3.5.3` | npm |
-| `react` | `19.2.8, 19.3.0` | npm |
-| `react-dom` | `19.2.8, 19.3.0` | npm |
+| `react` | `19.3.1` | npm |
+| `react-dom` | `19.3.1` | npm |
 | `react-markdown` | `10.1.0` | npm |
-| `react-router-dom` | `7.18.3` | npm |
+| `react-router-dom` | `7.18.7` | npm |
 | `remark-breaks` | `4.0.0` | npm |
 | `remark-gfm` | `4.0.1` | npm |
-| `tailwind-merge` | `3.6.0, 3.7.0` | npm |
-| `tailwindcss` | `4.3.3` | npm |
+| `tailwind-merge` | `3.7.3` | npm |
+| `tailwindcss` | `4.3.5` | npm |
 | `typescript` | `5.8.3` | npm |
-| `typescript-eslint` | `8.70.1, 8.72.1` | npm |
-| `vite` | `6.4.3` | npm |
-| `vitest` | `3.2.7` | npm |
+| `typescript-eslint` | `8.74.0` | npm |
+| `vite` | `6.4.6` | npm |
+| `vitest` | `4.1.12` | npm |
 | `zustand` | `4.5.7` | npm |
 
 ## 5. Desktop Rust Crates (Summary)

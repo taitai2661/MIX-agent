@@ -1,5 +1,5 @@
 /// <reference types="vitest" />
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
@@ -43,6 +43,12 @@ export default defineConfig({
     // update-payload cost). `chunkSizeWarningLimit` is a warning, not a hard
     // CI failure; do not raise it without moving the weight into a lazy chunk
     // first (see `manualChunks` below and the `lazy` panes in App.tsx).
+    // The hard gate lives in `../scripts/check-bundle-budget.mjs`, run via
+    // `pnpm build:budget`: per-chunk raw 600 kB (same as the warning limit)
+    // plus a total-JS-gzip ceiling, so dependency creep fails the build.
+    // Kept as `hidden` (not `false`) deliberately: the maps ship without a
+    // `sourceMappingURL` comment, so production stays clean while beta
+    // backtraces remain actionable — `false` would blind prod debugging.
     chunkSizeWarningLimit: 600,
     reportCompressedSize: true,
     rollupOptions: {
@@ -87,14 +93,47 @@ export default defineConfig({
       reporter: ["text", "lcov"],
       // Floor, not ceiling: new code should arrive tested, and a dip below
       // the line fails CI so drift is caught at the PR, not in review.
-      // Ratchet: re-baselined 2026-11-08 against the full run
-      // (measured 52.47 / 55.21 / 77.97 for lines / functions / branches),
-      // kept just below the measurement so unrelated suites do not flake.
+      // Ratchet: re-baselined 2026-12-06 against the full run
+      // (measured 70.46 / 64.55 / 61.87 for lines / functions / branches),
+      // statements 68.93. Floors sit just below the measurement so unrelated
+      // suites do not flake. The 2026-12-01 branch floor (78.5) cannot be
+      // restored until the newly included surfaces are tested.
       thresholds: {
-        lines: 52,
-        functions: 53.5,
-        branches: 77.5,
-        statements: 52,
+        lines: 68,
+        functions: 62,
+        branches: 61,
+        statements: 66,
+        // The global floor says nothing about the shell and the permission
+        // surfaces, which used to sit at 0%. Per-file floors keep those smoke
+        // tests (and the code they render) from silently drifting away again.
+        // Values are just below the achieved coverage of the focused suites:
+        // App 64/58/19/64, ApprovalDrawer 100/94/100/100,
+        // ToolsPane 92/64/100/92, UpdateSettings 78/44/67/78
+        // (statements / branches / functions / lines).
+        "src/App.tsx": {
+          lines: 60,
+          functions: 15,
+          branches: 50,
+          statements: 60,
+        },
+        "src/features/tools/ApprovalDrawer.tsx": {
+          lines: 95,
+          functions: 95,
+          branches: 85,
+          statements: 95,
+        },
+        "src/features/tools/ToolsPane.tsx": {
+          lines: 85,
+          functions: 90,
+          branches: 55,
+          statements: 85,
+        },
+        "src/features/settings/UpdateSettings.tsx": {
+          lines: 70,
+          functions: 55,
+          branches: 35,
+          statements: 70,
+        },
       },
     },
   },

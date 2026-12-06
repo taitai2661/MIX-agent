@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { beforeEach, afterEach, describe, expect, it } from "vitest";
 import { setLanguage } from "./i18n";
 import { browserInstallNotice } from "./browser-install-notifier";
+
+beforeEach(() => setLanguage("ja"));
 
 afterEach(() => setLanguage("ja"));
 

@@ -1,8 +1,6 @@
 import asyncio
 import json
 
-from sqlalchemy import select
-
 from mix_agent.db.models import (
     Message,
     ToolCall,
@@ -12,10 +10,6 @@ from mix_agent.providers.adapters import (
     Adapter,
     ProviderIncompleteResponseError,
 )
-from mix_agent.tools.execute import is_user_artifact
-from mix_agent.tools.registry import fingerprint
-
-
 from mix_agent.runs.engine_support import (
     STREAM_TEXT_FLUSH_SECONDS,
     _reject_tool_call,
@@ -31,6 +25,9 @@ from mix_agent.runs.engine_support import (
     wait_for_provider_slot,
 )
 from mix_agent.runs.engine_tools import complete_tool_call
+from mix_agent.tools.execute import is_user_artifact
+from mix_agent.tools.registry import fingerprint
+from sqlalchemy import select
 
 
 async def _handle_provider_stream(

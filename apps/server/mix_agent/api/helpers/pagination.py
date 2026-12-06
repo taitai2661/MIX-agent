@@ -17,9 +17,8 @@ signal to extract the next cluster, not to raise the number.
 
 from __future__ import annotations
 
-from sqlalchemy import select
-
 from mix_agent.db.models import Approval, Memory, Run, ToolCall
+from sqlalchemy import select
 
 # How many messages of one conversation the transcript endpoint returns at
 # most.

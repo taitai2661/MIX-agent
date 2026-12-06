@@ -1,8 +1,11 @@
-import { expect, it } from "vitest";
+import { beforeEach, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { BrowserSettings } from "./ToolSettings";
+
+beforeEach(() => setLanguage("ja"));
 
 it("shows the overall Browser install percentage and stage", () => {
   const client = new QueryClient();

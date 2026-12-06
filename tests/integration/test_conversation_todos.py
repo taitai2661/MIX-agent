@@ -1,12 +1,11 @@
 """Conversation-scoped todos: mirroring, API exposure, and prompt carry-over."""
 
-from sqlalchemy import select
-
 from mix_agent.api import routes_messages
 from mix_agent.db.models import Conversation, Model, Provider, Run, ToolCall, User, uid
 from mix_agent.db.session import SessionLocal
 from mix_agent.runs import engine
 from mix_agent.tools.registry import BUILTINS
+from sqlalchemy import select
 
 
 def make_agent_run():

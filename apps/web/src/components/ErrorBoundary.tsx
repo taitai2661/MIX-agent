@@ -10,6 +10,46 @@ interface State {
   error: Error | null;
 }
 
+/** Best-effort scrub so a quoted provider response cannot put a credential in
+ *  a console capture that a user attaches to a support request. */
+export function redactForLog(text: string): string {
+  return text
+    .replace(/:\/\/[^/@\s]+@/g, "://[REDACTED]@")
+    .replace(/\b(bearer\s+)\S+/gi, "$1[REDACTED]")
+    .replace(/\b(sk-|rk-|ghp_|gho_|xox[bp]-|ko-)[\w-]+/gi, "[REDACTED]")
+    .replace(
+      /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|secret|client[_-]?secret|authorization|credential|cookie|session)\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi,
+      "$1[REDACTED]",
+    );
+}
+
+/** There is no client-error reporting endpoint in this API today, so the
+ *  structured event goes to the console only. Do not invent a REST route:
+ *  users would have to trust a new unauthenticated surface for arbitrary
+ *  payloads. Keeping one JSON object per crash makes an existing console log
+ *  collector able to pick it up without a schema change later. */
+export function logUIError(
+  component: string,
+  error: Error,
+  info?: ErrorInfo | null,
+): void {
+  const path =
+    typeof window === "undefined" ? "" : window.location.pathname || "";
+  const match = path.match(/^\/chat\/([^/]+)/);
+  const payload = {
+    event: "ui_error",
+    component: redactForLog(component) || "App",
+    message: redactForLog(error?.message ?? String(error)),
+    stack: error?.stack ? redactForLog(error.stack) : null,
+    component_stack: info?.componentStack
+      ? redactForLog(info.componentStack)
+      : null,
+    route: path ? redactForLog(path) : null,
+    conversation_id: match ? redactForLog(decodeURIComponent(match[1])) : null,
+  };
+  console.error("MIX-agent UI error boundary", JSON.stringify(payload));
+}
+
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false, error: null };
 
@@ -18,7 +58,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("ErrorBoundary", error, info);
+    logUIError("App", error, info);
   }
 
   render() {

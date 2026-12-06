@@ -1,34 +1,35 @@
 """Run status state machine.
 
 The PostgreSQL ``runs.status`` column is the single authoritative Run state.
-This module is the one place that defines which statuses exist and which
-transitions are permitted.  Every Run status change must go through
-:func:`transition_run`, which also emits the matching ``status`` Event so the
-persisted status and the event trail never diverge.
+The status *vocabulary* is generated from
+``packages/tool_contracts/run_events.json`` by ``scripts/sync-run-status.py``
+so the Docker and Desktop UIs cannot drift; the permitted transitions stay in
+this module. Every Run status change must go through :func:`transition_run`,
+which also emits the matching ``status`` Event so the persisted status and the
+event trail never diverge.
 """
 
 from __future__ import annotations
 
-RUN_STATES = frozenset(
-    {
-        "queued",
-        "running",
-        "waiting_approval",
-        "paused",
-        "budget_extension_pending",
-        "completed",
-        "failed",
-        "cancelled",
-        "interrupted",
-    }
+from mix_agent.runs.status_generated import (
+    ACTIVE_STATES,
+    BUSY_STATES,
+    NON_TERMINAL_STATES,
+    RUN_STATES,
+    TERMINAL_STATES,
 )
-
-TERMINAL_STATES = frozenset({"completed", "failed", "cancelled", "interrupted"})
 
 # Legacy alias kept for engine code that predates this module.
 TERMINAL = TERMINAL_STATES
 
-NON_TERMINAL_STATES = RUN_STATES - TERMINAL_STATES
+__all__ = [
+    "ACTIVE_STATES",
+    "BUSY_STATES",
+    "NON_TERMINAL_STATES",
+    "RUN_STATES",
+    "TERMINAL",
+    "TERMINAL_STATES",
+]
 
 # Permitted transitions, derived from the existing engine/API behaviour.
 # ``interrupted -> queued`` is the explicit resume path used by the existing

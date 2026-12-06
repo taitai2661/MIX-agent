@@ -72,6 +72,126 @@ export interface PickerFilter {
   extensions: string[];
 }
 
+/** Per-call options for {@link invokeWithTimeout}. */
+export interface InvokeTimeoutOptions {
+  /** Per-attempt timeout in milliseconds. Defaults to 30_000. */
+  timeoutMs?: number;
+  /** Extra attempts after the first failure or timeout. Defaults to 0. */
+  retries?: number;
+  /**
+   * HTTP-like method of the command for the idempotency guard. Tauri commands
+   * have no real method, so callers annotate read-only commands with `"GET"`;
+   * anything else is treated as potentially mutating. Defaults to `"POST"`
+   * (fail-closed: unknown commands are assumed non-idempotent).
+   */
+  method?: string;
+  /**
+   * When `true` (default), a `retries > 0` request for a non-`GET` method is
+   * forced to 0 with a `console.warn`: re-issuing a timed-out write can
+   * execute it twice on the backend. Pass `onlyIdempotent: false` only when
+   * the command is known safe to replay.
+   */
+  onlyIdempotent?: boolean;
+}
+
+/**
+ * `invoke` with a per-attempt timeout and bounded retries.
+ *
+ * Tauri's `invoke` takes no cancellation signal, so the timeout is enforced
+ * with an `AbortController` racing the in-flight call: when the timer fires
+ * the race rejects with a timeout error while the late backend reply is
+ * swallowed (a no-op rejection handler is attached up front so it never
+ * surfaces as an unhandled rejection). Retries re-issue the command from
+ * scratch, so only idempotent reads or explicitly retried writes should opt
+ * in via `retries`.
+ *
+ * The existing `api` table keeps calling `invoke` directly; reach for this
+ * helper for slow or flaky commands (local-runtime probes, update checks)
+ * that must not hang the UI forever.
+ */
+export async function invokeWithTimeout<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+  options?: InvokeTimeoutOptions,
+): Promise<T> {
+  const timeoutMs = options?.timeoutMs ?? 30_000;
+  let retries = options?.retries ?? 0;
+  // Footgun guard: retrying a write re-issues the command from scratch, so a
+  // timed-out-but-actually-executed write would run twice. Unless the caller
+  // explicitly opts out (`onlyIdempotent: false`) or marks the call `"GET"`,
+  // retries on a potentially mutating command are forced to 0 instead of
+  // silently double-executing. Read-only callers keep working by passing
+  // `method: "GET"`.
+  const method = options?.method ?? "POST";
+  const onlyIdempotent = options?.onlyIdempotent ?? true;
+  if (onlyIdempotent && retries > 0 && method !== "GET") {
+    console.warn(
+      `invokeWithTimeout <${cmd}>: retries=${retries} requested for a non-GET ` +
+        `command; forcing retries to 0 (pass onlyIdempotent: false if the ` +
+        `command is safe to replay).`,
+    );
+    retries = 0;
+  }
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const pending = invoke<T>(cmd, args);
+    // The race loser may still reject after the timeout won; mark it handled
+    // so the late reply does not trip the unhandled-rejection detector.
+    pending.catch(() => undefined);
+    try {
+      const result = await Promise.race([
+        pending,
+        new Promise<never>((_, reject) => {
+          controller.signal.addEventListener(
+            "abort",
+            () =>
+              reject(
+                new Error(
+                  `invoke "${cmd}" timed out after ${timeoutMs}ms ` +
+                    `(attempt ${attempt + 1}/${retries + 1})`,
+                ),
+              ),
+            { once: true },
+          );
+        }),
+      ]);
+      clearTimeout(timer);
+      return result;
+    } catch (err) {
+      clearTimeout(timer);
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
+/** Back-compat alias: the `api` facade and older call sites use `invoke`. */
+export { invoke as tauriInvoke };
+
+/** B10 Memory共有パック — `mixd-memory-pack/1` export/import. */
+export interface MemoryPackExportView {
+  json: string;
+  items: number;
+  links: number;
+  truncated: boolean;
+}
+
+export interface MemoryPackImportView {
+  dry_run: boolean;
+  trusted: boolean;
+  items: number;
+  links: number;
+  report: {
+    created: number;
+    reinforced: number;
+    skipped_sensitive: number;
+    links_restored: number;
+  };
+  warnings: string[];
+}
+
 export const api = {
   health: () => invoke<HealthReport>("health"),
 
@@ -466,6 +586,18 @@ export const api = {
       memoryId,
       limit: limit ?? null,
     }),
+  /** B10: export the current Memory set as `mixd-memory-pack/1` JSON. */
+  exportMemoryPack: () => invoke<MemoryPackExportView>("export_memory_pack"),
+  /**
+   * B10: import a pack. `dry_run` defaults to true and `trust` to false;
+   * the UI always previews before asking for an explicit write.
+   */
+  importMemoryPack: (input: {
+    content?: string | null;
+    path?: string | null;
+    trust?: boolean;
+    dry_run?: boolean;
+  }) => invoke<MemoryPackImportView>("import_memory_pack", { input }),
   /**
    * §3 `resolve_conflict`. `prefer` is `null` to keep §3's own default — **the
    * already-stored side wins** — and one of the two ids to adopt that side
@@ -647,6 +779,9 @@ export const api = {
     invoke<string>("get_recent_logs", { lines: lines ?? null }),
   exportDiagnostics: () => invoke<DiagnosticsExport>("export_diagnostics"),
   diagnosticsBundle: () => invoke<string>("diagnostics_bundle"),
+  /** Forward a React boundary crash to the Rust log tail in support bundles. */
+  reportUiError: (input: UiErrorPayload) =>
+    invoke<void>("report_ui_error", { input }),
 
   previewFileDiff: (
     path: string,
@@ -711,6 +846,15 @@ export const api = {
   pendingUpdate: () => invoke<UpdateInfo | null>("pending_update"),
   installUpdateNow: () => invoke<void>("install_update_now"),
 };
+
+/** Structured WebView exception forwarded into the diagnostics log tail. */
+export interface UiErrorPayload {
+  component: string;
+  message: string;
+  stack: string | null;
+  route: string | null;
+  conversation_id: string | null;
+}
 
 export interface SteeringMessageView {
   seq: number;

@@ -31,7 +31,10 @@ export const DialogContent = forwardRef<
 ) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] animate-fade" />
+      <DialogPrimitive.Overlay
+        data-occludes-native-browser="true"
+        className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] animate-fade"
+      />
       <DialogPrimitive.Content
         ref={ref}
         className={cn(

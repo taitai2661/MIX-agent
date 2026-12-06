@@ -16,8 +16,8 @@ import {
 } from "@/lib/queries";
 import { useUi, surfaceForMode } from "@/lib/ui";
 import { getLastModelForSurface } from "@/lib/modelPrefs";
-import { SETTINGS_QUERY_KEY } from "@/lib/settings";
 import type { MessageView, ModelView, RunView } from "@/lib/types";
+import { SETTINGS_QUERY_OPTIONS } from "@/lib/settings";
 import { nextVisit, type Welcome } from "./greeting";
 import {
   ChatComposerProvider,
@@ -27,9 +27,8 @@ import { Composer, type DraftAttachment } from "./Composer";
 import { localRuntimeForModel } from "@/lib/localRuntime";
 import { recordUxEvent } from "@/lib/uxEvents";
 import { RunStatusBar } from "./RunStatusBar";
-import { SteeringQueue } from "./SteeringQueue";
+import { reportSteeringSubmission, SteeringQueue } from "./SteeringQueue";
 import { Transcript } from "./Transcript";
-import { ApprovalBanner } from "./ApprovalBanner";
 import { ErrorBox } from "@/components/shared";
 import { PaneErrorBoundary } from "@/components/PaneErrorBoundary";
 import { markOnce } from "@/lib/perf";
@@ -74,16 +73,9 @@ function ChatPaneBody() {
   const projects = useProjects();
   const providers = useProviders();
   const localRuntimes = useLocalRuntimes();
-  const settings = useQuery({
-    queryKey: SETTINGS_QUERY_KEY,
-    queryFn: api.getSettings,
-    // `useSettingsForm()` edits this very cache entry in place with
-    // `staleTime: Infinity`. With the default (0) a view switch remounted this
-    // query, refetched the server row and silently discarded the user's
-    // in-flight settings draft before the autosave debounce fired.
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-  });
+  // Settings are read for the local-runtime auto-start preference only; the
+  // approval surface no longer depends on this row.
+  const settings = useQuery(SETTINGS_QUERY_OPTIONS).data;
   // A temporary send that created its own conversation: once the run ends the
   // backend deletes that thread, so the composer has to let go of it too.
   const [temporaryNewId, setTemporaryNewId] = useState<string | null>(null);
@@ -172,6 +164,10 @@ function ChatPaneBody() {
       : null,
   );
   const liveConversationId = liveRunId ? activeConversationId : null;
+  // Approvals are answered from one place: the run status bar's 承認 action
+  // opens the review drawer. The in-flow ApprovalCard stays for context and
+  // for the dangerous-command acknowledgement, but it is not a second entry
+  // point — the status bar and the title-bar indicator both lead to the drawer.
   // The persisted row carries the authoritative start time. Using it means the
   // status bar shows the real elapsed time after reopening a running thread,
   // instead of restarting from 0:00 when this component remounts.
@@ -288,7 +284,7 @@ function ChatPaneBody() {
         // Auto-start only when the user opted in, and never after they
         // explicitly stopped the runtime (the Stop button would otherwise be
         // undone by the next message).
-        const autoStart = settings.data?.local_auto_start === true;
+        const autoStart = settings?.local_auto_start === true;
         if (
           runtime &&
           !runtime.online &&
@@ -549,39 +545,44 @@ function ChatPaneBody() {
 
   // Stable identities for the memoized `Composer`. Inline arrows here meant a
   // fresh prop on every store flush, so the composer — with its model, mode and
-  // project menus — re-rendered ~16×/second while a run streamed. Deps use the
-  // stable `mutate`/`mutateAsync` functions, not the mutation result objects
-  // whose identity changes per render.
+  // project menus — re-rendered ~16×/second while a run streamed. The mutate
+  // functions are read into plain identifiers first: a `foo.bar` member in the
+  // dep array trips `exhaustive-deps` ("complex expression"), while these
+  // bindings are stable (react-query guarantees `mutate`/`mutateAsync`
+  // identity) and satisfy the rule without a disable comment.
+  const sendMutateAsync = sendMessage.mutateAsync;
+  const editMutateAsync = editMessage.mutateAsync;
+  const cancelMutate = cancel.mutate;
   const onSend = useCallback(
     (
       content: string,
       attachments: DraftAttachment[],
       options: { temporaryMode: boolean; allowTools: boolean },
-    ) => sendMessage.mutateAsync({ content, attachments, ...options }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sendMessage.mutateAsync],
+    ) => sendMutateAsync({ content, attachments, ...options }),
+    [sendMutateAsync],
   );
   const onEditMessage = useCallback(
     (messageId: string, content: string) =>
-      editMessage.mutateAsync({ messageId, content }).then(() => {
+      editMutateAsync({ messageId, content }).then(() => {
         // Editing truncates the transcript; paged-in older rows may include
         // turns the backend just removed.
         setOlderMessages([]);
         setHasOlder(false);
       }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [editMessage.mutateAsync],
+    [editMutateAsync],
   );
   const onStop = useCallback(() => {
-    if (liveRunId) cancel.mutate(liveRunId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveRunId, cancel.mutate]);
+    if (liveRunId) cancelMutate(liveRunId);
+  }, [liveRunId, cancelMutate]);
   // Send text to the running agent. `steer_run` returns false when the Run has
   // already finished, in which case the text becomes an ordinary new turn
   // rather than disappearing into a queue nobody will drain.
   const onSteer = useCallback(
     async (content: string) => {
       if (liveRunId) {
+        // Show the message immediately in the queue strip; the poll reconciles
+        // the optimistic row once the engine persists it at the next turn.
+        reportSteeringSubmission(liveRunId, content);
         const accepted = await api.steerRun(liveRunId, content);
         if (accepted) {
           if (activeConversationId) {
@@ -612,12 +613,11 @@ function ChatPaneBody() {
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const m = list[i];
       if (m.role === "user") {
-        await editMessage.mutateAsync({ messageId: m.id, content: m.content });
+        await editMutateAsync({ messageId: m.id, content: m.content });
         return;
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleMessages, editMessage.mutateAsync]);
+  }, [visibleMessages, editMutateAsync]);
 
   // The empty-state greeting is picked once per visit, from the workspace
   // snapshot. While the thread list is still in flight the Transcript falls
@@ -647,7 +647,6 @@ function ChatPaneBody() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {liveApproval && <ApprovalBanner approval={liveApproval} />}
       <PaneErrorBoundary name="Transcript" resetKeys={[activeConversationId]}>
         <Transcript
           // Scroll state (`stuck`, previous message count) belongs to one

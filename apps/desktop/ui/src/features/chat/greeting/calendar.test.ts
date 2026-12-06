@@ -1,3 +1,10 @@
+/// Canonical greeting calendar shared by both UI editions.
+///
+/// This file lives in packages/greeting-core and is copied into
+/// `apps/web/src/features/chat/greeting/calendar.ts` and
+/// `apps/desktop/ui/src/features/chat/greeting/calendar.ts` by
+/// `scripts/sync-greeting.py`. Edit it here, not in the editions.
+
 import { describe, expect, it } from "vitest";
 import {
   calendarDate,

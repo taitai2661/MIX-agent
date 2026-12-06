@@ -60,7 +60,7 @@ export function SpotlightSettings() {
         <ToggleRow
           label={t("Spotlightに索引を提供")}
           hint={t(
-            "会話・プロジェクト・ナレッジのタイトルをmacOSのSpotlight検索結果に表示します。",
+            "スレッド・プロジェクト・ナレッジのタイトルをmacOSのSpotlight検索結果に表示します。",
           )}
           checked={data.spotlight_enabled}
           onChange={(value) => patch({ spotlight_enabled: value })}
@@ -69,7 +69,7 @@ export function SpotlightSettings() {
         <ToggleRow
           label={t("本文も索引に含める")}
           hint={t(
-            "会話とナレッジの本文も検索対象にします。ツール出力・添付ファイル・認証情報は含まれません。",
+            "スレッドとナレッジの本文も検索対象にします。ツール出力・添付ファイル・認証情報は含まれません。",
           )}
           checked={data.spotlight_index_body}
           onChange={(value) => patch({ spotlight_index_body: value })}

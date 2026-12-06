@@ -64,7 +64,9 @@ export function Models() {
     <>
       <Title
         title={t("モデル")}
-        sub={t("対応機能を確認し、不明な項目は手動で設定できます。")}
+        sub={t(
+          "対応機能は自動で確認されます。必要な場合のみ手動で設定できます。",
+        )}
         action={
           <Button onClick={() => setOpen(!open)}>
             <Plus size={16} />
@@ -129,7 +131,7 @@ export function Models() {
       )}
       <div className="notice">
         {t(
-          "モデル一覧の取得だけでは、Tool CallingやVision対応は保証されません。確認した機能を「対応」に設定してください。",
+          "モデル一覧と対応機能は自動で取得・確認されます。必要な場合のみ手動で設定してください。",
         )}
       </div>
       <label className="tool-search models-search">
@@ -283,9 +285,7 @@ export function Models() {
         </div>
       ))}
       {!rows.data?.length && (
-        <Empty>
-          {t("Providerの「モデル取得」、または手動追加で登録できます。")}
-        </Empty>
+        <Empty>{t("Providerを追加するとモデルを自動取得します。")}</Empty>
       )}
       {!!rows.data?.length && !filteredRows.length && (
         <Empty>{t("該当するモデルがありません。")}</Empty>

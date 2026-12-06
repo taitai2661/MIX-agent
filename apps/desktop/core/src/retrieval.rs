@@ -15,7 +15,7 @@ use crate::providers_bridge::Message;
 // ---------------------------------------------------------------------------
 // Spec §2 `ranking` — the nine numbers.
 //
-// `desktop/docs/memory-spec.md` is the contract of record; these must agree
+// `docs/memory-spec.md` is the contract of record; these must agree
 // with its `ranking` block to the digit, because `scripts/check-memory-parity.py`
 // compares them against the Docker edition's `RANKING`. Renaming or retuning one
 // without the other is exactly the drift that check exists to catch.
@@ -79,6 +79,15 @@ const MAX_LEXICAL_CANDIDATES: i64 = 2000;
 const MAX_VECTOR_CANDIDATES: i64 = 256;
 /// Recency halves its lookahead every `180` days (spec §5.1).
 const RECENCY_DECAY_DAYS: f64 = 180.0;
+/// Knowledge has no relevance floor of its own, so a vector-only candidate
+/// needs a real similarity before it may consume a result slot. The raw
+/// [`vector_score`] maps cosine `[-1, 1]` onto `[0, 1]`, so `0.6` is cosine
+/// `0.2`: orthogonal or barely-related chunks no longer score a flat `0.3`.
+pub const MIN_KNOWLEDGE_VECTOR_SCORE: f64 = 0.6;
+/// Interactive Knowledge search embeds the query synchronously. Keep that
+/// round trip short so a stalled provider degrades to lexical quickly instead
+/// of making the UI wait for the bulk-backfill budget.
+const KNOWLEDGE_QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RetrievedBlock {
@@ -344,88 +353,9 @@ impl QueryTerms {
 /// that only matched verbatim. CJK runs are emitted as unigrams and bigrams so
 /// a phrase is matchable at character granularity, while Latin words keep their
 /// whole-token form.
-fn tokenize(query: &str) -> Vec<String> {
-    let mut tokens: Vec<String> = Vec::new();
-    let mut word = String::new();
-    let mut cjk: Vec<char> = Vec::new();
-    for ch in query.to_lowercase().chars() {
-        if ch.is_whitespace()
-            || matches!(
-                ch,
-                ',' | '.'
-                    | '、'
-                    | '。'
-                    | '，'
-                    | '．'
-                    | '!'
-                    | '?'
-                    | ':'
-                    | ';'
-                    | '('
-                    | ')'
-                    | '['
-                    | ']'
-                    | '"'
-                    | '\''
-                    | '/'
-                    | '|'
-                    | '·'
-                    | '「'
-                    | '」'
-            )
-        {
-            flush_word(&mut word, &mut tokens);
-            flush_cjk(&mut cjk, &mut tokens);
-        } else if is_cjk(ch) {
-            flush_word(&mut word, &mut tokens);
-            cjk.push(ch);
-        } else {
-            flush_cjk(&mut cjk, &mut tokens);
-            word.push(ch);
-        }
-    }
-    flush_word(&mut word, &mut tokens);
-    flush_cjk(&mut cjk, &mut tokens);
-    tokens.sort();
-    tokens.dedup();
-    tokens
-}
-
-fn is_cjk(ch: char) -> bool {
-    let c = ch as u32;
-    (0x3040..=0x30FF).contains(&c)       // kana
-        || (0x3400..=0x4DBF).contains(&c) // CJK extension A
-        || (0x4E00..=0x9FFF).contains(&c) // CJK unified
-        || (0xF900..=0xFAFF).contains(&c) // compatibility
-        || (0xFF66..=0xFF9F).contains(&c) // halfwidth kana
-        || (0x20000..=0x2FA1F).contains(&c) // extensions B+
-}
-
-fn flush_word(word: &mut String, tokens: &mut Vec<String>) {
-    if word.chars().count() > 1 {
-        tokens.push(word.clone());
-    }
-    word.clear();
-}
-
-fn flush_cjk(cjk: &mut Vec<char>, tokens: &mut Vec<String>) {
-    for ch in cjk.iter() {
-        tokens.push(ch.to_string());
-    }
-    for pair in cjk.windows(2) {
-        tokens.push(format!("{}{}", pair[0], pair[1]));
-    }
-    cjk.clear();
-}
-
-fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let mut clipped: String = text.chars().take(max).collect();
-    clipped.push('…');
-    clipped
-}
+// Tokenization lives in `retrieval_tokenizer.rs` (split 2026-12); re-exported
+// here so `crate::retrieval::tokenize` keeps working.
+pub use crate::retrieval_tokenizer::{clip, flush_cjk, flush_word, is_cjk, tokenize};
 
 /// A query embedding plus the model that produced it.
 ///
@@ -603,6 +533,20 @@ pub fn rank_score(lexical: f64, recency: f64, vector: Option<f64>) -> f64 {
                 + RECENCY_WEIGHT_WITH_VECTOR * recency
         }
         None => LEXICAL_WEIGHT_WITHOUT_VECTOR * lexical + RECENCY_WEIGHT_WITHOUT_VECTOR * recency,
+    }
+}
+
+/// Score a Knowledge chunk pairing lexical and semantic evidence.
+///
+/// Memory and Knowledge share the vector term but not the recency term: a
+/// Knowledge chunk has no "when the fact changed" timestamp separate from the
+/// document's ingest time, so weighting recency would rank a freshly uploaded
+/// file above a better match. Without a usable vector this returns exactly the
+/// lexical score the pre-hybrid path produced, keeping the fallback identical.
+pub fn knowledge_score(lexical: f64, vector: Option<f64>) -> f64 {
+    match vector {
+        Some(vector) => LEXICAL_WEIGHT_WITH_VECTOR * lexical + VECTOR_WEIGHT_WITH_VECTOR * vector,
+        None => lexical,
     }
 }
 
@@ -809,10 +753,14 @@ fn lexical_candidate_query(terms: &QueryTerms, predicate: &str) -> (String, Vec<
 /// [`vector_for_pair`]'s compatibility check in SQL, so rows that could never
 /// contribute a vector term are not even read.
 fn vector_candidate_query(predicate: &str) -> String {
+    // `embedding_model` is a generated column with an index (schema 0011), and
+    // the explicit order makes the bounded candidate set deterministic. An
+    // unordered `LIMIT` silently picked different rows as the store grew.
     format!(
         "SELECT id, data, role, scope, updated_at FROM memories \
          WHERE {predicate} \
-           AND json_extract(data, '$.embedding_model') = ? \
+           AND embedding_model = ? \
+         ORDER BY updated_at DESC, id \
          LIMIT {MAX_VECTOR_CANDIDATES}"
     )
 }
@@ -1155,7 +1103,11 @@ pub(crate) async fn suggest_targets(
     Ok(scored.into_iter().map(|entry| entry.hit).collect())
 }
 
-/// Retrieve Knowledge chunks relevant to `query`.
+/// Retrieve Knowledge chunks relevant to `query`, lexically.
+///
+/// Kept for callers with no [`EmbeddingSource`]: scores are exactly the lexical
+/// scores the pre-hybrid path returned. Use [`retrieve_knowledge_hybrid`] when
+/// the caller can resolve one.
 pub async fn retrieve_knowledge(
     storage: &Storage,
     query: &str,
@@ -1166,8 +1118,51 @@ pub async fn retrieve_knowledge(
         &QueryTerms::new(query),
         ranking_fts_match_query(query),
         limit,
+        None,
     )
     .await
+    .map(|(hits, _)| hits)
+}
+
+/// Retrieve Knowledge chunks using the vector term whenever `source` can embed
+/// `query`.
+///
+/// Mirrors [`retrieve_memories_hybrid`]: every way of not having a usable query
+/// embedding resolves to the lexical path, so semantic search can add a term
+/// for comparable pairs but never remove a lexical hit. Chunks whose
+/// `embedding_model` does not match the query's are scored lexically, exactly
+/// as Memory's §2.2 `without_vector` rule does.
+pub async fn retrieve_knowledge_hybrid(
+    storage: &Storage,
+    query: &str,
+    limit: usize,
+    source: Option<&EmbeddingSource>,
+) -> anyhow::Result<Vec<KnowledgeHit>> {
+    let embedded = match source {
+        Some(source) if !query.trim().is_empty() => {
+            source
+                .clone()
+                .with_timeout(KNOWLEDGE_QUERY_TIMEOUT)
+                .embed(query)
+                .await
+        }
+        _ => None,
+    };
+    let query_embedding = embedded.map(|values| QueryEmbedding {
+        model: source
+            .map(|source| source.model.clone())
+            .unwrap_or_default(),
+        values,
+    });
+    retrieve_knowledge_with(
+        storage,
+        &QueryTerms::new(query),
+        ranking_fts_match_query(query),
+        limit,
+        query_embedding.as_ref(),
+    )
+    .await
+    .map(|(hits, _)| hits)
 }
 
 /// Build a safe FTS5 MATCH expression from a raw query.
@@ -1261,12 +1256,16 @@ pub fn ranking_fts_match_query(query: &str) -> Option<String> {
     )
 }
 
+/// Returns the ranked chunks and a `degraded` flag: `true` means the
+/// un-indexed full scan was skipped because the Knowledge table is too large.
+/// An empty result from a *skipped* scan is not the same as an empty store.
 async fn retrieve_knowledge_with(
     storage: &Storage,
     terms: &QueryTerms,
     fts: Option<String>,
     limit: usize,
-) -> anyhow::Result<Vec<KnowledgeHit>> {
+    query_embedding: Option<&QueryEmbedding>,
+) -> anyhow::Result<(Vec<KnowledgeHit>, bool)> {
     use futures_util::TryStreamExt;
     use sqlx::Row;
 
@@ -1274,6 +1273,12 @@ async fn retrieve_knowledge_with(
     // ordering still comes from `QueryTerms::score`, so the FTS path changes
     // *which rows are read*, not how they are ranked.
     let mut scored: Vec<KnowledgeHit> = Vec::new();
+    // One id set for all three candidate sources. FTS, vector and the
+    // unindexed full scan can all return the same row; without a shared set
+    // the fallback re-adds vector hits and the duplicates eat the per-doc cap
+    // and the result limit.
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut degraded = false;
     if let Some(fts) = fts {
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT k.id, k.data FROM knowledge_search s \
@@ -1285,25 +1290,78 @@ async fn retrieve_knowledge_with(
         .fetch_all(storage.pool())
         .await?;
         for (id, raw) in rows {
-            if let Some(hit) = score_knowledge_row(terms, &id, &raw) {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(hit) = score_knowledge_row(terms, query_embedding, &id, &raw) {
+                scored.push(hit);
+            }
+        }
+    }
+
+    // Whether the lexical half found anything, before semantic candidates are
+    // appended. The full-scan fallback below is about *lexical* completeness,
+    // so a vector hit must not make it skip and then report a complete result.
+    let lexical_had_candidates = !scored.is_empty();
+
+    // Lexical candidate selection only reads rows the FTS matched. A
+    // semantically similar chunk can share no token with the query, so once a
+    // query vector exists, add a *bounded* vector-only candidate pass. Bounding
+    // it keeps a large Knowledge store from turning every recall into a full
+    // JSON scan; the same ceiling Memory uses applies here. The explicit order
+    // makes the subset deterministic instead of whatever SQLite happened to
+    // read first.
+    if let Some(embedding) = query_embedding {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, data FROM knowledge \
+             WHERE embedding_model = ?1 \
+               AND json_extract(data, '$.embedding') IS NOT NULL \
+             ORDER BY created_at DESC, id \
+             LIMIT ?2",
+        )
+        .bind(&embedding.model)
+        .bind(MAX_VECTOR_CANDIDATES)
+        .fetch_all(storage.pool())
+        .await?;
+        for (id, raw) in rows {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            if let Some(hit) = score_knowledge_row(terms, query_embedding, &id, &raw) {
                 scored.push(hit);
             }
         }
     }
 
     // Short queries, an empty index, or an FTS build without trigram fall back
-    // to the streaming scan. Streamed so a large Knowledge table is never
-    // materialised in one Vec.
-    if scored.is_empty() {
-        let mut rows =
-            sqlx::query("SELECT id, data, created_at FROM knowledge").fetch(storage.pool());
-        while let Some(row) = rows.try_next().await? {
-            let Ok(raw) = row.try_get::<String, _>("data") else {
-                continue;
-            };
-            let id = row.try_get::<String, _>("id").unwrap_or_default();
-            if let Some(hit) = score_knowledge_row(terms, &id, &raw) {
-                scored.push(hit);
+    // to the streaming scan. The Memory side already guards this last resort;
+    // Knowledge used to `SELECT` the entire table on every FTS miss. Count
+    // first, skip above the threshold, and tell the caller via `degraded` so a
+    // miss cannot look like "no documents". The `LIMIT` keeps a concurrent
+    // insert from turning the bounded stream into a full scan.
+    if !lexical_had_candidates {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM knowledge")
+            .fetch_one(storage.pool())
+            .await?;
+        if count > FULL_SCAN_MAX_ROWS {
+            tracing::warn!(%count, limit = FULL_SCAN_MAX_ROWS,
+                "knowledge recall skipped an unindexed full-table scan on a large store");
+            degraded = true;
+        } else {
+            let mut rows = sqlx::query("SELECT id, data, created_at FROM knowledge LIMIT ?")
+                .bind(FULL_SCAN_MAX_ROWS)
+                .fetch(storage.pool());
+            while let Some(row) = rows.try_next().await? {
+                let Ok(raw) = row.try_get::<String, _>("data") else {
+                    continue;
+                };
+                let id = row.try_get::<String, _>("id").unwrap_or_default();
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                if let Some(hit) = score_knowledge_row(terms, query_embedding, &id, &raw) {
+                    scored.push(hit);
+                }
             }
         }
     }
@@ -1326,13 +1384,17 @@ async fn retrieve_knowledge_with(
             break;
         }
     }
-    Ok(out)
+    Ok((out, degraded))
 }
 
 /// Parse one Knowledge JSON row and score it. Returns `None` for malformed rows
-/// and rows with no query overlap, which is what the streaming loop used to do
-/// inline.
-fn score_knowledge_row(terms: &QueryTerms, id: &str, raw: &str) -> Option<KnowledgeHit> {
+/// and rows with neither lexical nor semantic overlap.
+fn score_knowledge_row(
+    terms: &QueryTerms,
+    query_embedding: Option<&QueryEmbedding>,
+    id: &str,
+    raw: &str,
+) -> Option<KnowledgeHit> {
     let data = serde_json::from_str::<serde_json::Value>(raw).ok()?;
     let text = data.get("text").and_then(|v| v.as_str())?.to_string();
     let filename = data
@@ -1340,10 +1402,17 @@ fn score_knowledge_row(terms: &QueryTerms, id: &str, raw: &str) -> Option<Knowle
         .and_then(|v| v.as_str())
         .unwrap_or("document")
         .to_string();
-    let score = terms.score(&text);
-    if score <= 0.0 {
+    let lexical = terms.score(&text);
+    // A weak vector must not admit a chunk on its own: without a floor every
+    // embedded chunk scored at least `0.3 * 0.5`, so unrelated documents could
+    // fill the result limit. A lexical hit with a weak vector is scored
+    // lexically instead, preserving the pre-hybrid behaviour.
+    let vector = vector_for_pair(&data, query_embedding)
+        .filter(|score| *score >= MIN_KNOWLEDGE_VECTOR_SCORE);
+    if lexical <= 0.0 && vector.is_none() {
         return None;
     }
+    let score = knowledge_score(lexical, vector);
     Some(KnowledgeHit {
         id: id.to_string(),
         doc_id: data
@@ -1357,20 +1426,55 @@ fn score_knowledge_row(terms: &QueryTerms, id: &str, raw: &str) -> Option<Knowle
     })
 }
 
-/// Convenience: retrieve both Memory and Knowledge in one call.
+/// Convenience: retrieve both Memory and Knowledge in one call, lexically.
+///
+/// Kept for callers with no embedding source: every candidate is scored with
+/// spec §2.2's `without_vector` weights. Callers that can resolve an
+/// [`EmbeddingSource`] should use [`retrieve_all_with_source`] so automatic
+/// context injection gets the same hybrid ranking as an explicit recall.
+pub async fn retrieve_all(storage: &Storage, query: &str) -> anyhow::Result<RetrievedBlock> {
+    retrieve_all_with_source(storage, query, None).await
+}
+
+/// [`retrieve_all`] with an optional embedding source for the Memory half.
+///
+/// `source` is deliberately optional and every failure inside
+/// [`EmbeddingSource::embed`] becomes `None`, so the lexical path stays
+/// available: hybrid ranking can only add a term for comparable pairs, never
+/// remove a hit the lexical path would have returned.
 ///
 /// The two lookups are independent tables, so they run concurrently rather than
 /// one after the other.
-pub async fn retrieve_all(storage: &Storage, query: &str) -> anyhow::Result<RetrievedBlock> {
+pub async fn retrieve_all_with_source(
+    storage: &Storage,
+    query: &str,
+    source: Option<&EmbeddingSource>,
+) -> anyhow::Result<RetrievedBlock> {
     let terms = QueryTerms::new(query);
     let memory_fts = ranking_fts_match_query(query);
     let knowledge_fts = ranking_fts_match_query(query);
-    let (memories, knowledge) = tokio::try_join!(
-        // Context injection stays on the lexical path: the Run Engine has no
-        // embedder, and spec §2.2 guarantees that scoring without a vector is
-        // the `without_vector` side rather than a degraded result. The engine
-        // gains vectors once it can name an embedding provider.
-        //
+    // An empty query would only buy a network round trip; the lexical gate
+    // drops every candidate anyway.
+    let embedded = match source {
+        // Same bounded provider budget as the explicit recall: a stalled
+        // embedding must not hold conversation-context injection for 5 s while
+        // `retrieve_knowledge_hybrid` gives up after 2 s.
+        Some(source) if !query.trim().is_empty() => {
+            source
+                .clone()
+                .with_timeout(KNOWLEDGE_QUERY_TIMEOUT)
+                .embed(query)
+                .await
+        }
+        _ => None,
+    };
+    let query_embedding = embedded.map(|values| QueryEmbedding {
+        model: source
+            .map(|source| source.model.clone())
+            .unwrap_or_default(),
+        values,
+    });
+    let (memories, (knowledge, knowledge_degraded)) = tokio::try_join!(
         // `false` = spec §3 「context 注入の既定は自動で再激活しない」: a
         // memory injected on every turn would have its recency rewritten just
         // for being remembered, and the *next* search would reorder around
@@ -1383,16 +1487,22 @@ pub async fn retrieve_all(storage: &Storage, query: &str) -> anyhow::Result<Retr
             &terms,
             memory_fts.as_deref(),
             DEFAULT_MEMORY_LIMIT,
-            None,
+            query_embedding.as_ref(),
             false,
         ),
-        retrieve_knowledge_with(storage, &terms, knowledge_fts, DEFAULT_KNOWLEDGE_LIMIT,),
+        retrieve_knowledge_with(
+            storage,
+            &terms,
+            knowledge_fts,
+            DEFAULT_KNOWLEDGE_LIMIT,
+            query_embedding.as_ref(),
+        ),
     )?;
     Ok(RetrievedBlock {
         memories: memories.hits,
         knowledge,
         debug: Some(memories.debug),
-        degraded: memories.degraded,
+        degraded: memories.degraded || knowledge_degraded,
     })
 }
 
@@ -1431,7 +1541,8 @@ mod tests {
         // OR on the main lexical scan.
         assert!(!sql.contains("embedding"));
         let vector_sql = vector_candidate_query("1 = 1");
-        assert!(vector_sql.contains("$.embedding_model"));
+        assert!(vector_sql.contains("embedding_model = ?"));
+        assert!(vector_sql.contains("ORDER BY updated_at DESC"));
         assert!(vector_sql.contains(&format!("LIMIT {MAX_VECTOR_CANDIDATES}")));
     }
 
@@ -1644,5 +1755,151 @@ mod tests {
     #[test]
     fn message_fts_accepts_a_three_character_cjk_run() {
         assert_eq!(fts_match_query("改善点"), Some("\"改善点\"".to_string()));
+    }
+
+    async fn temp_storage() -> Storage {
+        let dir =
+            std::env::temp_dir().join(format!("mixd-knowledge-fallback-{}", uuid::Uuid::new_v4()));
+        Storage::open(&dir).await.expect("open temp storage")
+    }
+
+    async fn insert_knowledge(storage: &Storage, id: &str, text: &str) {
+        let data = serde_json::json!({
+            "docId": "doc",
+            "filename": "notes.md",
+            "text": text,
+        });
+        sqlx::query("INSERT INTO knowledge (id, owner_id, data, created_at) VALUES (?, ?, ?, ?)")
+            .bind(id)
+            .bind(mixd_storage::records::SINGLE_USER_ID)
+            .bind(data.to_string())
+            .bind(Utc::now().to_rfc3339())
+            .execute(storage.pool())
+            .await
+            .expect("insert knowledge");
+    }
+
+    /// A miss on a large Knowledge table used to scan every row. The fallback
+    /// now shares the Memory side's row ceiling and reports `degraded`, so an
+    /// empty block cannot masquerade as an empty store.
+    #[tokio::test]
+    async fn a_large_knowledge_table_marks_the_fts_miss_as_degraded() {
+        let storage = temp_storage().await;
+        let mut tx = storage.pool().begin().await.expect("begin");
+        for i in 0..FULL_SCAN_MAX_ROWS + 1 {
+            let data = serde_json::json!({
+                "docId": "doc",
+                "filename": "notes.md",
+                "text": "unrelated text",
+            });
+            sqlx::query(
+                "INSERT INTO knowledge (id, owner_id, data, created_at) VALUES (?, ?, ?, ?)",
+            )
+            .bind(format!("k-{i}"))
+            .bind(mixd_storage::records::SINGLE_USER_ID)
+            .bind(data.to_string())
+            .bind(Utc::now().to_rfc3339())
+            .execute(&mut *tx)
+            .await
+            .expect("insert knowledge");
+        }
+        tx.commit().await.expect("commit");
+
+        // "改善" is unindexable, so both lookups take the fallback path.
+        let block = retrieve_all(&storage, "改善").await.expect("retrieve");
+        assert!(block.knowledge.is_empty(), "no document matches the query");
+        assert!(
+            block.degraded,
+            "a skipped Knowledge full scan must be reported to the caller"
+        );
+    }
+
+    /// The fallback must still work below the ceiling: bounding it is not an
+    /// excuse to return nothing for a small, unindexed store.
+    #[tokio::test]
+    async fn a_small_knowledge_table_still_falls_back_to_a_lexical_scan() {
+        let storage = temp_storage().await;
+        insert_knowledge(&storage, "k-1", "改善点はこちら").await;
+        insert_knowledge(&storage, "k-2", "unrelated text").await;
+
+        let (hits, degraded) = retrieve_knowledge_with(
+            &storage,
+            &QueryTerms::new("改善"),
+            None,
+            DEFAULT_KNOWLEDGE_LIMIT,
+            None,
+        )
+        .await
+        .expect("retrieve knowledge");
+        assert_eq!(hits.len(), 1, "only the matching chunk is returned");
+        assert_eq!(hits[0].id, "k-1");
+        assert!(!degraded, "a small store is not a degraded scan");
+    }
+
+    /// FTS misses but the vector pass finds a chunk; the lexical fallback then
+    /// scans the same small table. All three sources must share one `seen`
+    /// set, otherwise the fallback appends the vector hit a second time and
+    /// the duplicate consumes the per-document cap / result limit.
+    #[tokio::test]
+    async fn a_vector_hit_is_not_re_added_by_the_full_scan_fallback() {
+        let storage = temp_storage().await;
+        for i in 1..=3 {
+            let data = serde_json::json!({
+                "docId": "doc",
+                "filename": "notes.md",
+                "text": format!("unrelated text {i}"),
+                "embedding_model": "stub-2d",
+                "embedding": [1.0, 0.0],
+            });
+            sqlx::query(
+                "INSERT INTO knowledge (id, owner_id, data, created_at) VALUES (?, ?, ?, ?)",
+            )
+            .bind(format!("k-{i}"))
+            .bind(mixd_storage::records::SINGLE_USER_ID)
+            .bind(data.to_string())
+            .bind(Utc::now().to_rfc3339())
+            .execute(storage.pool())
+            .await
+            .expect("insert knowledge");
+        }
+
+        let fts_rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT knowledge_id FROM knowledge_search WHERE knowledge_search MATCH '\"zzzz\"'",
+        )
+        .fetch_all(storage.pool())
+        .await
+        .expect("fts probe");
+        assert!(fts_rows.is_empty(), "the lexical query must miss the index");
+
+        let query = QueryEmbedding {
+            model: "stub-2d".into(),
+            values: vec![1.0, 0.0],
+        };
+        let (hits, degraded) = retrieve_knowledge_with(
+            &storage,
+            &QueryTerms::new("zzzz"),
+            Some("\"zzzz\"".to_string()),
+            2,
+            Some(&query),
+        )
+        .await
+        .expect("retrieve knowledge");
+        assert_eq!(hits.len(), 2, "the limit must be filled by distinct chunks");
+        let mut ids: Vec<&str> = hits.iter().map(|hit| hit.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 2, "fallback duplicated vector hits: {hits:?}");
+        assert!(!degraded);
+    }
+
+    #[test]
+    fn knowledge_score_keeps_the_lexical_path_when_there_is_no_vector() {
+        assert_eq!(knowledge_score(0.42, None), 0.42);
+        let mixed = knowledge_score(0.42, Some(1.0));
+        let expected = LEXICAL_WEIGHT_WITH_VECTOR * 0.42 + VECTOR_WEIGHT_WITH_VECTOR;
+        assert!(
+            (mixed - expected).abs() < 1e-12,
+            "hybrid score should mix lexical and vector terms: {mixed}"
+        );
     }
 }

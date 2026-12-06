@@ -18,6 +18,11 @@ import {
   saveComposerDraft,
 } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
+import {
+  matchMention,
+  mentionInsertText,
+  type MentionCandidate,
+} from "@/lib/mention";
 import { loadPromptHistory, pushPromptHistory } from "@/lib/promptHistory";
 import { subscribePromptInsert } from "@/lib/promptInsert";
 import type { SendShortcut } from "@/lib/ui";
@@ -112,7 +117,7 @@ export interface ComposerState {
   setSlashIndex: Dispatch<SetStateAction<number>>;
   checkMention: () => void;
   checkSlash: () => void;
-  onSelectMention: (path: string) => void;
+  onSelectMention: (candidate: MentionCandidate) => void;
   onSelectSlashCommand: (command: SlashCommand) => void;
   onInsertMention: () => void;
   handleDropFiles: (files: File[]) => Promise<void>;
@@ -203,37 +208,39 @@ export function useComposerState({
 
   const checkMention = useCallback(() => {
     const el = textareaRef.current;
-    if (!el || !rootPath) {
+    if (!el) {
       setMentionQuery(null);
       return;
     }
     const pos = el.selectionStart;
-    const textBefore = el.value.slice(0, pos);
-    const match = textBefore.match(/(?:^|\s)@([a-zA-Z0-9_\-./]*)$/);
-    if (match) {
-      setMentionQuery(match[1]);
-    } else {
-      setMentionQuery(null);
-    }
-  }, [rootPath]);
+    const query = matchMention(el.value.slice(0, pos));
+    setMentionQuery(query);
+  }, []);
 
-  const onSelectMention = useCallback((path: string) => {
+  // Switching projects changes which files the picker can offer. Re-run the
+  // detection so an already-open popover reloads from the new workspace.
+  useEffect(() => {
+    checkMention();
+  }, [rootPath, checkMention]);
+
+  const onSelectMention = useCallback((candidate: MentionCandidate) => {
     const el = textareaRef.current;
     if (!el) return;
     const pos = el.selectionStart;
     const textBefore = el.value.slice(0, pos);
     const textAfter = el.value.slice(pos);
-    const match = textBefore.match(/(?:^|\s)@([a-zA-Z0-9_\-./]*)$/);
-    if (!match) return;
+    const query = matchMention(textBefore);
+    if (query === null) return;
 
-    const replaceStart = pos - match[1].length - 1;
-    const newText = el.value.slice(0, replaceStart) + `@${path} ` + textAfter;
+    const replaceStart = pos - query.length - 1;
+    const inserted = mentionInsertText(candidate);
+    const newText = el.value.slice(0, replaceStart) + inserted + textAfter;
     setDraft(newText);
     setMentionQuery(null);
 
     requestAnimationFrame(() => {
       el.focus();
-      const nextPos = replaceStart + path.length + 2;
+      const nextPos = replaceStart + inserted.length;
       el.setSelectionRange(nextPos, nextPos);
     });
   }, []);
@@ -297,7 +304,7 @@ export function useComposerState({
 
   const onInsertMention = () => {
     const el = textareaRef.current;
-    if (!el || !rootPath) return;
+    if (!el) return;
     const pos = el.selectionStart;
     const textBefore = el.value.slice(0, pos);
     const textAfter = el.value.slice(pos);
@@ -348,6 +355,25 @@ export function useComposerState({
     await captureScreenshotInner();
   }, [captureScreenshotInner]);
 
+  // Per-render helpers used by the draft-switch effect below. They are
+  // recreated every render (`clearAttachments` is a plain closure in
+  // `useAttachments`), so naming them in that effect's dep array would wipe
+  // the current draft on every keystroke. The ref (written in its own effect,
+  // never during render) keeps the dep list to the draft slot alone while
+  // staying `exhaustive-deps`-clean with no disable comment.
+  const switchHelpersRef = useRef({
+    clearAttachments,
+    setTemporaryMode,
+    setAllowTools,
+  });
+  useEffect(() => {
+    switchHelpersRef.current = {
+      clearAttachments,
+      setTemporaryMode,
+      setAllowTools,
+    };
+  }, [clearAttachments, setTemporaryMode, setAllowTools]);
+
   // Draft persistence: one slot per conversation, via `lib/drafts.ts`
   // (best-effort, timestamped, expires after 30 days). Switching threads used
   // to either drop the draft or leak it into the next thread. The ref dance
@@ -395,13 +421,15 @@ export function useComposerState({
       // Attachments and the per-send switches are not part of the saved draft.
       // Carrying them across a thread switch silently included one task's
       // screenshot (or an armed temporary mode) in the next task's message.
-      clearAttachments();
-      setTemporaryMode(false);
-      setAllowTools(false);
+      // Read through the ref above so this effect stays keyed on the slot.
+      const helpers = switchHelpersRef.current;
+      helpers.clearAttachments();
+      helpers.setTemporaryMode(false);
+      helpers.setAllowTools(false);
     }
-    // Deliberately keyed on the draft slot only: the helpers are recreated per
-    // render, and re-running this effect would wipe the current draft.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Keyed on the draft slot only by construction: everything else the body
+    // touches is a module import, a stable `setState`, or a ref — all of
+    // which `exhaustive-deps` accepts without listing.
   }, [draftKey]);
 
   useEffect(() => {
@@ -514,11 +542,18 @@ export function useComposerState({
       setAutoVisionActive(true);
       setModelId("auto");
     }
-    // Deliberately keyed on the attachment/model snapshot: setModelId is
-    // stable from context, and re-running on every draft keystroke would
-    // fight a manual switch-back.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasImage, isAutoModel, selectedModel]);
+    // Adding `modelId`/`setModelId` is loop-safe: the only write sets the id
+    // to `"auto"`, which flips `isAutoModel` true and disarms both branches on
+    // the re-run. The effect stays quiet on plain draft keystrokes because no
+    // listed dep changes then.
+  }, [
+    hasImage,
+    isAutoModel,
+    selectedModel,
+    modelId,
+    setModelId,
+    autoVisionActive,
+  ]);
   // Auto resolves to a vision-capable model when an image is attached, so the
   // warning only applies to an explicitly picked model without vision.
   // 自動切替が効いた直後は isAuto なので警告は出ない。手動で戻した場合は
@@ -663,6 +698,10 @@ export function useComposerState({
           active.click();
           return;
         }
+        // Results may still be loading or empty. Keep the incomplete `@…`
+        // token in the draft instead of submitting it as a literal prompt.
+        e.preventDefault();
+        return;
       }
     }
 

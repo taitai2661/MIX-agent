@@ -149,8 +149,7 @@ export const SlashCommandPopover = memo(function SlashCommandPopover({
             )}
           >
             <Icon
-              size={18}
-              strokeWidth={1.8}
+              size={16}
               className="shrink-0 text-muted"
               aria-hidden="true"
             />

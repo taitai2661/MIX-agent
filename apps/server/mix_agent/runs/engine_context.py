@@ -1,6 +1,6 @@
 import asyncio
 
-
+from mix_agent.auth.security import read_secret
 from mix_agent.context import budget as context_budget
 from mix_agent.context import head_blocks
 from mix_agent.context import task_state as context_task_state
@@ -13,12 +13,12 @@ from mix_agent.context.summary import render as render_summary
 from mix_agent.context.types import ContextBudgetError
 from mix_agent.db.models import (
     Artifact,
+    Provider,
 )
 from mix_agent.providers.adapters import (
     Adapter,
 )
-
-
+from mix_agent.routing import record_decision, select_summary_model
 from mix_agent.runs.engine_support import emit, refresh_task_state, update
 
 
@@ -129,9 +129,54 @@ async def _maybe_compact_context(db, run, snapshot, provider, key):
             emit(db, run.id, "context_summary", {"status": "started", "evicted": len(evicted)})
             db.commit()
             summary_input = summary_merge_prompt(previous, evicted)
+            # Compression is its own API request.  Route it cost-first through
+            # the same hard filters instead of always spending the serving
+            # model's (possibly frontier) price on a rephrase task.
+            summary_model_id = snapshot["model_id"]
+            summary_provider = provider
+            summary_key = key
+            routing = run.data.get("auto_routing") or {}
+            if routing.get("allowed_ids"):
+                chosen, selection = select_summary_model(
+                    db,
+                    run.owner_id,
+                    routing["allowed_ids"],
+                    summary_input,
+                    [summary_input],
+                    f"{run.request_key}:summary",
+                    reserved_output_tokens=2048,
+                )
+                if chosen:
+                    chosen_provider = db.get(Provider, chosen.data.get("provider_id"))
+                    if chosen_provider and chosen_provider.owner_id == run.owner_id:
+                        summary_model_id = chosen.data["model_id"]
+                        summary_provider = {**chosen_provider.data, "id": chosen_provider.id}
+                        summary_key = read_secret(db, chosen_provider.data.get("secret_id"))
+                        selection["model_record_id"] = chosen.id
+                        selection["model_id"] = summary_model_id
+                        selection["selected_id"] = chosen.id
+                        record_decision(
+                            db,
+                            run.owner_id,
+                            run.id,
+                            selection,
+                            step=run.data.get("steps", 0),
+                            outcome="summary",
+                        )
+                        emit(
+                            db,
+                            run.id,
+                            "context_summary",
+                            {
+                                "status": "routed",
+                                "model_id": summary_model_id,
+                                "model_record_id": chosen.id,
+                                "selection": selection,
+                            },
+                        )
             async with asyncio.timeout(90):
-                async for event in Adapter(provider, key).stream(
-                    snapshot["model_id"],
+                async for event in Adapter(summary_provider, summary_key).stream(
+                    summary_model_id,
                     summary_input,
                     [],
                     "chat",

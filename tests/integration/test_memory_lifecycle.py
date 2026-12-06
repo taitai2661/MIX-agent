@@ -16,10 +16,6 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config as AlembicConfig
-from sqlalchemy import create_engine, inspect, select, text
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import NullPool
-
 from mix_agent.db import session as db_session
 from mix_agent.db.models import Memory, MemoryActionEvent, MemoryRevision, User, now
 from mix_agent.db.session import SessionLocal
@@ -28,6 +24,9 @@ from mix_agent.memory import runtime as mem_runtime
 from mix_agent.memory import service as mem_service
 from mix_agent.memory import tools as mem_tools
 from mix_agent.memory import views as mem_views
+from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import NullPool
 
 # ``mix_agent/db/session.py`` -> ``<apps/server>/mix_agent/db/session.py``;
 # the same anchor resolves to ``/app`` inside the test image, where alembic.ini

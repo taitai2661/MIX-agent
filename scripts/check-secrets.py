@@ -27,9 +27,8 @@ import hashlib
 import re
 import subprocess
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _contract import ROOT
 
 RULES = (
     ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
@@ -74,7 +73,7 @@ PLACEHOLDERS = {
 #   * a newly added *different* credential in one of these files still fails.
 # Bump ALLOWLIST_VERSION when reviewing an entry and keep the list as small as
 # possible; every item needs a concrete fixture reason.
-ALLOWLIST_VERSION = 2
+ALLOWLIST_VERSION = 3
 # Kept as fragments so this script's own source does not match the rules below
 # when the full scan reads it.
 _GITHUB_FIXTURE = "ghp_" + "abcdefghijklmnopqrstuvwxyz" + "0123456789"
@@ -96,6 +95,12 @@ _ALLOWLIST_ENTRIES = (
         "hardcoded-credential",
         "final-access",
         "synthetic ChatGPT refresh fixture, never used against a provider",
+    ),
+    (
+        "tests/security/test_backup_restore.py",
+        "hardcoded-credential",
+        "correct-horse-battery-staple-123",
+        "passphrase for a synthetic sealed-backup fixture, never used on a real backup",
     ),
 )
 

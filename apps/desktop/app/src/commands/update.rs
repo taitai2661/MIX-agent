@@ -31,7 +31,7 @@ use std::time::Duration;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 /// Progress event consumed by the Updates settings pane and the header badge.
 pub const PROGRESS_EVENT: &str = "update://progress";
@@ -52,6 +52,28 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 const PENDING_BIN: &str = "pending.bin";
 const PENDING_JSON: &str = "pending.json";
+
+/// Build an updater with the compile-time env overrides applied.
+///
+/// `app/build.rs` bakes `MIX_UPDATER_ENDPOINTS` (comma-separated) and
+/// `MIX_UPDATER_PUBKEY` into the binary, defaulting to the `plugins.updater`
+/// values in `tauri.conf.json` when the compile-time environment does not set
+/// them. With no overrides set the applied values are identical to the config,
+/// so this is a no-op for local builds; a release pipeline can point updates
+/// at a staging feed without editing the checked-in config.
+fn build_updater(app: &AppHandle, timeout: Duration) -> tauri_plugin_updater::Result<Updater> {
+    let endpoints: Vec<url::Url> = env!("MIX_UPDATER_ENDPOINTS")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse())
+        .collect::<Result<_, _>>()?;
+    app.updater_builder()
+        .timeout(timeout)
+        .pubkey(env!("MIX_UPDATER_PUBKEY"))
+        .endpoints(endpoints)?
+        .build()
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UpdateInfo {
@@ -203,11 +225,7 @@ pub fn app_version(app: AppHandle) -> String {
 /// as such instead of a red banner.
 #[tauri::command]
 pub async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
-    let updater = app
-        .updater_builder()
-        .timeout(CHECK_TIMEOUT)
-        .build()
-        .map_err(crate::error::cmd_err)?;
+    let updater = build_updater(&app, CHECK_TIMEOUT).map_err(crate::error::cmd_err)?;
     let update = updater.check().await.map_err(crate::error::cmd_err)?;
     Ok(update.map(|update| info_from_update(&update)))
 }
@@ -244,11 +262,7 @@ pub async fn download_update(
 }
 
 async fn download_update_inner(app: &AppHandle, state: &UpdateState) -> Result<UpdateInfo, String> {
-    let updater = app
-        .updater_builder()
-        .timeout(DOWNLOAD_TIMEOUT)
-        .build()
-        .map_err(crate::error::cmd_err)?;
+    let updater = build_updater(app, DOWNLOAD_TIMEOUT).map_err(crate::error::cmd_err)?;
     let update = updater
         .check()
         .await
@@ -438,11 +452,7 @@ async fn apply_pending(app: &AppHandle, pending: PendingUpdate) -> Result<(), St
             // Restored from disk: the plugin needs a fresh `Update` (its
             // install context is not serializable). Offline exits keep the
             // payload and try again next time.
-            let updater = app
-                .updater_builder()
-                .timeout(APPLY_CHECK_TIMEOUT)
-                .build()
-                .map_err(crate::error::cmd_err)?;
+            let updater = build_updater(app, APPLY_CHECK_TIMEOUT).map_err(crate::error::cmd_err)?;
             let Some(update) = updater.check().await.map_err(crate::error::cmd_err)? else {
                 return Err("更新はすでに最新です".to_string());
             };

@@ -1,5 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { setLanguage } from "@/lib/i18n";
 import { api } from "@/lib/api";
 import { useUi } from "@/lib/ui";
@@ -81,6 +88,20 @@ describe("BrowserPanel", () => {
     );
   });
 
+  it("opens a new tab when the title bar start-page event is dispatched", async () => {
+    render(<BrowserPanel />);
+    await screen.findByText("Example");
+    vi.clearAllMocks();
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("mix:browser-new-tab"));
+    });
+    await waitFor(() =>
+      expect(mockedApi.browserInvoke).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "new_tab" }),
+      ),
+    );
+  });
+
   it("shows the thread prompt without a workspace", async () => {
     useUi.setState({ workspaceId: null });
     render(<BrowserPanel />);
@@ -98,6 +119,135 @@ describe("BrowserPanel", () => {
         expect.objectContaining({ visible: true }),
       ),
     );
+  });
+
+  it("hides the native view while a modal dialog overlay is open", async () => {
+    const { unmount } = render(<BrowserPanel />);
+    await screen.findByText("Example");
+    await waitFor(() =>
+      expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
+        WORKSPACE,
+        expect.objectContaining({ visible: true }),
+      ),
+    );
+    vi.clearAllMocks();
+    // Model picker, palette and every other Dialog render their overlay
+    // through components/ui/dialog with this marker.
+    const overlay = document.createElement("div");
+    overlay.setAttribute("data-occludes-native-browser", "true");
+    document.body.appendChild(overlay);
+    await waitFor(() =>
+      expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
+        WORKSPACE,
+        expect.objectContaining({ visible: false }),
+      ),
+    );
+    overlay.remove();
+    unmount();
+  });
+
+  it("hides the native view while an app dropdown menu is open", async () => {
+    // The header's "表示パネル" menu is portaled outside the panel. Without
+    // the shared occlusion marker its lower rows were painted behind the
+    // native WebView and appeared cut off.
+    function AppMenu() {
+      return (
+        <DropdownMenu>
+          <DropdownMenuTrigger>メニュー</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem>項目</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      );
+    }
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <>
+        <BrowserPanel />
+        <AppMenu />
+      </>,
+    );
+    try {
+      await screen.findByText("Example");
+      await waitFor(() =>
+        expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
+          WORKSPACE,
+          expect.objectContaining({ visible: true }),
+        ),
+      );
+      vi.clearAllMocks();
+      await user.click(screen.getByText("メニュー"));
+      expect(
+        await screen.findByRole("menuitem", { name: "項目" }),
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
+          WORKSPACE,
+          expect.objectContaining({ visible: false }),
+        ),
+      );
+      vi.clearAllMocks();
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
+          WORKSPACE,
+          expect.objectContaining({ visible: true }),
+        ),
+      );
+    } finally {
+      unmount();
+    }
+  });
+
+  it("hides the native view while the approval drawer is open", async () => {
+    useUi.setState({ approvalsOpen: true });
+    try {
+      render(<BrowserPanel />);
+      await screen.findByText("Example");
+      await waitFor(() =>
+        expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
+          WORKSPACE,
+          expect.objectContaining({ visible: false }),
+        ),
+      );
+    } finally {
+      useUi.setState({ approvalsOpen: false });
+    }
+  });
+
+  it("detects the occlusion attribute toggle and restores visibility", async () => {
+    const { unmount } = render(<BrowserPanel />);
+    try {
+      await screen.findByText("Example");
+      await waitFor(() =>
+        expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
+          WORKSPACE,
+          expect.objectContaining({ visible: true }),
+        ),
+      );
+      vi.clearAllMocks();
+      // An overlay element that gains the marker later (attribute toggle
+      // without a childList change) must also hide the native view.
+      const overlay = document.createElement("div");
+      document.body.appendChild(overlay);
+      overlay.setAttribute("data-occludes-native-browser", "true");
+      await waitFor(() =>
+        expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
+          WORKSPACE,
+          expect.objectContaining({ visible: false }),
+        ),
+      );
+      vi.clearAllMocks();
+      overlay.remove();
+      await waitFor(() =>
+        expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
+          WORKSPACE,
+          expect.objectContaining({ visible: true }),
+        ),
+      );
+    } finally {
+      unmount();
+    }
   });
 });
 

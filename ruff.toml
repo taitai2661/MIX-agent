@@ -18,7 +18,11 @@ select = [
   "BLE",   # blind `except Exception`
   "S",     # bandit-style security
   "ASYNC", # async pitfalls (blocking calls, un-awaited tasks)
+  "UP",    # pyupgrade (py312): UP017/UP037/UP047 fixed 2026-12; UP036 guards kept with noqa
+  "I",     # isort: 48 files sorted 2026-12
 ]
+# ROADMAP: TRY (tryceratops, ~190 violations incl. TRY003 long messages) -> 例外方針統一後に段階有効化.
+# PL/EM/PERF/C90 は engine.py 等の握りつぶし整理とセットで検討.
 ignore = [
   "S608",  # migrations build DDL from trusted literals
   # API handlers deliberately drop the internal exception from the client-facing
@@ -27,6 +31,7 @@ ignore = [
 ]
 
 [lint.per-file-ignores]
+"apps/server/migrations/**" = ["S608"]  # DDL/backfill built from module-level allowlists only; no request input
 "tests/**" = ["S101", "S105", "S106", "S108", "S311"]
 # These two configure the process environment before importing the app; that
 # ordering is the point, so module-level imports after it are intentional.

@@ -1,6 +1,64 @@
 use super::*;
+use std::sync::OnceLock;
 
 pub(super) const MAX_SNAPSHOT_FILES: usize = 128;
+
+/// Head state rendered for each run in the current process.
+///
+/// The run loop renders the goal and checklist once per step; keeping a copy
+/// here lets a checkpoint written later in that same step carry the plan
+/// without changing the loop. It is process-local, like the undo ledger.
+fn checkpoint_heads() -> &'static tokio::sync::Mutex<HashMap<RunId, super::CheckpointState>> {
+    static HEADS: OnceLock<tokio::sync::Mutex<HashMap<RunId, super::CheckpointState>>> =
+        OnceLock::new();
+    HEADS.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
+
+/// Remember the head block (`task_state` plus the todo checklist) a run is
+/// currently using. Called from `render_head`, which already holds both.
+pub(super) async fn remember_checkpoint_head(
+    run_id: RunId,
+    task_state: &crate::context::TaskState,
+    todos: &mixd_tools::todo::TodoStore,
+) {
+    let items = todos
+        .snapshot(run_id)
+        .await
+        .into_iter()
+        .map(|item| {
+            let status = serde_json::to_value(item.status)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_string))
+                .unwrap_or_else(|| "pending".to_string());
+            super::TodoCheckpoint {
+                id: item.id,
+                content: item.content,
+                status,
+            }
+        })
+        .collect();
+    let mut heads = checkpoint_heads().lock().await;
+    let entry = heads
+        .entry(run_id)
+        .or_insert_with(super::CheckpointState::default);
+    entry.tier.task_state = task_state.clone();
+    entry.todos = items;
+}
+
+/// A copy of the head state captured for `run_id`, for checkpoint persistence.
+pub(crate) async fn captured_checkpoint_state(run_id: RunId) -> super::CheckpointState {
+    checkpoint_heads()
+        .lock()
+        .await
+        .get(&run_id)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Drop the process-local head copy once a run's state has been restored.
+pub(crate) async fn forget_checkpoint_head(run_id: RunId) {
+    checkpoint_heads().lock().await.remove(&run_id);
+}
 
 /// How many Runs keep their undo history in memory.
 pub(super) const MAX_SNAPSHOT_RUNS: usize = 24;
@@ -184,6 +242,9 @@ pub(super) async fn render_head(
     todos: &mixd_tools::todo::TodoStore,
     run_id: RunId,
 ) -> String {
+    // The checkpoint saved at the end of this step needs the same plan the
+    // model just saw; capture it while both are in hand.
+    remember_checkpoint_head(run_id, task_state, todos).await;
     let mut head = task_state.render();
     let checklist = todos.render(run_id).await;
     if !checklist.is_empty() {

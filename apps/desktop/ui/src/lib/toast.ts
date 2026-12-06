@@ -36,6 +36,12 @@ interface ToastState {
 
 let counter = 0;
 
+/** At most this many toasts are painted at once. On a short window an
+ *  unbounded stack covered the composer, and an undoable toast near the top
+ *  could time out unseen. Older entries are dismissed (running `onDismiss`,
+ *  which commits any deferred action) instead of silently vanishing. */
+const MAX_VISIBLE_TOASTS = 3;
+
 /**
  * Tiny app-level toast queue.
  *
@@ -61,12 +67,22 @@ export const useToasts = create<ToastState>((set, get) => ({
         console.error("toast onDismiss failed", error);
       }
     }
-    set((state) => ({
-      toasts: [
-        ...state.toasts.filter((toast) => toast.id !== toastId),
-        { id: toastId, seq, message, action, timeoutMs, onDismiss },
-      ],
-    }));
+    const next = [
+      ...get().toasts.filter((toast) => toast.id !== toastId),
+      { id: toastId, seq, message, action, timeoutMs, onDismiss },
+    ];
+    const overflow = next.slice(
+      0,
+      Math.max(0, next.length - MAX_VISIBLE_TOASTS),
+    );
+    set({ toasts: next.slice(-MAX_VISIBLE_TOASTS) });
+    for (const dropped of overflow) {
+      try {
+        dropped.onDismiss?.();
+      } catch (error) {
+        console.error("toast onDismiss failed", error);
+      }
+    }
     return toastId;
   },
   dismiss: (id, options) => {

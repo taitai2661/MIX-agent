@@ -12,8 +12,6 @@ Secret store only.
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-
 from mix_agent.api.common import audit, context, own
 from mix_agent.api.error_codes import APIError
 from mix_agent.api.schemas import (
@@ -26,6 +24,7 @@ from mix_agent.auth.security import read_secret
 from mix_agent.db.models import Provider, Settings
 from mix_agent.providers import chatgpt
 from mix_agent.providers.adapters import Adapter
+from sqlalchemy import select
 
 router = APIRouter(prefix="/api/v1")
 logger = logging.getLogger(__name__)

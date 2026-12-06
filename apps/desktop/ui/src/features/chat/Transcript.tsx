@@ -16,6 +16,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  SquareTerminal,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -606,7 +607,7 @@ export function Transcript({
             isEmpty && !error && "min-h-full justify-center py-10 sm:py-14",
           )}
           role="log"
-          aria-label={t("会話")}
+          aria-label={t("スレッド")}
           // Pause the live region while tokens stream: announcing every flush
           // (~16/s) floods screen readers. The completion status below
           // announces once the answer lands instead.
@@ -673,7 +674,7 @@ export function Transcript({
               });
             setStuck(true);
           }}
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full border-line-strong bg-surface/90 px-3.5 py-1.5 shadow-pop backdrop-blur-md transition-all hover:scale-105 active:scale-95"
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full border-line-strong bg-surface px-3.5 py-1.5 shadow-sm transition-colors hover:bg-hover"
           title={t("最新のメッセージへスクロール")}
         >
           {showLive ? (
@@ -708,15 +709,13 @@ function Welcome({
     <div className="relative flex flex-col items-center gap-7 text-center animate-rise">
       <div className="grid size-[72px] place-items-center rounded-3xl border border-line bg-surface text-brand">
         {isAgent ? (
-          <Bot size={28} strokeWidth={1.6} aria-hidden="true" />
+          <Bot size={22} aria-hidden="true" />
         ) : (
-          <Sparkles size={28} strokeWidth={1.6} aria-hidden="true" />
+          <SquareTerminal size={22} aria-hidden="true" />
         )}
       </div>
       <div className="flex flex-col gap-3">
-        <p className="text-2xs font-semibold tracking-[0.16em] text-brand uppercase">
-          MIX-AGENT
-        </p>
+        <p className="text-2xs font-medium text-brand">MIX-AGENT</p>
         {welcome ? (
           <h2 className="mx-auto max-w-[38rem] text-display-sm font-semibold tracking-tight text-balance text-fg sm:text-display">
             {welcomeTitle(welcome)}
@@ -741,7 +740,7 @@ function Welcome({
           </div>
           <p className="text-xs text-muted">
             {t(
-              "会話を始めるには、Ollamaなどのローカルモデルを検出するか、APIキーを設定してください。",
+              "スレッドを始めるには、Ollamaなどのローカルモデルを検出するか、APIキーを設定してください。",
             )}
           </p>
           <Button

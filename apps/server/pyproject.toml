@@ -1,6 +1,6 @@
 [project]
 name = "mix-agent"
-version = "0.5.8"
+version = "0.5.9"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 
@@ -23,4 +23,10 @@ build-backend = "hatchling.build"
 # so the root config is not discoverable from /app; keep both in sync.
 asyncio_mode = "auto"
 testpaths = ["../../tests", "tests"]
+# Mirrors the root pytest.ini: `.` is apps/server, `../..` the checkout root.
+# `../../scripts` (and its test-image location /workspace/scripts) lets an
+# importlib-loaded gate script import its sibling `_contract` helper; the
+# absolute paths exist only in the container, where /app and /workspace are
+# sibling directories.
+pythonpath = ["../..", "../../scripts", "/workspace", "/workspace/scripts", "."]
 

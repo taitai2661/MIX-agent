@@ -19,7 +19,8 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote
 
-ROOT = Path(__file__).resolve().parents[1]
+from _contract import ROOT
+
 LINK_START = re.compile(r"\[[^\]\n]*\]\(")
 HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*$")
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")

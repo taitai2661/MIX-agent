@@ -279,6 +279,10 @@ pub async fn dispatch(
         .await?;
         let provider = resolve_provider_id(state, &resolved.model_id).await?;
         debug_assert_eq!(provider, resolved.provider_id);
+        // A local model cannot serve a turn until its runtime is online. Use
+        // the shared runtime manager (the same path as `local_runtime_start`)
+        // and wait out an in-flight start before the engine calls the provider.
+        crate::commands::auto::wait_for_local_runtime(state, &resolved.provider_id).await?;
         // Resolve the fallback chain now, while the candidate list and
         // reliability signals are already warm. The engine only switches when
         // a provider fails before emitting any content; it never guesses a
@@ -364,20 +368,50 @@ pub async fn dispatch(
                     .unwrap_or(&mid)
                     .to_string();
                 let tier = mixd_core::routing::classify_candidate(locality.is_local, &wire);
-                if !step_models
+                // Keep up to two models per tier so the engine can pick the
+                // turn's specialist (code / reasoning / translation) instead
+                // of always taking the dispatch-time primary.
+                if step_models
                     .iter()
-                    .any(|m: &mixd_core::routing::TierModel| m.tier == tier)
+                    .filter(|m: &&mixd_core::routing::TierModel| m.tier == tier)
+                    .count()
+                    >= 2
                 {
-                    step_models.push(mixd_core::routing::TierModel {
-                        tier,
-                        model_id: mid,
-                        provider_id: pid,
-                        context_window: ctx,
-                        // Tier turns use the runtime default; the serving
-                        // provider's keep-alive is resolved per turn.
-                        keep_alive: None,
-                    });
+                    continue;
                 }
+                let tasks = [
+                    "general",
+                    "coding",
+                    "reasoning",
+                    "math",
+                    "translation",
+                    "summarize",
+                    "extraction",
+                ];
+                let task_quality = tasks.map(|task| {
+                    mixd_core::auto::quality_prior_for(&wire, false, Some(task)).unwrap_or(0.5)
+                });
+                let cost = if locality.is_local {
+                    0.0
+                } else {
+                    mixd_core::pricing::price_for(&wire)
+                        .map(|price| price.input_per_million)
+                        .unwrap_or(0.0)
+                };
+                step_models.push(mixd_core::routing::TierModel {
+                    tier,
+                    model_id: mid,
+                    provider_id: pid,
+                    context_window: ctx,
+                    // Tier turns use the runtime default; the serving
+                    // provider's keep-alive is resolved per turn.
+                    keep_alive: None,
+                    task_quality,
+                    reliability: 0.5,
+                    speed: 0.0,
+                    cost,
+                    is_local: locality.is_local,
+                });
             }
         }
         (
@@ -594,6 +628,10 @@ pub async fn dispatch(
         monthly_pressure,
     };
 
+    // Resolve once here: the app owns the Keychain, the core only consumes the
+    // resulting source. `None` is a normal answer and keeps recall lexical.
+    let embedding = state.embeddings.resolve().await;
+    state.engine.set_embedding(run_id, embedding).await;
     let engine = state.engine.clone();
     let pool = pool.clone();
     let conversation_id = input.conversation_id.clone();

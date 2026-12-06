@@ -15,6 +15,7 @@ from mix_agent import pricing
 # wins, so a specific family always beats a generic one within the same kind.
 _TIERS: dict[str, tuple[tuple[str, float], ...]] = {
     "openai": (
+        ("gpt-5", 0.90),
         ("gpt-4.1-mini", 0.55),
         ("gpt-4.1", 0.78),
         ("gpt-4o-mini", 0.45),
@@ -31,12 +32,47 @@ _TIERS: dict[str, tuple[tuple[str, float], ...]] = {
         ("claude-3", 0.55),
     ),
     "gemini": (
+        ("gemini-3", 0.88),
         ("gemini-2.5-pro", 0.85),
         ("gemini-2.5-flash", 0.58),
         ("gemini-2", 0.62),
         ("gemini-1.5-pro", 0.58),
         ("gemini-1.5-flash", 0.42),
     ),
+    # Open-weight families are the bulk of an Ollama / LM Studio / vLLM Auto
+    # list.  Without a family prior they were ranked by parameter count alone,
+    # which put a general 70B ahead of a coding-specialised 30B for code turns.
+    "open_weight": (
+        ("qwen3-coder", 0.78),
+        ("qwen2.5-coder", 0.72),
+        ("qwen3", 0.68),
+        ("qwen2.5", 0.60),
+        ("deepseek-coder", 0.72),
+        ("deepseek-r1", 0.82),
+        ("deepseek-v3", 0.76),
+        ("deepseek", 0.65),
+        ("llama-4", 0.70),
+        ("llama-3.3", 0.64),
+        ("llama-3.1", 0.58),
+        ("llama", 0.50),
+        ("mistral-large", 0.66),
+        ("mistral", 0.45),
+        ("mixtral", 0.52),
+        ("glm-4", 0.62),
+        ("kimi-k2", 0.76),
+        ("kimi", 0.62),
+    ),
+}
+
+# A family name tells us the general tier; the task tells us whether a model's
+# specialisation is relevant.  These are deliberately small corrections, not a
+# second ranking system.
+_TASK_BIAS = {
+    "coding": (("coder", 0.10), ("code", 0.06), ("qwen", 0.03)),
+    "reasoning": (("r1", 0.08), ("reason", 0.08), ("thinking", 0.06), ("o1", 0.05), ("o3", 0.06)),
+    "math": (("math", 0.08), ("r1", 0.05)),
+    "vision": (("vision", 0.10), ("vl", 0.04)),
+    "translation": (("translate", 0.06),),
 }
 
 # Parameter count in billions, e.g. ``...-70b`` or ``...-1.5b``.
@@ -87,19 +123,36 @@ def effective_flags(model_data):
     return flags
 
 
-def quality_prior(model_data, provider_kind=None):
-    """Return a neutral capability prior in ``[0, 1]`` or ``None`` if unknown."""
+def quality_prior(model_data, provider_kind=None, task=None):
+    """Return a neutral capability prior in ``[0, 1]`` or ``None`` if unknown.
+
+    ``task`` is an optional routing intent (coding / reasoning / vision / …).
+    It applies only a small specialisation nudge, so a strong general model can
+    still win a coding request when its track record is better.
+    """
     identifier = _identifier(model_data)
     if not identifier:
         return None
-    value = _tier(identifier)
-    if value is None:
-        value = _size(identifier)
-    if value is None:
+    tier_value = _tier(identifier)
+    size_value = _size(identifier)
+    if tier_value is not None and size_value is not None:
+        # Open-weight families carry both a family baseline and a parameter
+        # count.  Blending keeps a 70B above an 8B sibling while still letting
+        # a coder-specialised 30B beat a general 70B for code.
+        value = tier_value * 0.6 + size_value * 0.4
+    elif tier_value is not None:
+        value = tier_value
+    elif size_value is not None:
+        value = size_value
+    else:
         return None
     # Size alone understates reasoning-tuned models, so nudge known reasoners up.
     if effective_flags(model_data).get("reasoning") is True:
         value = min(1.0, value + 0.04)
+    for needle, bonus in _TASK_BIAS.get(task or "", ()):
+        if needle in identifier:
+            value = min(1.0, value + bonus)
+            break
     return value
 
 

@@ -30,9 +30,9 @@
 //!   Phone clients still call `GET /approvals/pending` on (re)connect to cover
 //!   prompts, but the transcript gap is now closed.
 //!
-//! Deliberately dependency-free: only `tokio` (`net`/`time`/`io-util`) and
-//! `serde_json`. If this grows beyond the approval inbox, migrate to axum
-//! (TODO) rather than extending the hand-rolled parser below.
+//! Request-head parsing uses `httparse` (see `parse_head`); the framing loop
+//! above it stays hand-rolled. If this grows beyond the approval inbox,
+//! migrate to axum rather than extending the parser further.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -155,6 +155,10 @@ impl ServeState {
 }
 
 /// Strip the bearer secret from a request target before it can reach a log.
+///
+/// Token-specific on purpose: only the `?token=` query shape is a secret in a
+/// request target, and the value is replaced before any generic masking pass.
+/// Generic secret masking lives in `mixd_core::redact::redact_secrets`.
 fn redact_path(full: &str) -> String {
     let mut out = String::with_capacity(full.len());
     let mut rest = full;
@@ -174,6 +178,65 @@ struct Request {
     path: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+}
+
+/// Parse an HTTP/1.1 request head with `httparse`.
+///
+/// Primary path: `httparse` handles the request line and header casing per
+/// RFC 7230. Note: `obs-fold` continuation lines are dropped, not unfolded,
+/// by httparse 1.x — fail-closed for the auth/target headers we gate on.
+/// Fallback: if `httparse` reports a partial/invalid head (e.g. a bare
+/// `\n`-separated head from a minimal client), the old whitespace-split is
+/// retried below so a quirky phone client gets a 400/route rather than a
+/// dropped connection.
+type ParsedHead = (String, String, Vec<(String, String)>);
+
+fn parse_head(head: &[u8]) -> anyhow::Result<ParsedHead> {
+    let mut headers = [httparse::EMPTY_HEADER; 64];
+    let mut req = httparse::Request::new(&mut headers);
+    match req.parse(head) {
+        Ok(httparse::Status::Complete(_)) => {
+            let method = req.method.unwrap_or("").to_uppercase();
+            let target = req.path.unwrap_or("/").to_string();
+            let headers = req
+                .headers
+                .iter()
+                .map(|h| {
+                    (
+                        h.name.to_string(),
+                        String::from_utf8_lossy(h.value).trim().to_string(),
+                    )
+                })
+                .collect();
+            Ok((method, target, headers))
+        }
+        Ok(httparse::Status::Partial) => anyhow::bail!("incomplete request head"),
+        Err(_) => parse_head_fallback(head),
+    }
+}
+
+/// Legacy whitespace-split fallback for heads `httparse` rejects (bare-LF
+/// clients, stray empty lines). Kept narrow: anything this cannot parse is a
+/// 400, not a silent default route.
+fn parse_head_fallback(head: &[u8]) -> anyhow::Result<ParsedHead> {
+    let head_text = String::from_utf8_lossy(head);
+    let mut lines = head_text.lines();
+    let request_line = lines.next().unwrap_or_default();
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_uppercase();
+    let target = parts.next().unwrap_or("/").to_string();
+    if method.is_empty() || !request_line.contains(' ') {
+        anyhow::bail!("unreadable request line");
+    }
+    let mut headers = Vec::new();
+    for line in lines {
+        let line = line.trim_end_matches('\r');
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        headers.push((name.trim().to_string(), value.trim().to_string()));
+    }
+    Ok((method, target, headers))
 }
 
 /// Read one HTTP/1.1 request head plus `Content-Length` body. Caps the head at
@@ -197,25 +260,12 @@ async fn read_request(
             break;
         }
     }
-    let head_text = String::from_utf8_lossy(&head);
-    let mut lines = head_text.lines();
-    let request_line = lines.next().unwrap_or_default();
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("").to_uppercase();
-    let target = parts.next().unwrap_or("/").to_string();
-    let mut headers = Vec::new();
+    let (method, target, headers) = parse_head(&head)?;
     let mut content_length = 0usize;
-    for line in lines {
-        let line = line.trim_end_matches('\r');
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        let name = name.trim().to_string();
-        let value = value.trim().to_string();
+    for (name, value) in &headers {
         if name.eq_ignore_ascii_case("content-length") {
             content_length = value.parse().unwrap_or(0).min(256 * 1024);
         }
-        headers.push((name, value));
     }
     let mut body = vec![0u8; content_length];
     if content_length > 0 {
@@ -925,5 +975,37 @@ mod tests {
         assert!(redacted.contains("<redacted>"), "{redacted}");
         assert!(redacted.contains("limit=5"), "{redacted}");
         assert_eq!(redact_path("/health"), "/health");
+    }
+
+    #[test]
+    fn httparse_head_parses_split_chunks_and_continuations() {
+        // Chunked arrival: the framing loop concatenates lines before
+        // `parse_head` sees them, so a head split mid-header must parse.
+        let head = b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:3031\r\nX-Custom: one\r\n two\r\nContent-Length: 0\r\n\r\n";
+        let (method, target, headers) = parse_head(head).expect("parse");
+        assert_eq!(method, "GET");
+        assert_eq!(target, "/health");
+        // `obs-fold` continuation (` two`): httparse 1.x does not unfold it
+        // onto the previous value — it is dropped rather than concatenated.
+        // That is fail-closed for the headers we gate on (auth/target checks
+        // never gain an attacker-controlled suffix), so assert parse success
+        // and the leading value instead of unfolding.
+        let custom = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("x-custom"))
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_default();
+        assert!(custom.contains("one"), "leading value lost: {custom}");
+
+        // Bare-LF client falls back to the whitespace split.
+        let lf = b"GET /health HTTP/1.1\nHost: example.com\n\n";
+        let (method, target, _) = parse_head(lf).expect("fallback parse");
+        assert_eq!(method, "GET");
+        assert_eq!(target, "/health");
+
+        // Garbage is a 400, not a silent default route (no request line, or a
+        // single token httparse rejects and the fallback refuses).
+        assert!(parse_head(b"\r\n\r\n").is_err());
+        assert!(parse_head(b"garbage\r\n\r\n").is_err());
     }
 }

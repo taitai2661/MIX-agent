@@ -61,12 +61,15 @@ impl Tool for MemoryTool {
          to persist a durable fact, `forget` to remove one by id, and `search_knowledge` \
          for uploaded documents."
     }
-    /// Reads are safe; writes are not.
-    fn is_sensitive(&self, args: &serde_json::Value) -> bool {
-        !matches!(
-            args.get("action").and_then(|v| v.as_str()),
-            Some("recall") | Some("search_knowledge")
-        )
+    /// Reads are free; writes to durable memory still need a human approval.
+    /// The memory spec promises this gate, and silently persisting a fact that
+    /// will shape later runs is not a reversible edit.
+    fn decision_for(&self, args: &serde_json::Value) -> crate::permission::PermissionDecision {
+        use crate::permission::PermissionDecision;
+        match args.get("action").and_then(|v| v.as_str()) {
+            Some("remember") | Some("forget") => PermissionDecision::Ask,
+            _ => PermissionDecision::Allow,
+        }
     }
     fn parameters(&self) -> serde_json::Value {
         serde_json::json!({

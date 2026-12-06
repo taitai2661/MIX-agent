@@ -129,6 +129,23 @@ class AutoReliabilityEvent(Record, Base):
     __table_args__ = (Index("auto_reliability_owner_created", "owner_id", "created_at"),)
 
 
+class AutoDecision(Record, Base):
+    """One auditable routing decision per provider request.
+
+    Stores the candidate score breakdown, the selected model, the runner-up and
+    the margin.  Prompt text is never stored: ``data`` holds only profiles,
+    feature scores and model record ids, so the table can be replayed offline
+    without retaining conversation content.
+    """
+
+    __tablename__ = "auto_decisions"
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id"), nullable=True)
+    __table_args__ = (
+        Index("auto_decisions_owner_created", "owner_id", "created_at"),
+        Index("auto_decisions_run", "run_id"),
+    )
+
+
 class PerformanceEvent(Record, Base):
     """A privacy-minimal, time-bounded measurement of a completed answer."""
 

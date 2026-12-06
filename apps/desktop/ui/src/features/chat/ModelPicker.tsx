@@ -431,7 +431,7 @@ export function ModelPicker({
 
         <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2.5">
           <Search
-            size={18}
+            size={16}
             className="shrink-0 text-faint"
             aria-hidden="true"
           />
@@ -478,7 +478,7 @@ export function ModelPicker({
               aria-label={t("プロバイダーを追加")}
               title={t("プロバイダーを追加")}
             >
-              <Plus size={17} />
+              <Plus size={16} />
             </Button>
           )}
           <Button
@@ -709,7 +709,7 @@ export function ModelPicker({
                   <>
                     <p className="mt-1 text-2xs text-faint">
                       {t(
-                        "この送信ではMemoryを使いません。Run終了後に会話・回答・送信した添付を削除します。",
+                        "この送信ではMemoryを使いません。Run終了後にスレッド・回答・送信した添付を削除します。",
                       )}
                     </p>
                     <label className="mt-2 flex items-center justify-between gap-2 text-xs text-fg">

@@ -35,6 +35,36 @@ pub const MAX_APPROVAL_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 /// indistinguishable from a leaked one.
 pub const MIN_APPROVAL_EXTENSION_SECS: i64 = 60;
 pub const MAX_APPROVAL_EXTENSION_SECS: i64 = 24 * 60 * 60;
+/// Longest per-mode run wall clock (Mode::Agent = 90 minutes). `mixd-tools`
+/// cannot depend on `mixd-core` (the dependency goes the other way), so the
+/// authoritative value there is mirrored here and an app-level test keeps the
+/// two in sync. An approval may never wait longer than this, even for a run
+/// whose budget row is missing or says "unlimited".
+pub const MAX_RUN_WALL_CLOCK_SECS: i64 = 90 * 60;
+
+/// Effective approval deadline: the earlier of the prompt TTL and the run's
+/// remaining wall-clock budget.
+///
+/// Returns `(expires_at, budget_exhausted)`. When the budget is already spent
+/// the caller must auto-Deny *without* opening a prompt, so the Run ends
+/// instead of parking behind a card nobody can legitimately answer. The
+/// caller returned deadline is what the Run Engine waits on, so a budget
+/// expiry reaches the engine as the ordinary auto-Deny path (including its
+/// `tool_approval_resolved` event) rather than a new event vocabulary.
+pub fn approval_deadline(
+    now: chrono::DateTime<Utc>,
+    ttl_secs: i64,
+    remaining_run_secs: Option<i64>,
+) -> (chrono::DateTime<Utc>, bool) {
+    let ttl = ttl_secs.clamp(MIN_APPROVAL_TTL_SECS, MAX_APPROVAL_TTL_SECS);
+    let remaining = remaining_run_secs
+        .unwrap_or(MAX_RUN_WALL_CLOCK_SECS)
+        .min(MAX_RUN_WALL_CLOCK_SECS);
+    if remaining <= 0 {
+        return (now, true);
+    }
+    (now + chrono::Duration::seconds(ttl.min(remaining)), false)
+}
 
 /// A paused Run's wake-up channel, kept together with the prompt's deadline.
 ///
@@ -89,6 +119,21 @@ pub struct PermissionContext<'a> {
     /// tools expose a path or URL; tools that have no useful target should
     /// leave this `None`.
     pub pattern_target: Option<&'a str>,
+    /// Extra targets of a multi-target call (currently batch edits). `deny`
+    /// and `ask` rules match any target, so they cannot be bypassed by hiding
+    /// a file later in a batch; `allow` rules must match every target so one
+    /// remembered file cannot approve the others.
+    pub pattern_targets: Vec<String>,
+}
+
+impl<'a> PermissionContext<'a> {
+    /// Every target of the call, primary first.
+    pub fn targets(&self) -> Vec<&str> {
+        self.pattern_target
+            .into_iter()
+            .chain(self.pattern_targets.iter().map(String::as_str))
+            .collect()
+    }
 }
 
 fn parse_rule(data: &serde_json::Value) -> Option<PermissionRule> {
@@ -137,7 +182,9 @@ fn parse_rule(data: &serde_json::Value) -> Option<PermissionRule> {
 /// True when `rule` applies to this call.
 ///
 /// A rule with no pattern matches any target; a rule with a pattern needs the
-/// target to match the pattern (glob-style). A workspace rule only matches
+/// target to match the pattern (glob-style). `deny`/`ask` rules match when any
+/// target matches (so a bad file cannot be hidden later in a batch), while
+/// `allow` rules require every target to match. A workspace rule only matches
 /// calls bound to the same workspace id.
 fn rule_matches(rule: &PermissionRule, ctx: &PermissionContext<'_>) -> bool {
     match rule.scope {
@@ -172,28 +219,51 @@ fn rule_matches(rule: &PermissionRule, ctx: &PermissionContext<'_>) -> bool {
         }
         RuleScope::Global => {}
     }
+    let targets = ctx.targets();
+    // A deny/ask rule must see *any* target so a bad file cannot be hidden at
+    // the end of a batch. An allow rule is the opposite: it must cover *every*
+    // target, or remembering one file would silently approve an unrelated file
+    // added to a later batch.
+    let allow_rule = rule.decision == PermissionDecision::Allow;
     if let Some(digest) = &rule.pattern_digest {
         // A remembered call target is matched by digest so the raw command
-        // (which may contain a credential) never has to be persisted.
-        let Some(target) = ctx.pattern_target else {
-            return false;
-        };
-        return crate::permission::pattern_digest(target) == *digest;
+        // (which may contain a credential) never has to be persisted. Multi-
+        // target approvals digest the whole list; single-target rules from
+        // older builds still match their one target.
+        if allow_rule {
+            return crate::permission::pattern_digest_for_targets(&targets).as_deref()
+                == Some(digest.as_str());
+        }
+        return targets
+            .iter()
+            .any(|target| crate::permission::pattern_digest(target) == *digest);
     }
     if let Some(pattern) = &rule.pattern {
-        let Some(target) = ctx.pattern_target else {
-            return false;
-        };
-        match mixd_storage::policy::glob_matches(pattern, target) {
-            Some(true) => {}
-            Some(false) => return false,
-            None => {
-                // Fail closed. A Deny rule with a broken pattern still denies
-                // (a typo must not open a path); Allow/Ask rules simply do not
-                // match, so the caller's safe default applies.
-                return rule.decision == PermissionDecision::Deny;
+        if allow_rule {
+            return !targets.is_empty()
+                && targets.iter().all(|target| {
+                    mixd_storage::policy::glob_matches(pattern, target) == Some(true)
+                });
+        }
+        let mut matched = false;
+        let mut invalid = false;
+        for target in &targets {
+            match mixd_storage::policy::glob_matches(pattern, target) {
+                Some(true) => matched = true,
+                Some(false) => {}
+                None => invalid = true,
             }
         }
+        if matched {
+            return true;
+        }
+        // Fail closed. A Deny rule with a broken pattern still denies (a typo
+        // must not open a path); Allow/Ask rules simply do not match, so the
+        // caller's safe default applies.
+        if invalid {
+            return rule.decision == PermissionDecision::Deny;
+        }
+        return false;
     }
     true
 }
@@ -252,9 +322,18 @@ impl ToolExecutor {
         let Some(policy) = guard.as_ref() else {
             return default;
         };
-        let decision =
-            mixd_storage::policy::evaluate_tool_policy(policy, tool_id, ctx.pattern_target);
-        let resolved = match decision {
+        let targets = ctx.targets();
+        let file_decision =
+            match mixd_storage::policy::decide_from_file_any(policy, tool_id, &targets) {
+                Some(rule) => rule.decision.clone(),
+                // Only an explicit `[defaults] decision` overrides the tool's own
+                // decision. A file that merely declares a couple of rules must not
+                // turn every ordinary call into `Ask` because of the parser's
+                // fail-closed schema default.
+                None if policy.default_decision_explicit => policy.default_decision.clone(),
+                None => return default,
+            };
+        let resolved = match file_decision {
             FileDecision::Allow => PermissionDecision::Allow,
             FileDecision::Deny => PermissionDecision::Deny,
             FileDecision::Ask => PermissionDecision::Ask,
@@ -294,6 +373,36 @@ impl ToolExecutor {
         self.approval_ttl_secs.load(Ordering::Relaxed)
     }
 
+    /// Seconds left in a Run's wall-clock budget, read from the persisted run
+    /// row. `None` means no usable budget: callers then use the mode ceiling as
+    /// a conservative cap. A stored `wallClockMinutes = 0` is "unlimited" in
+    /// the budget layer and is treated the same way.
+    ///
+    /// `startedAt` comes from the row, not from the engine's in-memory
+    /// `Instant`; on a resumed Run it can understate the remaining time. That
+    /// errs on the side of a shorter approval wait, which is the safe direction
+    /// for a deadline that gates a mutating tool call.
+    async fn run_budget_remaining_secs(&self, run_id: Uuid) -> Option<i64> {
+        let row: (String,) = sqlx::query_as("SELECT data FROM runs WHERE id = ?1")
+            .bind(run_id.to_string())
+            .fetch_optional(self.storage.pool())
+            .await
+            .ok()
+            .flatten()?;
+        let data: serde_json::Value = serde_json::from_str(&row.0).ok()?;
+        let raw_minutes = data.get("budget")?.get("wallClockMinutes")?.as_u64()?;
+        if raw_minutes == 0 {
+            return None;
+        }
+        let minutes = i64::try_from(raw_minutes).unwrap_or(MAX_RUN_WALL_CLOCK_SECS / 60);
+        let started = data.get("startedAt")?.as_str()?;
+        let started = chrono::DateTime::parse_from_rfc3339(started)
+            .ok()?
+            .with_timezone(&Utc);
+        let deadline = started + chrono::Duration::minutes(minutes);
+        Some((deadline - Utc::now()).num_seconds())
+    }
+
     /// Number of prompts still waiting for an answer. Used by the tray badge.
     pub async fn pending_count(&self) -> usize {
         self.pending.lock().await.len()
@@ -322,6 +431,12 @@ impl ToolExecutor {
         ctx: &PermissionContext<'_>,
         default: PermissionDecision,
     ) -> PermissionDecision {
+        // A tool-level `Deny` is a hard floor, independent of which call path
+        // reaches this resolver: stored rules and policy files may tighten a
+        // decision but must never re-enable a target the tool refuses.
+        if default == PermissionDecision::Deny {
+            return PermissionDecision::Deny;
+        }
         let mut rules = {
             let guard = self.session_rules.lock().await;
             guard
@@ -909,17 +1024,33 @@ impl ToolExecutor {
         }
         let _guard = self.approval_resolve_lock.lock().await;
         let now = Utc::now();
-        let (run_id, tool_call_id, new_expires) = {
+        let (run_id, tool_call_id, base) = {
             let pending = self.pending.lock().await;
             let prompt = pending
                 .iter()
                 .find(|prompt| prompt.approval_id == approval_id)
                 .ok_or_else(|| anyhow::anyhow!("unknown or expired approval {approval_id}"))?;
-            let base = prompt.expires_at.max(now);
-            let cap = now + chrono::Duration::seconds(MAX_APPROVAL_TTL_SECS);
-            let next = (base + chrono::Duration::seconds(seconds)).min(cap);
-            (prompt.run_id, prompt.tool_call_id.clone(), next)
+            (
+                prompt.run_id,
+                prompt.tool_call_id.clone(),
+                prompt.expires_at.max(now),
+            )
         };
+        // An extension must not push the card past the Run's wall-clock budget:
+        // the engine stops waiting at that budget, so a later deadline would be
+        // a card that can never be answered before the Run ends.
+        let (budget_cap, exhausted) = approval_deadline(
+            now,
+            MAX_APPROVAL_TTL_SECS,
+            self.run_budget_remaining_secs(run_id).await,
+        );
+        if exhausted {
+            anyhow::bail!(
+                "the run wall-clock budget is exhausted; the approval cannot be extended"
+            );
+        }
+        let cap = (now + chrono::Duration::seconds(MAX_APPROVAL_TTL_SECS)).min(budget_cap);
+        let new_expires = (base + chrono::Duration::seconds(seconds)).min(cap);
         // Persist first, then move the in-memory copies. Reversing this order
         // left the executor and UI believing an extension had landed when the
         // database write failed, and a restart silently reverted it.
@@ -1106,6 +1237,7 @@ impl ToolExecutor {
             arguments,
             workspace_id,
             pattern_target,
+            Vec::new(),
             crate::risk::RiskAssessment::safe(),
         )
         .await
@@ -1122,8 +1254,36 @@ impl ToolExecutor {
         arguments: serde_json::Value,
         workspace_id: Option<Uuid>,
         pattern_target: Option<String>,
+        pattern_targets: Vec<String>,
         risk: crate::risk::RiskAssessment,
     ) -> anyhow::Result<(oneshot::Receiver<ApprovalOutcome>, chrono::DateTime<Utc>)> {
+        let now = Utc::now();
+        let ttl_secs = self.approval_ttl_secs();
+        let (expires_at, budget_exhausted) =
+            approval_deadline(now, ttl_secs, self.run_budget_remaining_secs(run_id).await);
+        if budget_exhausted {
+            // The Run's wall clock is already gone. Auto-Deny through the same
+            // channel the engine uses for TTL expiry so it emits
+            // `tool_approval_resolved` and finishes cleanly. Opening a card here
+            // would promise time the Run no longer has.
+            tracing::warn!(
+                run = %run_id,
+                tool = %tool_name,
+                "run wall-clock budget exhausted while waiting for approval; auto-denying"
+            );
+            let (tx, rx) = oneshot::channel();
+            let _ = tx.send(ApprovalOutcome::Deny);
+            return Ok((rx, now));
+        }
+        if expires_at < now + chrono::Duration::seconds(ttl_secs) {
+            tracing::info!(
+                run = %run_id,
+                tool = %tool_name,
+                effective_ttl_secs = (expires_at - now).num_seconds(),
+                configured_ttl_secs = ttl_secs,
+                "approval wait clamped to the remaining run wall-clock budget"
+            );
+        }
         // A headless run has no card to answer. Resolve before touching the
         // database so the run does not create an approvals row nobody can see.
         let headless = *self
@@ -1146,16 +1306,10 @@ impl ToolExecutor {
                 ApprovalOutcome::Deny
             };
             let _ = tx.send(outcome);
-            // Use the configured TTL even though this prompt is resolved
-            // immediately: callers show a countdown/deadline from this value,
-            // and a `set_approval_ttl_secs` change must be reflected here too.
-            return Ok((
-                rx,
-                Utc::now() + chrono::Duration::seconds(self.approval_ttl_secs()),
-            ));
+            // Callers show the deadline even for an instantly resolved prompt,
+            // so they still see the clamped (budget-aware) value.
+            return Ok((rx, expires_at));
         }
-        let now = Utc::now();
-        let ttl_secs = self.approval_ttl_secs();
         let approval = PendingApproval {
             approval_id: Uuid::new_v4().to_string(),
             run_id,
@@ -1163,7 +1317,7 @@ impl ToolExecutor {
             tool_name: tool_name.to_string(),
             arguments,
             created_at: now,
-            expires_at: now + chrono::Duration::seconds(ttl_secs),
+            expires_at,
             remember: false,
             risk: Some(risk.clone()),
         };
@@ -1176,6 +1330,7 @@ impl ToolExecutor {
             approval.expires_at,
             workspace_id,
             pattern_target,
+            pattern_targets,
             risk,
         )
         .await?;
@@ -1195,7 +1350,7 @@ impl ToolExecutor {
             approval = %approval.approval_id,
             run = %run_id,
             tool = %tool_name,
-            expires_in_secs = ttl_secs,
+            expires_in_secs = (approval.expires_at - now).num_seconds(),
             "run is waiting for a tool approval"
         );
 
@@ -1351,13 +1506,19 @@ impl ToolExecutor {
         expires: chrono::DateTime<Utc>,
         workspace_id: Option<Uuid>,
         pattern_target: Option<String>,
+        pattern_targets: Vec<String>,
         risk: crate::risk::RiskAssessment,
     ) -> anyhow::Result<()> {
         // Keep only a redacted target and a digest on disk. The raw command may
-        // contain a credential and this row survives the run.
-        let pattern_digest = pattern_target
+        // contain a credential and this row survives the run. A batch is
+        // remembered by the digest of its *whole* target list, so "Always
+        // Allow" cannot later cover a different file added to the batch.
+        let digest_targets = pattern_target
             .as_deref()
-            .map(crate::permission::pattern_digest);
+            .into_iter()
+            .chain(pattern_targets.iter().map(String::as_str))
+            .collect::<Vec<_>>();
+        let pattern_digest = crate::permission::pattern_digest_for_targets(&digest_targets);
         let pattern_target = pattern_target
             .as_deref()
             .map(crate::redact::redact_text)
@@ -1389,5 +1550,45 @@ impl ToolExecutor {
         .execute(self.storage.pool())
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approval_wait_is_clamped_to_the_remaining_budget() {
+        let now = Utc::now();
+        let (deadline, exhausted) = approval_deadline(now, DEFAULT_APPROVAL_TTL_SECS, Some(120));
+        assert!(!exhausted);
+        assert_eq!((deadline - now).num_seconds(), 120);
+    }
+
+    #[test]
+    fn a_short_ttl_is_not_extended_by_the_budget() {
+        let now = Utc::now();
+        let (deadline, exhausted) = approval_deadline(now, 5 * 60, Some(45 * 60));
+        assert!(!exhausted);
+        assert_eq!((deadline - now).num_seconds(), 5 * 60);
+    }
+
+    #[test]
+    fn a_missing_or_unlimited_budget_uses_the_mode_ceiling() {
+        let now = Utc::now();
+        for remaining in [None, Some(MAX_RUN_WALL_CLOCK_SECS * 4)] {
+            let (deadline, exhausted) =
+                approval_deadline(now, DEFAULT_APPROVAL_TTL_SECS, remaining);
+            assert!(!exhausted);
+            assert_eq!((deadline - now).num_seconds(), MAX_RUN_WALL_CLOCK_SECS);
+        }
+    }
+
+    #[test]
+    fn an_exhausted_budget_denies_immediately() {
+        let now = Utc::now();
+        let (deadline, exhausted) = approval_deadline(now, DEFAULT_APPROVAL_TTL_SECS, Some(-1));
+        assert!(exhausted);
+        assert_eq!(deadline, now, "no wait may remain once the budget is gone");
     }
 }

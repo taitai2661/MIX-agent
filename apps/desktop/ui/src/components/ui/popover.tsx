@@ -29,6 +29,9 @@ export const PopoverContent = forwardRef<
         align={align}
         sideOffset={sideOffset}
         collisionPadding={8}
+        // Like dropdown menus, an anchored popover can overlap the native
+        // child WebView; hide the page while it is open so it paints in full.
+        data-occludes-native-browser="true"
         className={cn(
           "z-50 overflow-hidden rounded-xl border border-line bg-elevated shadow-md",
           "animate-fade outline-none",

@@ -5,19 +5,11 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
-
 from mix_agent.api.common import (
     audit,
     context,
     own,
     public,
-)
-from mix_agent.api.schemas import (
-    MCPInput,
-    MCPInstallInput,
-    MCPOAuthStartInput,
-    MCPUninstallInput,
 )
 from mix_agent.api.helpers.mcp_auth import (
     create_transient_secret,
@@ -26,6 +18,12 @@ from mix_agent.api.helpers.mcp_auth import (
     replace_connection_secret,
 )
 from mix_agent.api.helpers.mcp_connections import create_connection, update_connection
+from mix_agent.api.schemas import (
+    MCPInput,
+    MCPInstallInput,
+    MCPOAuthStartInput,
+    MCPUninstallInput,
+)
 from mix_agent.auth.security import (
     read_secret,
     store_secret,
@@ -41,6 +39,7 @@ from mix_agent.mcp import oauth as mcp_oauth
 from mix_agent.mcp import registry as mcp_registry
 from mix_agent.mcp.protocol import validate_schema as validate_mcp_schema
 from mix_agent.tools.execute import runner_request
+from sqlalchemy import select
 
 router = APIRouter(prefix="/api/v1")
 

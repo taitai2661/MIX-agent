@@ -91,30 +91,30 @@ export function Auto() {
                 </span>
               </div>
               <div className="auto-model-actions">
-                <button
+                <Button
                   type="button"
-                  className="btn-ghost"
+                  variant="ghost"
                   onClick={() => setSelectedOnly((value) => !value)}
                   aria-pressed={selectedOnly}
                 >
                   {selectedOnly ? t("すべて表示") : t("選択済みのみ")}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="btn-ghost"
+                  variant="ghost"
                   onClick={() => updateVisible(true)}
                   disabled={!visible.length}
                 >
                   {t("すべて選択")}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="btn-ghost"
+                  variant="ghost"
                   onClick={() => updateVisible(false)}
                   disabled={!visible.length}
                 >
                   {t("すべて解除")}
-                </button>
+                </Button>
               </div>
               <div
                 className="auto-model-list"

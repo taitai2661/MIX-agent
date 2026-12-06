@@ -188,6 +188,50 @@ async fn a_large_store_marks_an_unindexed_full_scan_as_degraded() {
     );
 }
 
+/// A semantic hit must not hide a skipped lexical scan: the result can be
+/// partially complete and the caller still has to know it.
+#[tokio::test]
+async fn a_semantic_hit_does_not_clear_the_knowledge_degraded_flag() {
+    let storage = temp_storage().await;
+    let mut tx = storage.pool().begin().await.expect("begin");
+    for i in 0..2_001 {
+        let mut data = serde_json::json!({
+            "docId": format!("doc-{i}"),
+            "filename": "f.md",
+            "chunkIndex": 0,
+            "text": "plain text",
+        });
+        if i == 0 {
+            data["embedding"] = serde_json::json!([1.0, 0.0]);
+            data["embedding_model"] = serde_json::json!(MODEL);
+        }
+        sqlx::query("INSERT INTO knowledge (id, owner_id, data) VALUES (?, ?, ?)")
+            .bind(format!("k-{i}"))
+            .bind(mixd_storage::records::SINGLE_USER_ID)
+            .bind(data.to_string())
+            .execute(&mut *tx)
+            .await
+            .expect("insert knowledge");
+    }
+    tx.commit().await.expect("commit");
+
+    // Two characters are below the trigram index's minimum, so the lexical
+    // half falls through to the (skipped) full scan. The vector half still
+    // finds `k-0`.
+    let source = EmbeddingSource::new(
+        Arc::new(StubEmbedder::new(&[("改善", vec![1.0, 0.0])])),
+        MODEL,
+    );
+    let block = mixd_core::retrieval::retrieve_all_with_source(&storage, "改善", Some(&source))
+        .await
+        .expect("retrieve");
+    assert_eq!(block.knowledge.len(), 1, "the vector hit is still returned");
+    assert!(
+        block.degraded,
+        "a skipped lexical scan must stay visible even with a semantic hit"
+    );
+}
+
 /// Spec §5.2's promise that a vector is additive: a query phrased so that it
 /// shares no word with the memory it means still returns that memory, while
 /// the lexical-only entry point — what the app served before Phase 1 —
@@ -502,6 +546,201 @@ async fn knowledge_retrieval_uses_the_fts_index_and_keeps_lexical_ranking() {
     assert_eq!(hits.len(), 1, "only the matching chunk should be returned");
     assert_eq!(hits[0].id, "k1");
     assert!(hits[0].score > 0.0);
+
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+}
+
+/// Knowledge mirrors Memory's Phase 1 contract: a backfill writes the vector
+/// into the chunk's blob, lexical retrieval keeps its old result, and hybrid
+/// retrieval adds a semantically close chunk that shares no token with the
+/// query.
+#[tokio::test]
+async fn knowledge_backfill_and_hybrid_search_find_semantic_only_chunks() {
+    use mixd_core::knowledge::KnowledgeService;
+    use mixd_core::retrieval::{retrieve_knowledge, retrieve_knowledge_hybrid};
+
+    let dir = std::env::temp_dir().join(format!("mixd-k-hybrid-{}", uuid::Uuid::new_v4()));
+    let storage = Storage::open(&dir).await.expect("open storage");
+    KnowledgeService::ingest(&storage, "pet.md", "a loyal hound waits by the door")
+        .await
+        .expect("ingest pet");
+    KnowledgeService::ingest(&storage, "dog.md", "dog training notes")
+        .await
+        .expect("ingest dog");
+
+    let source = EmbeddingSource::new(
+        Arc::new(StubEmbedder::new(&[
+            ("a loyal hound waits by the door", vec![1.0, 0.0]),
+            ("dog training notes", vec![0.0, 1.0]),
+            ("dog", vec![1.0, 0.0]),
+        ])),
+        MODEL,
+    );
+    let written = KnowledgeService::backfill_embeddings(&storage, &source)
+        .await
+        .expect("backfill");
+    assert_eq!(written, 2, "every pending chunk should be embedded once");
+
+    // The lexical path is unchanged: "dog" only occurs in dog.md.
+    let lexical = retrieve_knowledge(&storage, "dog", 10)
+        .await
+        .expect("lexical retrieve");
+    assert_eq!(lexical.len(), 1, "lexical search finds one chunk");
+    assert_eq!(lexical[0].filename, "dog.md");
+
+    // Hybrid adds pet.md because its vector points the same way as the query,
+    // even though the text never says "dog".
+    let hybrid = retrieve_knowledge_hybrid(&storage, "dog", 10, Some(&source))
+        .await
+        .expect("hybrid retrieve");
+    let files: Vec<&str> = hybrid.iter().map(|hit| hit.filename.as_str()).collect();
+    assert!(
+        files.contains(&"pet.md"),
+        "a semantic-only chunk must be recalled: {files:?}"
+    );
+    assert!(
+        files.contains(&"dog.md"),
+        "the lexical match must survive hybrid ranking: {files:?}"
+    );
+
+    // A second pass has nothing to do: the model matches and the vectors are
+    // present.
+    let again = KnowledgeService::backfill_embeddings(&storage, &source)
+        .await
+        .expect("second backfill");
+    assert_eq!(again, 0, "a current vector must not be rewritten");
+
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+}
+
+/// A vector is only comparable inside one model family. A query embedded by a
+/// different model must not pick up row vectors written by the backfill.
+#[tokio::test]
+async fn knowledge_hybrid_requires_matching_embedding_models() {
+    use mixd_core::knowledge::KnowledgeService;
+    use mixd_core::retrieval::{retrieve_knowledge, retrieve_knowledge_hybrid};
+
+    let dir = std::env::temp_dir().join(format!("mixd-k-model-{}", uuid::Uuid::new_v4()));
+    let storage = Storage::open(&dir).await.expect("open storage");
+    KnowledgeService::ingest(&storage, "pet.md", "a loyal hound waits by the door")
+        .await
+        .expect("ingest pet");
+    KnowledgeService::ingest(&storage, "dog.md", "dog training notes")
+        .await
+        .expect("ingest dog");
+
+    let writer = EmbeddingSource::new(
+        Arc::new(StubEmbedder::new(&[
+            ("a loyal hound waits by the door", vec![1.0, 0.0]),
+            ("dog training notes", vec![0.0, 1.0]),
+        ])),
+        MODEL,
+    );
+    KnowledgeService::backfill_embeddings(&storage, &writer)
+        .await
+        .expect("backfill");
+
+    let other_model = EmbeddingSource::new(
+        Arc::new(StubEmbedder::new(&[("dog", vec![1.0, 0.0])])),
+        "other-model",
+    );
+    let hybrid = retrieve_knowledge_hybrid(&storage, "dog", 10, Some(&other_model))
+        .await
+        .expect("hybrid retrieve");
+    let lexical = retrieve_knowledge(&storage, "dog", 10)
+        .await
+        .expect("lexical retrieve");
+    let hybrid_files: Vec<&str> = hybrid.iter().map(|hit| hit.filename.as_str()).collect();
+    let lexical_files: Vec<&str> = lexical.iter().map(|hit| hit.filename.as_str()).collect();
+    assert_eq!(
+        hybrid_files, lexical_files,
+        "mismatched model vectors must be ignored"
+    );
+    assert_eq!(hybrid_files, vec!["dog.md"]);
+
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+}
+
+/// Orthogonal embeddings are not evidence of similarity. Without the vector
+/// floor their mapped score would still admit every embedded chunk.
+#[tokio::test]
+async fn knowledge_hybrid_drops_weak_vector_only_candidates() {
+    use mixd_core::knowledge::KnowledgeService;
+    use mixd_core::retrieval::retrieve_knowledge_hybrid;
+
+    let dir = std::env::temp_dir().join(format!("mixd-k-floor-{}", uuid::Uuid::new_v4()));
+    let storage = Storage::open(&dir).await.expect("open storage");
+    KnowledgeService::ingest(&storage, "pet.md", "a loyal hound waits by the door")
+        .await
+        .expect("ingest pet");
+    KnowledgeService::ingest(&storage, "dog.md", "dog training notes")
+        .await
+        .expect("ingest dog");
+
+    let source = EmbeddingSource::new(
+        Arc::new(StubEmbedder::new(&[
+            ("a loyal hound waits by the door", vec![0.0, 1.0]),
+            ("dog training notes", vec![0.0, 1.0]),
+            ("dog", vec![1.0, 0.0]),
+        ])),
+        MODEL,
+    );
+    KnowledgeService::backfill_embeddings(&storage, &source)
+        .await
+        .expect("backfill");
+
+    let hybrid = retrieve_knowledge_hybrid(&storage, "dog", 10, Some(&source))
+        .await
+        .expect("hybrid retrieve");
+    let files: Vec<&str> = hybrid.iter().map(|hit| hit.filename.as_str()).collect();
+    assert_eq!(
+        files,
+        vec!["dog.md"],
+        "an orthogonal vector must not add a semantic-only chunk"
+    );
+
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+}
+
+/// Post-ingest embedding is scoped to the document that was just written; a
+/// bulk backfill is the only path that touches older documents.
+#[tokio::test]
+async fn knowledge_embed_doc_only_touches_that_document() {
+    use mixd_core::knowledge::KnowledgeService;
+
+    let dir = std::env::temp_dir().join(format!("mixd-k-doc-{}", uuid::Uuid::new_v4()));
+    let storage = Storage::open(&dir).await.expect("open storage");
+    let pet = KnowledgeService::ingest(&storage, "pet.md", "a loyal hound waits by the door")
+        .await
+        .expect("ingest pet");
+    let dog = KnowledgeService::ingest(&storage, "dog.md", "dog training notes")
+        .await
+        .expect("ingest dog");
+
+    let source = EmbeddingSource::new(
+        Arc::new(StubEmbedder::new(&[
+            ("a loyal hound waits by the door", vec![1.0, 0.0]),
+            ("dog training notes", vec![0.0, 1.0]),
+        ])),
+        MODEL,
+    );
+    let written = KnowledgeService::embed_doc(&storage, &source, &pet.doc_id)
+        .await
+        .expect("embed doc");
+    assert_eq!(written, 1);
+
+    let dog_rows: Vec<String> =
+        sqlx::query_scalar("SELECT data FROM knowledge WHERE doc_id = ? ORDER BY id")
+            .bind(&dog.doc_id)
+            .fetch_all(storage.pool())
+            .await
+            .expect("read dog chunks");
+    assert!(
+        dog_rows
+            .iter()
+            .all(|raw| !raw.contains("\"embedding_model\"")),
+        "embed_doc must not embed another document: {dog_rows:?}"
+    );
 
     let _ = tokio::fs::remove_dir_all(&dir).await;
 }

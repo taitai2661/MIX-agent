@@ -34,10 +34,6 @@ impl Tool for ImageVisionTool {
     fn id(&self) -> &str {
         "image_vision"
     }
-    /// Pure decode of bytes the caller already supplied.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
-    }
     fn name(&self) -> &str {
         "Image Vision"
     }

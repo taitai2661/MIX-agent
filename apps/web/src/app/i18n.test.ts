@@ -11,10 +11,13 @@ import {
 afterEach(() => setLanguage("ja"));
 
 describe("display language", () => {
-  it("uses the first supported browser language", () => {
+  it("uses the first supported browser language and defaults to English", () => {
     expect(browserLanguage(["fr-FR", "en-US", "ja-JP"])).toBe("en");
     expect(browserLanguage(["ja-JP", "en-US"])).toBe("ja");
-    expect(browserLanguage(["fr-FR"])).toBe("ja");
+    expect(browserLanguage(["en-GB"])).toBe("en");
+    // Undetectable (or unsupported-only) browsers match Desktop's default.
+    expect(browserLanguage(["fr-FR"])).toBe("en");
+    expect(browserLanguage([])).toBe("en");
   });
 
   it("switches the translated text immediately", () => {

@@ -24,6 +24,12 @@ vi.mock("@/lib/api", () => ({
 
 const mockedApi = vi.mocked(api);
 
+describe("approval display contract", () => {
+  it("keeps the single status surface in the default settings", () => {
+    expect(DEFAULT_SETTINGS.approval_display).toBe("status");
+  });
+});
+
 /** Observe the autosave debounce instead of guessing how long it takes.
  *
  * Returns how many debounces have fired and which are still pending. Waiting

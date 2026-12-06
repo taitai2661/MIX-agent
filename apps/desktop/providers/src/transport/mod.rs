@@ -157,7 +157,9 @@ pub fn sse_stream(
 /// The shared client only bounds the gap between reads (`read_timeout`), so a
 /// server that trickles one byte every 119 s could hold a stream open forever.
 /// Callers that consume [`sse_stream`] should wrap the whole consumption in
-/// [`with_stream_deadline`] with this (or a shorter) budget.
+/// [`with_stream_deadline`] with this (or a shorter) budget. The run engine
+/// applies this to every provider turn, so a chatty-but-stuck peer cannot defer
+/// the turn-boundary budget checks indefinitely.
 pub const MAX_STREAM_DURATION: Duration = Duration::from_secs(600);
 
 /// Bound an entire SSE consumption future by `timeout_duration`.
@@ -165,13 +167,23 @@ pub const MAX_STREAM_DURATION: Duration = Duration::from_secs(600);
 /// `tokio::time::timeout` around the full stream future: a slow-but-chatty
 /// peer that never trips `read_timeout` still cannot hold the run past the
 /// deadline. Returns the inner result on time, or an error naming the budget.
+///
+/// The message intentionally says "timed out": adapters report stream failures
+/// as strings, and [`ProviderErrorKind::from_message`] recognises that phrase as
+/// a retryable `Transport` failure. Without it a deadline would be classified
+/// as `Other` and skip both retries and Auto fallback.
+///
+/// [`ProviderErrorKind::from_message`]: crate::reliability::ProviderErrorKind::from_message
 pub async fn with_stream_deadline<T>(
     stream_future: impl std::future::Future<Output = anyhow::Result<T>>,
     timeout_duration: Duration,
 ) -> anyhow::Result<T> {
     match tokio::time::timeout(timeout_duration, stream_future).await {
         Ok(result) => result,
-        Err(_) => anyhow::bail!("stream exceeded the {:?} deadline", timeout_duration),
+        Err(_) => anyhow::bail!(
+            "provider stream timed out after {:?} (deadline exceeded)",
+            timeout_duration
+        ),
     }
 }
 
@@ -345,5 +357,31 @@ mod tests {
         let flat = serde_json::json!({"error": "bad request"});
         assert_eq!(extract_error(&flat).as_deref(), Some("bad request"));
         assert_eq!(extract_error(&serde_json::json!({})), None);
+    }
+
+    #[tokio::test]
+    async fn a_stream_deadline_is_a_retryable_transport_error() {
+        // A chatty peer that never completes must be stopped by the deadline,
+        // and the resulting failure has to take the normal retry/fallback path
+        // instead of being filed as an unclassifiable `Other`.
+        let err = with_stream_deadline(
+            async { futures_util::future::pending::<anyhow::Result<()>>().await },
+            Duration::from_millis(10),
+        )
+        .await
+        .expect_err("the stream never completes");
+        assert!(err.to_string().contains("timed out"));
+        assert_eq!(
+            ProviderErrorKind::from_message(&err.to_string()),
+            ProviderErrorKind::Transport
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_finishes_before_the_deadline_keeps_its_result() {
+        let value = with_stream_deadline(async { Ok(42) }, Duration::from_secs(5))
+            .await
+            .expect("finished in time");
+        assert_eq!(value, 42);
     }
 }

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
-
+from typing import overload
 
 from mix_agent.db.models import Memory, MemoryActionEvent
 from mix_agent.memory.types import (
@@ -121,7 +121,11 @@ def clamp(value, low=0.0, high=1.0):
     return max(low, min(high, float(value)))
 
 
-def number(value, default=0.0):
+@overload
+def number(value: object, default: float = ...) -> float: ...
+@overload
+def number(value: object, default: None) -> float | None: ...
+def number(value: object, default: float | None = 0.0) -> float | None:
     """Read a §1 float out of storage without letting junk raise.
 
     Rows written before 0024 (or edited by hand) can carry anything in

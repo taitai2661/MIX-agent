@@ -1,10 +1,10 @@
 //! Command risk classification for the approval gate.
 //!
 //! A shell command is the one Tool call where a single "Allow" can delete a
-//! repository, rewrite `~/.ssh`, or pipe a remote script into a shell. The
-//! permission system already asks before `terminal`, but a stored
-//! "Always Allow terminal" rule silently covers every later command, and the
-//! prompt itself was identical for `cargo test` and `rm -rf ~`.
+//! repository, rewrite `~/.ssh`, or pipe a remote script into a shell. Ordinary
+//! `terminal` calls inherit the permissive tool default, so a stored
+//! "Always Allow terminal" rule can silently cover every later command, and
+//! the prompt itself would be identical for `cargo test` and `rm -rf ~`.
 //!
 //! This module grades the *command*, not the Tool. The engine forces a prompt
 //! for [`RiskLevel::Dangerous`] even when a rule would allow the call, and the
@@ -71,29 +71,10 @@ struct Rule {
 /// operation is a one-line change rather than another `if`.
 const RULES: &[Rule] = &[
     // --- destructive file operations -------------------------------------
-    Rule {
-        code: "recursive_delete",
-        // `rm -rf`, `rm -fr`, `rm --recursive --force`, and flag clusters.
-        pattern: r"(?i)\brm\s+[^;&|\n]*(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive|--force)",
-        level: RiskLevel::Dangerous,
-    },
-    Rule {
-        code: "recursive_delete",
-        pattern: r"(?i)\b(?:remove-item|rd|rmdir|del)\b[^;&|\n]*(?:-recurse|-r\b|/s\b)",
-        level: RiskLevel::Dangerous,
-    },
-    Rule {
-        code: "recursive_delete",
-        // `find . -delete` is as destructive as `rm -rf` but used to be Safe.
-        pattern: r"(?i)\bfind\b[^;&|\n]*\s-delete\b",
-        level: RiskLevel::Dangerous,
-    },
-    Rule {
-        code: "recursive_delete",
-        // Python one-liners bypass the shell matcher entirely.
-        pattern: r"(?i)\bshutil\.rmtree\s*\(",
-        level: RiskLevel::Dangerous,
-    },
+    // Recursive deletes, in-place edits, scripted deletes and destructive git
+    // commands are graded by `classify_shell_segments` below, not here: a regex
+    // with `\brm\s+` also matches `echo rm -rf /`, which is just text being
+    // printed. The token pass looks at the command name in each shell segment.
     Rule {
         code: "credential_move",
         // Moving a key directory out of the home tree is an exfiltration
@@ -138,15 +119,19 @@ const RULES: &[Rule] = &[
         level: RiskLevel::Dangerous,
     },
     // --- version control ---------------------------------------------------
-    Rule {
-        code: "git_destructive",
-        pattern: r"(?i)\bgit\s+(?:push\s+[^;&|\n]*(?:--force\b|-f\b)|reset\s+--hard|clean\s+-[a-z]*[fd]|checkout\s+--\s+\.|branch\s+-D)\b",
-        level: RiskLevel::Dangerous,
-    },
+    // `git reset`, `git restore`, `git --no-pager reset`, `git clean -fd`, …
+    // are graded by the token pass, which skips global flags such as
+    // `--no-pager` and still ignores `echo git reset`.
     // --- credentials / exfiltration ---------------------------------------
+    // Shell-command side of the credential vocabulary. `permission.rs` holds
+    // the path counterpart (`is_secret_path`); update both together.
     Rule {
         code: "credential_access",
-        pattern: r#"(?i)(?:\.ssh/|id_rsa\b|id_ed25519\b|(?:^|[\s'"])\.env(?:[\s'"]|$)|\.aws/credentials|\.gnupg/|security\s+find-(?:generic|internet)-password|gh\s+auth\s+token|aws\s+configure|gcloud\s+auth)"#,
+        // Keep this in step with `permission::is_secret_path`: a file denied
+        // through `files.read` must not be readable through `terminal`. The
+        // regex crate has no look-around, so the committed-template exception
+        // is applied to the matched text in `classify_command`.
+        pattern: r#"(?i)(?:\.ssh/|id_rsa\b|id_ed25519\b|\.envrc\b|\.npmrc\b|\.pypirc\b|\.env(?:\.[A-Za-z0-9_][A-Za-z0-9_.-]*)?\b|\.aws/credentials|\.gnupg/|secrets\.ya?ml\b|credentials\.json\b|\.pem\b|security\s+find-(?:generic|internet)-password|gh\s+auth\s+token|aws\s+configure|gcloud\s+auth)"#,
         level: RiskLevel::Dangerous,
     },
     Rule {
@@ -274,6 +259,16 @@ fn segment_at(command: &str, offset: usize) -> &str {
 ///
 /// A target with an absolute path, `~`, `$HOME` or `..` is never "safe" — the
 /// whole point is to keep `rm -rf ~/projects` dangerous.
+/// Committed `.env` templates hold no live credentials. `permission.rs`
+/// exempts the same names; regex cannot express the exception, so it is
+/// applied to the matched text during classification.
+fn only_credential_templates(text: &str) -> bool {
+    matches!(
+        text.to_ascii_lowercase().as_str(),
+        ".env.example" | ".env.template" | ".env.sample" | ".env.dist"
+    )
+}
+
 fn only_build_directories(command: &str) -> bool {
     let mut saw_rm = false;
     let mut saw_target = false;
@@ -353,6 +348,268 @@ fn normalize_flags(command: &str) -> String {
     out
 }
 
+/// Light shell tokenization: one `Vec` of tokens per command segment.
+///
+/// Segments split at `;`, `&&`, `||`, `|`, `&` and newlines. Quotes keep their
+/// contents inside one token, so `python -c 'os.remove("x")'` is not split at
+/// the inner punctuation. This is not a shell parser — it only needs a command
+/// name and its flags — but it is enough to avoid matching text that merely
+/// *mentions* a dangerous command (`echo rm -rf /`).
+fn shell_segments(command: &str) -> Vec<Vec<String>> {
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    let mut token = String::new();
+    let mut quote: Option<char> = None;
+    let mut in_token = false;
+    let mut escaped = false;
+    fn flush(current: &mut Vec<String>, token: &mut String, in_token: &mut bool) {
+        if *in_token || !token.is_empty() {
+            current.push(std::mem::take(token));
+            *in_token = false;
+        }
+    }
+    for ch in command.chars() {
+        if escaped {
+            token.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            } else {
+                token.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' | '`' => {
+                quote = Some(ch);
+                in_token = true;
+            }
+            c if c.is_whitespace() => flush(&mut current, &mut token, &mut in_token),
+            ';' | '|' | '&' | '\n' => {
+                flush(&mut current, &mut token, &mut in_token);
+                if !current.is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+            }
+            '>' | '<' => {
+                flush(&mut current, &mut token, &mut in_token);
+                current.push(ch.to_string());
+            }
+            c => {
+                token.push(c);
+                in_token = true;
+            }
+        }
+    }
+    flush(&mut current, &mut token, &mut in_token);
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    segments
+}
+
+/// Programs that only wrap the command that follows them. Skipping these keeps
+/// `env rm -rf /` and `sudo rm -rf /` dangerous without treating `echo rm -rf /`
+/// as a command.
+const COMMAND_WRAPPERS: &[&str] = &[
+    "sudo", "doas", "pkexec", "env", "command", "nice", "nohup", "time", "builtin", "xargs",
+];
+
+/// Index of the executable in one segment. Environment assignments, wrapper
+/// programs and leading short options are skipped; a global flag such as
+/// `git --no-pager` is left in `rest` so the git check can find the subcommand
+/// after it.
+fn executable_index(tokens: &[String]) -> Option<usize> {
+    let mut index = 0usize;
+    while index < tokens.len() {
+        let token = tokens[index].as_str();
+        if token.contains('=')
+            || COMMAND_WRAPPERS.contains(&token)
+            || (token.starts_with('-') && !token.starts_with("--") && token.len() <= 4)
+        {
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    (index < tokens.len()).then_some(index)
+}
+
+fn has_short_flag(tokens: &[String], letter: char) -> bool {
+    tokens.iter().any(|token| {
+        token.starts_with('-') && !token.starts_with("--") && token[1..].contains(letter)
+    })
+}
+
+fn has_long_flag(tokens: &[String], flag: &str) -> bool {
+    tokens.iter().any(|token| token == flag)
+}
+
+/// `git --no-pager reset` has the same subcommand as `git reset`; global flags
+/// must not hide it from the classifier.
+fn git_subcommand(rest: &[String]) -> &str {
+    rest.iter()
+        .find(|token| !token.starts_with('-') && !token.contains('='))
+        .map(String::as_str)
+        .unwrap_or("")
+}
+
+/// Dangerous form in one command segment, identified by executable name.
+fn segment_risk(
+    exe: &str,
+    rest: &[String],
+    segment: &[String],
+) -> Option<(&'static str, String, RiskLevel)> {
+    match exe {
+        "rm" | "rmdir" | "rd" | "del" | "remove-item" => {
+            let recursive = has_long_flag(rest, "--recursive")
+                || has_long_flag(rest, "--recurse")
+                || has_long_flag(rest, "-recurse")
+                || has_long_flag(rest, "/s")
+                || has_short_flag(rest, 'r')
+                || has_short_flag(rest, 'R');
+            let force = has_long_flag(rest, "--force") || has_short_flag(rest, 'f');
+            if !recursive && !force {
+                return None;
+            }
+            // `rm -r` (without `-f`) is just as recursive; only routine build
+            // directory cleanup is downgraded, as in the regex pass.
+            let level = if only_build_directories(&segment.join(" ")) {
+                RiskLevel::Elevated
+            } else {
+                RiskLevel::Dangerous
+            };
+            Some((
+                "recursive_delete",
+                format!("recursive or forced delete via {exe}"),
+                level,
+            ))
+        }
+        "unlink" => Some((
+            "recursive_delete",
+            "unlink".to_string(),
+            RiskLevel::Dangerous,
+        )),
+        "find" => {
+            if rest.iter().any(|t| t == "-delete" || t == "--delete") {
+                return Some((
+                    "recursive_delete",
+                    "find -delete".to_string(),
+                    RiskLevel::Dangerous,
+                ));
+            }
+            if rest.windows(2).any(|w| {
+                w[0] == "-exec"
+                    && matches!(
+                        w[1].as_str(),
+                        "rm" | "unlink" | "shred" | "/bin/rm" | "/usr/bin/rm"
+                    )
+            }) {
+                return Some((
+                    "recursive_delete",
+                    "find -exec rm".to_string(),
+                    RiskLevel::Dangerous,
+                ));
+            }
+            None
+        }
+        "sed" | "perl" => {
+            // `-pi`, `-ni` and `-i.bak` all enable in-place editing.
+            if has_short_flag(rest, 'i') || has_long_flag(rest, "--in-place") {
+                Some((
+                    "in_place_edit",
+                    format!("in-place edit via {exe} -i"),
+                    RiskLevel::Dangerous,
+                ))
+            } else {
+                None
+            }
+        }
+        "python" | "python3" | "py" => {
+            if !has_long_flag(rest, "-c") {
+                return None;
+            }
+            let script = rest.join(" ");
+            if script.contains("shutil.rmtree")
+                || script.contains("os.remove")
+                || script.contains("os.unlink")
+                || script.contains("unlink(")
+            {
+                Some((
+                    "scripted_delete",
+                    format!("delete via {exe} -c"),
+                    RiskLevel::Dangerous,
+                ))
+            } else {
+                None
+            }
+        }
+        "git" => {
+            let sub = git_subcommand(rest);
+            if matches!(sub, "reset" | "clean" | "checkout" | "restore") {
+                return Some((
+                    "git_destructive",
+                    format!("git {sub}"),
+                    RiskLevel::Dangerous,
+                ));
+            }
+            if sub == "branch" && (has_long_flag(rest, "-D") || has_long_flag(rest, "-d")) {
+                return Some((
+                    "git_destructive",
+                    "git branch -d".to_string(),
+                    RiskLevel::Dangerous,
+                ));
+            }
+            if sub == "push"
+                && (has_long_flag(rest, "--force")
+                    || has_short_flag(rest, 'f')
+                    || rest.iter().any(|t| t.starts_with("--force-with-lease")))
+            {
+                return Some((
+                    "git_destructive",
+                    "git push --force".to_string(),
+                    RiskLevel::Dangerous,
+                ));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Grade the token-based forms. Every segment is inspected so a dangerous
+/// command hidden later in a chain cannot be missed.
+fn classify_shell_segments(command: &str, level: &mut RiskLevel, reasons: &mut Vec<RiskReason>) {
+    for segment in shell_segments(command) {
+        let Some(index) = executable_index(&segment) else {
+            continue;
+        };
+        let exe = segment[index].as_str();
+        let Some((code, detail, rule_level)) = segment_risk(exe, &segment[index + 1..], &segment)
+        else {
+            continue;
+        };
+        if rule_level == RiskLevel::Dangerous {
+            *level = RiskLevel::Dangerous;
+        } else if *level == RiskLevel::Safe {
+            *level = RiskLevel::Elevated;
+        }
+        if !reasons.iter().any(|r| r.code == code && r.detail == detail) {
+            reasons.push(RiskReason {
+                code: code.to_string(),
+                detail,
+            });
+        }
+    }
+}
+
 /// Grade a shell command. Returns [`RiskAssessment::safe`] for ordinary work
 /// such as `cargo test` or `ls`.
 ///
@@ -388,6 +645,9 @@ pub fn classify_command(command: &str) -> RiskAssessment {
                 {
                     rule_level = RiskLevel::Elevated;
                 }
+                if rule.code == "credential_access" && only_credential_templates(found.as_str()) {
+                    continue;
+                }
                 if rule_level == RiskLevel::Safe {
                     continue;
                 }
@@ -411,6 +671,9 @@ pub fn classify_command(command: &str) -> RiskAssessment {
             }
         }
     }
+    // Command-name/flag forms that regexes cannot express without also
+    // matching lookalike text in arguments or quotes.
+    classify_shell_segments(command, &mut level, &mut reasons);
     RiskAssessment { level, reasons }
 }
 
@@ -473,6 +736,32 @@ mod tests {
             "pytest -q",
             "python -m pytest",
             "echo hello > out.txt",
+        ] {
+            assert_eq!(level(command), RiskLevel::Safe, "{command}");
+        }
+    }
+
+    #[test]
+    fn credential_paths_match_the_files_tool_vocabulary() {
+        // The same files are Deny in `files.read`; shell access must not be
+        // silently allowed now that `terminal` defaults to Allow.
+        for command in [
+            "cat .env.local",
+            "cat config/.env.production",
+            "cat ~/.npmrc",
+            "cat secrets.yaml",
+            "cat deploy/credentials.json",
+            "cat certs/server.pem",
+            "cat keys/id_rsa",
+            "cat .envrc",
+        ] {
+            assert_eq!(level(command), RiskLevel::Dangerous, "{command}");
+        }
+        for command in [
+            "cat .env.example",
+            "cat .env.template",
+            "cat config/.env.sample",
+            "cat .env.dist",
         ] {
             assert_eq!(level(command), RiskLevel::Safe, "{command}");
         }

@@ -32,7 +32,8 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _contract import ROOT
+
 CONTRACT = ROOT / "packages/tool_contracts/run_events.json"
 DOCKER_EVENTS = ROOT / "apps/server/mix_agent/runs/events.py"
 DESKTOP_ENGINE = (

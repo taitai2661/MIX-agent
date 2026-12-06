@@ -5,8 +5,6 @@ are mounted on the same application prefix; no URL changed.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-
 from mix_agent.api.common import context, own, public
 from mix_agent.api.helpers import pagination
 from mix_agent.api.schemas import MemoryInput, MemoryResolveConflictInput, MemoryResolveConflictView
@@ -15,6 +13,7 @@ from mix_agent.db.models import Memory, MemoryActionEvent, MemoryRevision
 from mix_agent.memory import embeddings as mem_embeddings
 from mix_agent.memory import runtime as memory_runtime
 from mix_agent.memory import service as memory
+from sqlalchemy import select
 
 router = APIRouter(prefix="/api/v1")
 

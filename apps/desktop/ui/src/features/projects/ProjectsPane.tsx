@@ -421,14 +421,14 @@ export function ProjectsPane() {
           </Row>
         </Card>
 
-        <Card title={t("紐づく会話")} icon={<MessageSquare size={13} />}>
+        <Card title={t("紐づくスレッド")} icon={<MessageSquare size={13} />}>
           <Row>
             <Button
               variant="primary"
               size="sm"
               onClick={() => void newChatInProject()}
             >
-              <Plus size={12} /> {t("このプロジェクトで新しいチャット")}
+              <Plus size={12} /> {t("このプロジェクトで新しいスレッド")}
             </Button>
           </Row>
           {chatError && <ErrorBadge error={chatError} />}
@@ -437,7 +437,7 @@ export function ProjectsPane() {
           ) : conversations.isError ? (
             <ErrorBox error={conversations.error} />
           ) : linked.length === 0 ? (
-            <EmptyState compact title={t("会話がありません")} />
+            <EmptyState compact title={t("スレッドがありません")} />
           ) : (
             <ul className="flex flex-col gap-0.5">
               {linked.map((c) => (
@@ -471,8 +471,8 @@ export function ProjectsPane() {
               if (
                 await confirm({
                   title: t("プロジェクトを削除しますか？"),
-                  description: t("会話は残ります。"),
-                  confirmLabel: t("削除"),
+                  description: t("スレッドは残ります。"),
+                  confirmLabel: t("削除する"),
                   tone: "danger",
                 })
               ) {
@@ -558,7 +558,7 @@ export function ProjectsPane() {
         <EmptyState
           icon={<Folder size={22} />}
           title={t("プロジェクト")}
-          sub={t("まだありません。")}
+          sub={t("まだありません")}
         />
       ) : (
         <div className="flex flex-col gap-3">
@@ -588,7 +588,7 @@ export function ProjectsPane() {
                   </span>
                   <DeleteIconButton
                     title={t("プロジェクトを削除しますか？")}
-                    description={t("会話は残ります。")}
+                    description={t("スレッドは残ります。")}
                     onDelete={() => remove.mutate(p.id)}
                   />
                 </Row>

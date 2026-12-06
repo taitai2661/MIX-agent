@@ -1,8 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 
 import { ChatWelcome } from "./ChatWelcome";
 import type { Welcome } from "./greeting";
+
+beforeEach(() => setLanguage("ja"));
 
 const welcome: Welcome = {
   id: "welcome",

@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 
-def _clip(value: Any, limit: int) -> Any:
+def _clip(value: object, limit: int) -> object:
     if isinstance(value, str):
         return value[:limit]
     if isinstance(value, list):
@@ -19,7 +19,7 @@ def _clip(value: Any, limit: int) -> Any:
     return value
 
 
-def validate_decision_metadata(raw: Any) -> dict | None:
+def validate_decision_metadata(raw: object) -> dict[str, Any] | None:
     """Decision Memory: keep the why, the alternatives and the source.
 
     Fields:
@@ -62,7 +62,7 @@ def validate_decision_metadata(raw: Any) -> dict | None:
     return out or None
 
 
-def validate_failure_metadata(raw: Any) -> dict | None:
+def validate_failure_metadata(raw: object) -> dict[str, Any] | None:
     """Failure Memory: keep the attempt, the cause, the lesson and the evidence.
 
     Fields:
@@ -98,7 +98,7 @@ def validate_failure_metadata(raw: Any) -> dict | None:
     return out or None
 
 
-def validate_evidence_payload(raw: Any) -> dict | None:
+def validate_evidence_payload(raw: object) -> dict[str, Any] | None:
     """Validate an evidence record before persistence."""
     if not isinstance(raw, dict):
         return None

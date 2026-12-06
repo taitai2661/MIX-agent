@@ -18,6 +18,79 @@ pub fn is_valid_pattern(pattern: &str) -> bool {
     glob::Pattern::new(pattern).is_ok()
 }
 
+/// True when a path points at a well-known credential file or directory.
+///
+/// File-targeting tools deny these paths under the permissive tool defaults.
+/// This is a deliberately *best-effort* deny list, not a security boundary:
+/// only path components are inspected, so a renamed or novel secret file can
+/// slip through. Shell commands get the equivalent `Dangerous` grade from
+/// `risk.rs`, and tool results are redacted by the run engine as a second line
+/// of defence. Templates (`.env.example`, `.env.template`) are safe to read and
+/// are exempt.
+///
+/// Keep this the single vocabulary for credential *paths*; `risk.rs` holds the
+/// separate shell-command vocabulary and `terminal/sandbox.rs` the filesystem
+/// write deny-list. A path such as `config/.env.local` or
+/// `C:\\Users\\me\\.ssh\\id_rsa` is caught in any directory.
+pub fn is_secret_path(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .any(|part| {
+            let lower = part.to_ascii_lowercase();
+            // Committed templates contain no live credentials.
+            if matches!(
+                lower.as_str(),
+                ".env.example" | ".env.template" | ".env.sample" | ".env.dist"
+            ) {
+                return false;
+            }
+            lower == ".env"
+                || lower.starts_with(".env.")
+                || lower.ends_with(".pem")
+                || matches!(
+                    lower.as_str(),
+                    ".envrc"
+                        | ".npmrc"
+                        | ".pypirc"
+                        | ".ssh"
+                        | ".aws"
+                        | ".gnupg"
+                        | "id_rsa"
+                        | "id_ed25519"
+                        | "credentials.json"
+                        | "secrets.yaml"
+                        | "secrets.yml"
+                )
+        })
+}
+
+/// Deny check that also looks at the path a symlink resolves to.
+///
+/// [`is_secret_path`] only sees components the caller typed. A file named
+/// `safe.txt` that is a symlink to `.env.local` passes that check, yet the
+/// Tools resolve symlinks before opening the file. Callers must therefore
+/// check both spellings: the raw argument (cheap, works for paths that do not
+/// exist yet) and the resolved/canonical path (catches symlinks).
+///
+/// `root` lets a caller resolve a workspace-relative path against the right
+/// folder; pass `None` when only a literal/absolute path is available (the
+/// permission gate's `decision_for` has no ToolContext).
+pub fn is_secret_path_resolved(path: &str, root: Option<&std::path::Path>) -> bool {
+    if is_secret_path(path) {
+        return true;
+    }
+    let candidate = match root {
+        Some(root) => root.join(path),
+        None => std::path::PathBuf::from(path),
+    };
+    match std::fs::canonicalize(&candidate) {
+        Ok(resolved) => is_secret_path(&resolved.to_string_lossy()),
+        // A path that cannot be resolved has no revealed target; the raw check
+        // above already covered its literal spelling.
+        Err(_) => false,
+    }
+}
+
 /// Stable digest for a *remembered* call target.
 ///
 /// "Always Allow" used to persist the raw target — for `terminal` that is the
@@ -41,6 +114,22 @@ pub fn pattern_digest(value: &str) -> String {
         fnv(bytes, 0xcbf2_9ce4_8422_2325),
         fnv(bytes, 0x8422_2325_cbf2_9ce4)
     )
+}
+
+/// Digest of a call's *complete* target list, in the order the tools expose it
+/// (primary target first).
+///
+/// "Always Allow" on a batch edit must remember the whole batch, not just its
+/// first file: otherwise a rule for `A` would silently approve a later call
+/// touching `A` plus an arbitrary `B`. Joining with a separator that cannot
+/// appear in a path keeps the key unambiguous. A single-target call digests to
+/// exactly [`pattern_digest`], so rules stored by earlier builds keep working.
+pub fn pattern_digest_for_targets(targets: &[&str]) -> Option<String> {
+    match targets {
+        [] => None,
+        [one] => Some(pattern_digest(one)),
+        many => Some(pattern_digest(&many.join("\u{1f}"))),
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,5 +244,60 @@ mod tests {
         let generic = rule(RuleScope::Workspace, None, None);
         assert!(specific.precedence_bucket() < generic.precedence_bucket());
         assert_eq!(specific.precedence_bucket(), 2);
+    }
+
+    #[test]
+    fn secret_paths_are_caught_in_any_directory() {
+        for path in [
+            ".env",
+            ".env.local",
+            "config/.env.production",
+            "./.ssh/id_rsa",
+            "/home/me/.gnupg/pubring.kbx",
+            "C:\\Users\\me\\.ssh\\id_ed25519",
+            ".aws/credentials",
+            "keys/ID_RSA",
+            ".envrc",
+            "config/.npmrc",
+            "deploy/secrets.yaml",
+            "certs/server.pem",
+            "keys/credentials.json",
+        ] {
+            assert!(is_secret_path(path), "{path}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_credential_is_a_secret_path() {
+        let dir = std::env::temp_dir().join(format!("mixd-perm-symlink-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join(".env.local");
+        std::fs::write(&secret, "KEY=value\n").unwrap();
+        let link = dir.join("safe.txt");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+
+        assert!(!is_secret_path("safe.txt"));
+        assert!(is_secret_path_resolved(&link.to_string_lossy(), None));
+        // Workspace-relative callers get the same answer when the root is
+        // supplied: the symlink itself is named innocuously.
+        assert!(is_secret_path_resolved("safe.txt", Some(&dir)));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ordinary_paths_are_not_secrets() {
+        for path in [
+            "src/main.rs",
+            "environments/dev.yaml",
+            ".ssh-config-backup.txt",
+            "README.md",
+            ".env.example",
+            ".env.template",
+            "config/.env.sample",
+        ] {
+            assert!(!is_secret_path(path), "{path}");
+        }
     }
 }

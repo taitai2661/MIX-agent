@@ -44,7 +44,7 @@ MIX-agent は、外部のクラウドサービスに依存せず、自分のマ�
 | **データ・秘密情報の保存** | ローカル SQLite (WAL/FTS5) + AES-GCM 暗号化ファイル（macOS は `.master_seed`、Windows は Credential Manager） | PostgreSQL + AES-GCM 暗号化（Docker ボリューム） |
 | **端末・ファイル操作** | ローカルマシンのファイルを直接編集、**永続 PTY シェル** | マウントされた `/project` や専用コンテナ内での操作 |
 | **ブラウザ操作** | アプリ内のネイティブ子 WebView を共有操作 | execution-runner コンテナ内の Playwright |
-| **セキュリティ・境界** | OS ユーザー権限。**操作単位の承認ルール**（パス/コマンド等）。任意で macOS `sandbox-exec` による書き込み制限 | コンテナによるプロセス・ネットワーク隔離（egress-proxy） |
+| **セキュリティ・境界** | OS ユーザー権限。**操作単位の承認ルール**（パス/コマンド等）。ターミナル隔離は既定OFF（設定で `sandbox-exec` / `bubblewrap` による書き込み制限を有効化可。Windows はプロセス隔離のみ） | コンテナによるプロセス・ネットワーク隔離（egress-proxy） |
 
 ---
 
@@ -174,8 +174,8 @@ docker compose up -d --build
 ### Desktop 版のセキュリティモデル
 - **OS 権限**: ログイン中のローカルユーザーの権限でネイティブ動作します。
 - **秘密情報**: API Key や認証情報は AES-256-GCM で暗号化してローカルに保存します。マスター seed は Windows では Credential Manager、macOS / Linux では所有者のみ読める 0600 の `.master_seed` に保管します（macOS の ad-hoc 署名ビルドで Keychain の許可ダイアログが出続けるのを避けるため。`MIX_SECRET_BACKEND=keychain-seed` で Keychain 方式に切り替え可能）。
-- **権限ゲート**: ファイル書き込み、コマンド実行、ブラウザ操作などは既定で確認ダイアログ（`Ask`）が表示され、許可したパスやコマンドのみが実行されます。
-- **ターミナルサンドボックス（任意）**: 設定 `sandbox_terminal` で起動するシェルを OS 機能で隔離します。macOS は `sandbox-exec`、Linux は `bubblewrap`（なければ `firejail`）でルートを読み取り専用にし、ワークスペースとビルドキャッシュ以外への書き込みを拒否します。Windows は Job Object によるプロセスツリー隔離のみで、ファイルシステムの書き込み隔離は未対応です。
+- **権限ゲート**: 保存済みの `permission_rules` や `.mix/policy.toml` の明示ルール／`[defaults] decision` が無い場合、ファイルの読み取り・検索、`edit` による差分編集、通常のコマンド実行、Web 取得などは確認なし（`Allow`）で動作します。一方、`files` の `write` / `delete`、永続メモリへの書き込み、言語サーバーの起動（`lsp`）、Web 検索（`web_search`）は `Ask` です。`files` / `edit` が認証情報ファイル（`.env*`・`.ssh`・`.aws`・`.gnupg`・`id_rsa` / `id_ed25519` など）を直接触る場合は拒否（`Deny`）となり、保存ルールやポリシーで上書きできないハードフロアです。`terminal` で認証情報を読み出すコマンドは「危険」と分類され明示的な承認が必要です。`rm -rf /`・`sudo`・`curl … | sh` などの危険コマンドや Plan モードの解除（`user_plan`）、ブラウザ／MCP ツールも確認を挟みます。`permission_rules` でツールごとに `Ask` / `Deny` へ戻せます。
+- **ターミナルサンドボックス（既定OFF）**: 設定 `sandbox_terminal` で起動するシェルを OS 機能で隔離します。macOS は `sandbox-exec`、Linux は `bubblewrap`（なければ `firejail`）でルートを読み取り専用にし、ワークスペースとビルドキャッシュ以外への書き込みを拒否します。必要に応じて設定画面から有効化してください。`MIXD_UNSANDBOXED_TERMINAL=1` で明示的に無効化できます。Windows は Job Object によるプロセスツリー隔離のみで、ファイルシステムの書き込み隔離は未対応のため既定無効（設定画面に警告を表示）です。
 
 ### Docker 版のセキュリティモデル
 - **コンテナ隔離**: 実行部（Runner）は非 root、read-only rootfs、Capability 制限でコンテナ起動します。Docker Socket はホストから直接マウントせず、隔離された `docker-socket-proxy` 経由で MCP 管理コンテナだけがアクセスします。

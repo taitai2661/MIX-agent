@@ -5,7 +5,7 @@ import {
   MessageSquare,
   Plug,
   ShieldCheck,
-  Sparkles,
+  SquareTerminal,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -35,7 +35,7 @@ const STEPS: StepConfig[] = [
     heading: "モデルを接続",
     description:
       "このアプリの頭脳になるモデルを選びます。ローカルでもクラウドでもかまいません。",
-    asideTitle: "頭脳をつなぐ",
+    asideTitle: "モデルを接続",
     asideBody:
       "LM Studio や Ollama、またはクラウド API。あなたの環境に合うモデルを選べます。",
     Icon: Plug,
@@ -46,7 +46,7 @@ const STEPS: StepConfig[] = [
     heading: "作業フォルダを選ぶ",
     description:
       "エージェントがファイルを読み書きする場所を決めます。あとから変更できます。",
-    asideTitle: "作業場所を決める",
+    asideTitle: "作業フォルダを選ぶ",
     asideBody: "指定したフォルダの中だけが、エージェントの作業範囲になります。",
     Icon: Folder,
   },
@@ -55,7 +55,7 @@ const STEPS: StepConfig[] = [
     title: "チャット",
     heading: "準備ができました",
     description: "設定を確認して、最初のスレッドを開きましょう。",
-    asideTitle: "さあ、始めましょう",
+    asideTitle: "スレッドを始める",
     asideBody:
       "設定はいつでも変更できます。まずは気軽に話しかけてみてください。",
     Icon: MessageSquare,
@@ -66,7 +66,7 @@ const WELCOME_ASIDE = {
   asideTitle: "ローカルで動く AI ワークスペース",
   asideBody:
     "会話もファイルも、あなたの端末の中に。プライバシーを保ったまま、日常の作業を任せられます。",
-  Icon: Sparkles,
+  Icon: SquareTerminal,
 };
 
 /** Index into the rail. Welcome is `-1`, which reads as "before step 1" for
@@ -119,7 +119,7 @@ export function Onboarding({
           className="flex min-w-0 items-center gap-2"
         >
           <span className="grid size-5 shrink-0 place-items-center rounded-md bg-brand text-on-solid">
-            <Sparkles size={11} aria-hidden="true" />
+            <SquareTerminal size={11} aria-hidden="true" />
           </span>
           <span className="truncate text-sm font-medium text-fg">
             MIX-agent
@@ -155,19 +155,10 @@ export function Onboarding({
             surface already says where you are, and the progress belongs beside
             the task rather than above it. */}
         <aside className="relative hidden w-[348px] shrink-0 flex-col overflow-hidden border-e border-line bg-sidebar lg:flex xl:w-[392px]">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-28 -left-24 size-80 rounded-full bg-brand/15 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-28 bottom-10 size-72 rounded-full bg-brand-strong/10 blur-3xl"
-          />
-
           <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-8">
             <div className="flex items-center gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand to-brand-strong text-on-solid shadow-sm">
-                <Sparkles size={16} aria-hidden="true" />
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand text-on-solid">
+                <SquareTerminal size={16} aria-hidden="true" />
               </span>
               <div className="flex min-w-0 flex-col">
                 <span className="truncate text-sm font-semibold tracking-tight text-fg">
@@ -178,7 +169,7 @@ export function Onboarding({
             </div>
 
             <div className="mt-14 flex flex-col gap-4">
-              <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-semibold tracking-[0.16em] text-muted shadow-xs">
+              <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-medium text-muted shadow-xs">
                 <AsideIcon
                   size={12}
                   className="text-brand"
@@ -217,7 +208,9 @@ export function Onboarding({
                     {t("ローカルに保存")}
                   </span>
                   <span className="text-2xs leading-5 text-muted">
-                    {t("会話・ファイル・設定はこの端末の中に保存されます。")}
+                    {t(
+                      "スレッド・ファイル・設定はこの端末の中に保存されます。",
+                    )}
                   </span>
                 </div>
               </div>
@@ -226,10 +219,6 @@ export function Onboarding({
         </aside>
 
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-gradient-to-b from-brand-soft/50 to-transparent"
-          />
           <div className="relative min-h-0 flex-1 overflow-y-auto stable-scroll">
             <div className="mx-auto flex w-full max-w-2xl flex-col px-6 py-8 sm:px-8 lg:px-12 lg:py-12">
               {step === WELCOME && (
@@ -304,10 +293,10 @@ function StepIntro({ step }: { step: number }) {
   return (
     <header className="flex items-start gap-4">
       <span className="grid size-11 shrink-0 place-items-center rounded-2xl border border-brand/15 bg-brand-soft text-brand">
-        <Icon size={19} aria-hidden="true" />
+        <Icon size={16} aria-hidden="true" />
       </span>
       <div className="min-w-0">
-        <span className="text-2xs font-semibold uppercase tracking-[0.16em] text-brand">
+        <span className="text-2xs font-medium text-brand">
           {tf("ステップ {n} / {total}", {
             n: step + 1,
             total: STEPS.length,

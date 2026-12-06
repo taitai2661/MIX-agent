@@ -17,8 +17,16 @@ pub struct Budget {
     /// handful of reads can cost more than a hundred small turns, so a step
     /// limit alone is not a spending limit.
     pub token_limit: u32,
-    /// Input + output tokens reported by the Provider so far.
+    /// Input + output + cache tokens reported by the Provider so far.
+    ///
+    /// Cache counts are part of what the provider bills, so they consume the
+    /// same token ceiling as plain input/output. They are tracked separately as
+    /// well, for reporting and for pricing at their own rates.
     pub tokens_used: u32,
+    #[serde(default)]
+    pub cache_read_tokens: u32,
+    #[serde(default)]
+    pub cache_write_tokens: u32,
     pub grants_used: u32,
     pub max_grants: u32,
     /// Separated child-run aggregation: totals reported by delegated sub-runs
@@ -53,6 +61,10 @@ impl<'de> Deserialize<'de> for Budget {
             token_limit: u32,
             #[serde(default)]
             tokens_used: u32,
+            #[serde(default)]
+            cache_read_tokens: u32,
+            #[serde(default)]
+            cache_write_tokens: u32,
             grants_used: u32,
             max_grants: u32,
             // Rows written before child-run aggregation existed omit these;
@@ -71,6 +83,8 @@ impl<'de> Deserialize<'de> for Budget {
             wall_clock_minutes: raw.wall_clock_minutes,
             token_limit: raw.token_limit,
             tokens_used: raw.tokens_used,
+            cache_read_tokens: raw.cache_read_tokens,
+            cache_write_tokens: raw.cache_write_tokens,
             grants_used: raw.grants_used,
             max_grants: raw.max_grants,
             child_steps_total: raw.child_steps_total,
@@ -117,6 +131,8 @@ impl Default for Budget {
             wall_clock_minutes: 20,
             token_limit: 0,
             tokens_used: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
             grants_used: 0,
             max_grants: 2,
             child_steps_total: 0,
@@ -156,6 +172,10 @@ impl Budget {
             // `0` is a deliberate "unlimited" and is preserved.
             token_limit: stored_u32(value, "tokenLimit", base.token_limit),
             tokens_used: stored_u32(value, "tokensUsed", 0),
+            // Older rows have no cache counters; they are additive, so a
+            // missing field means zero rather than the mode's token ceiling.
+            cache_read_tokens: stored_u32(value, "cacheReadTokens", 0),
+            cache_write_tokens: stored_u32(value, "cacheWriteTokens", 0),
             grants_used: stored_u32(value, "grantsUsed", 0),
             max_grants: stored_u32(value, "maxGrants", base.max_grants),
             // Child aggregation is report-only: a stored parent keeps its own
@@ -181,6 +201,8 @@ impl Budget {
             "wallClockMinutes": self.wall_clock_minutes,
             "tokenLimit": self.token_limit,
             "tokensUsed": self.tokens_used,
+            "cacheReadTokens": self.cache_read_tokens,
+            "cacheWriteTokens": self.cache_write_tokens,
             "grantsUsed": self.grants_used,
             "maxGrants": self.max_grants,
             "childStepsTotal": self.child_steps_total,
@@ -211,11 +233,40 @@ impl Budget {
     }
 
     /// Record what a turn cost, so the token ceiling reflects the whole Run.
+    ///
+    /// The two-argument form stays for callers that have no cache data; it
+    /// counts exactly the same input/output tokens as before.
     pub fn record_usage(&mut self, input_tokens: u64, output_tokens: u64) {
-        let spent = input_tokens.saturating_add(output_tokens);
+        self.record_usage_with_cache(input_tokens, output_tokens, 0, 0);
+    }
+
+    /// Record all four token buckets from a provider turn.
+    ///
+    /// Cache reads and writes are billed tokens too: omitting them let a run
+    /// with a large cached prompt sail past its token ceiling and made
+    /// `tokensUsed` disagree with the `usage` panel's `totalTokens`. Non-cache
+    /// accounting is unchanged — every bucket is saturated individually so a
+    /// hostile u64 cannot wrap the u32 counters.
+    pub fn record_usage_with_cache(
+        &mut self,
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read_tokens: u64,
+        cache_write_tokens: u64,
+    ) {
+        let spent = input_tokens
+            .saturating_add(output_tokens)
+            .saturating_add(cache_read_tokens)
+            .saturating_add(cache_write_tokens);
         self.tokens_used = self
             .tokens_used
             .saturating_add(spent.min(u32::MAX as u64) as u32);
+        self.cache_read_tokens = self
+            .cache_read_tokens
+            .saturating_add(cache_read_tokens.min(u32::MAX as u64) as u32);
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(cache_write_tokens.min(u32::MAX as u64) as u32);
     }
 
     /// Fraction of the token ceiling spent, in `[0, 1]`.
@@ -506,5 +557,48 @@ mod tests {
             0.0,
             "no ceiling means no approaching gate to steer away from"
         );
+    }
+
+    #[tokio::test]
+    async fn cached_tokens_consume_the_token_ceiling_and_report_separately() {
+        let mut b = Budget::for_mode(Mode::Agent);
+        b.token_limit = 1_000;
+        b.record_usage_with_cache(100, 200, 400, 300);
+        assert_eq!(b.tokens_used, 1_000);
+        assert_eq!(b.cache_read_tokens, 400);
+        assert_eq!(b.cache_write_tokens, 300);
+        assert_eq!(b.check(1, 1).await, BudgetVerdict::Exhausted("token_limit"));
+
+        // The two-argument form keeps its old meaning: no cache tokens appear
+        // and the plain buckets still count towards the ceiling.
+        let mut plain = Budget::default();
+        plain.record_usage(10, 5);
+        assert_eq!(plain.tokens_used, 15);
+        assert_eq!(plain.cache_read_tokens, 0);
+        assert_eq!(plain.cache_write_tokens, 0);
+    }
+
+    #[test]
+    fn cache_counters_survive_a_budget_round_trip_and_older_rows_load() {
+        let mut b = Budget::for_mode(Mode::Agent);
+        b.record_usage_with_cache(10, 20, 30, 40);
+        let restored = Budget::from_json_with_base(&b.to_json(), Budget::default());
+        assert_eq!(restored.tokens_used, b.tokens_used);
+        assert_eq!(restored.cache_read_tokens, 30);
+        assert_eq!(restored.cache_write_tokens, 40);
+
+        // `Budget` itself serialises with its field names; the manual
+        // `to_json` shape is camelCase and is read through `from_json_with_base`.
+        let old_row = serde_json::json!({
+            "step_limit": 12,
+            "tool_call_limit": 12,
+            "wall_clock_minutes": 20,
+            "tokens_used": 50,
+            "grants_used": 0,
+            "max_grants": 2,
+        });
+        let legacy: Budget = serde_json::from_value(old_row).expect("old rows still load");
+        assert_eq!(legacy.cache_read_tokens, 0);
+        assert_eq!(legacy.cache_write_tokens, 0);
     }
 }

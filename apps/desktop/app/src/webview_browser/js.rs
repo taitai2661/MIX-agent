@@ -235,14 +235,35 @@ pub fn info() -> String {
     )
 }
 
-pub fn evaluate(script: &str) -> String {
+/// Run an agent-supplied script with the egress shim in strict mode.
+///
+/// `secret` is generated per host instance and lives only in Rust and in the
+/// initialization script; the page never sees it. Without it a page (or a
+/// prompt-injected script) cannot end the strict window early. All network
+/// sinks then accept same-origin destinations only, so `evaluate` cannot reach
+/// loopback, metadata or an external host even when the model assembles the
+/// URL at runtime and the static `validate_evaluate_script` gate misses it.
+pub fn evaluate(script: &str, secret: &str) -> String {
     wrap(&format!(
         r#"
         const source = {script};
-        try {{ return (new Function('return (' + source + ')'))(); }}
-        catch (_) {{ return new Function(source)(); }}
+        // `use strict` stops `arguments.callee.caller` from reaching this
+        // wrapper (and its secret) through a non-strict page function. Compile
+        // the expression form first, then fall back to statements; never run
+        // the script twice by catching a *runtime* error and retrying.
+        let compiled;
+        try {{ compiled = new Function('"use strict"; return (' + source + ');'); }}
+        catch (_) {{ compiled = new Function('"use strict";\n' + source); }}
+        const guard = window.__mixEgressGuard;
+        if (!guard || typeof guard.beginEvaluate !== 'function') {{
+          throw new Error('egress_guard_unavailable');
+        }}
+        guard.beginEvaluate({secret});
+        try {{ return compiled(); }}
+        finally {{ guard.endEvaluate({secret}); }}
         "#,
-        script = js_string(script)
+        script = js_string(script),
+        secret = js_string(secret),
     ))
 }
 
@@ -262,14 +283,24 @@ pub fn url_probe(url: &str) -> String {
     wrap(&format!("return location.href === {};", js_string(url)))
 }
 
-pub fn function_probe(script: &str) -> String {
+/// Same strict-mode wrapping as [`evaluate`], for `wait_for(function)`.
+pub fn function_probe(script: &str, secret: &str) -> String {
     wrap(&format!(
         r#"
         const source = {script};
-        try {{ return !!(new Function('return (' + source + ')'))(); }}
-        catch (_) {{ return !!new Function(source)(); }}
+        let compiled;
+        try {{ compiled = new Function('"use strict"; return (' + source + ');'); }}
+        catch (_) {{ compiled = new Function('"use strict";\n' + source); }}
+        const guard = window.__mixEgressGuard;
+        if (!guard || typeof guard.beginEvaluate !== 'function') {{
+          throw new Error('egress_guard_unavailable');
+        }}
+        guard.beginEvaluate({secret});
+        try {{ return !!compiled(); }}
+        finally {{ guard.endEvaluate({secret}); }}
         "#,
-        script = js_string(script)
+        script = js_string(script),
+        secret = js_string(secret),
     ))
 }
 
@@ -289,34 +320,45 @@ pub fn stop() -> String {
     wrap("window.stop(); return true;")
 }
 
-/// Best-effort subresource guard injected into the untrusted page.
+/// Best-effort subresource guard injected into the untrusted page, plus the
+/// enforced strict window used by agent-supplied `evaluate` scripts.
 ///
-/// This is NOT a security boundary and NOT a replacement for a network proxy.
-/// It patches the JavaScript network/load sinks we can see (fetch, XHR,
-/// WebSocket, EventSource, beacon, worker registration, URL-bearing element
-/// attributes, `setAttribute`, CSS `url()`/`insertRule`, plus a mutation pass
-/// for DOM-created subresources) and makes the replacements non-configurable
-/// where the engine allows it. A page that captured an original before this
-/// script ran, defined an own property on an element, or navigates through a
-/// sink we missed can still make a request; none of that is prevented here.
+/// The page-facing part is NOT a security boundary and NOT a replacement for a
+/// network proxy. It patches the JavaScript network/load sinks we can see
+/// (fetch, XHR, WebSocket, EventSource, beacon, worker registration,
+/// URL-bearing element attributes, `setAttribute`, CSS `url()`/`insertRule`,
+/// plus a mutation pass for DOM-created subresources) and makes the
+/// replacements non-configurable where the engine allows it. A page that
+/// captured an original before this script ran, defined an own property on an
+/// element, or navigates through a sink we missed can still make a request.
 ///
-/// The Rust `on_navigation` gate (`host.rs`) is the authoritative check for
-/// **top-level** documents only — wry does not expose a subresource request
-/// hook, so there is nothing to wire at the WebView level. Loopback blocking
-/// for subresources therefore relies on this shim and must be treated as a
-/// speed bump, not a guarantee.
-pub fn egress_guard(allow_local: bool) -> String {
-    // A sentinel replacement keeps the large script readable: `format!` would
+/// The strict part *is* enforced for model-supplied scripts: `js::evaluate` /
+/// `js::function_probe` flip a closure-private flag through token-gated
+/// functions, and while it is set every patched sink allows **same-origin
+/// destinations only**. The token is generated per host and never appears in
+/// the page, so a script cannot end the window early. This is the runtime backstop
+/// for split-string URLs and hostnames that resolve to loopback, which the
+/// Rust-side static gate cannot see.
+///
+/// The Rust `on_navigation` gate (`host.rs`) is authoritative for **top-level**
+/// documents only — wry has no subresource request hook. DNS rebinding and
+/// public-to-private redirect chains still need a CONNECT proxy to be fully
+/// closed; that is documented as a limitation.
+pub fn egress_guard(allow_local: bool, eval_secret: &str) -> String {
+    // Sentinel replacements keep the large script readable: `format!` would
     // require doubling every JS brace.
     const SHIM: &str = r#"(() => {
       const initial = __MIX_ALLOW_LOCAL__;
+      const secret = __MIX_EVAL_SECRET__;
       // `set_allow_local` re-evaluates this snippet on live tabs. Wrappers are
-      // installed once; a later call only flips the shared flag.
+      // installed once; a later call only flips the private flags.
       if (window.__mixEgressGuard) {
-        window.__mixEgressGuard.allowLocal = initial;
+        window.__mixEgressGuard.setAllowLocal(initial, secret);
         return;
       }
-      const guard = { allowLocal: initial };
+      let allowLocal = initial;
+      let strict = false;
+      const guard = {};
       try {
         Object.defineProperty(window, '__mixEgressGuard', {
           value: guard, writable: false, configurable: false,
@@ -324,32 +366,109 @@ pub fn egress_guard(allow_local: bool) -> String {
       } catch (_) {
         window.__mixEgressGuard = guard;
       }
+      const install = (obj, name, value) => {
+        try {
+          const current = Object.getOwnPropertyDescriptor(obj, name);
+          if (current && !current.configurable) return;
+          Object.defineProperty(obj, name, {
+            value, writable: false, configurable: false,
+            enumerable: current ? current.enumerable : true,
+          });
+        } catch (_) {
+          try { obj[name] = value; } catch (_) {}
+        }
+      };
 
-      // Keep this list in sync with `mixd_browser::is_forbidden_ip` where
-      // possible; it is deliberately conservative (blocks link-local and
-      // .local/.internal) because a false positive only breaks a subresource.
+      // Token-gated controls. Only Rust knows `secret`; neither the page nor
+      // an agent script can end a strict window or enable local destinations.
+      install(guard, 'setAllowLocal', (value, token) => {
+        if (token === secret) allowLocal = !!value;
+      });
+      install(guard, 'beginEvaluate', (token) => {
+        if (token === secret) strict = true;
+      });
+      install(guard, 'endEvaluate', (token) => {
+        if (token === secret) strict = false;
+      });
+
+      // Canonical source: `mixd_browser::is_private_ip` /
+      // `is_forbidden_ip` in `browser/src/interface.rs`. This JS is a
+      // best-effort subresource mirror only (it cannot do DNS); Rust's
+      // DNS-aware gate is authoritative for navigation. Parity vectors live
+      // in the `ip_parity_vectors` test in `mixd-browser`, which pins the
+      // block list below. Handles short/hex/octal IPv4 spellings so a
+      // concatenated `127.1` or `0x7f000001` cannot slip past the wrapper.
+      // Deliberately conservative about .local / wildcard-DNS names: a false
+      // positive only breaks a subresource.
+      const privateV4 = (raw) => {
+        const n = raw >>> 0;
+        const blocks = [
+          [0x00000000, 8], [0x0a000000, 8], [0x64400000, 10],
+          [0x7f000000, 8], [0xa9fe0000, 16], [0xac100000, 12],
+          [0xc0000000, 24], [0xc0000200, 24], [0xc0a80000, 16],
+          [0xc6120000, 15], [0xc6336400, 24], [0xcb007100, 24],
+          [0xe0000000, 4], [0xf0000000, 4],
+        ];
+        for (const [net, bits] of blocks) {
+          const mask = (0xffffffff << (32 - bits)) >>> 0;
+          if (((n & mask) >>> 0) === ((net & mask) >>> 0)) return true;
+        }
+        return false;
+      };
+      const parseV4 = (h) => {
+        if (/^\d{1,10}$/.test(h)) {
+          const n = Number(h);
+          return n <= 0xffffffff ? n : null;
+        }
+        if (/^0x[0-9a-f]{1,8}$/i.test(h)) return parseInt(h.slice(2), 16);
+        if (!h.includes('.')) return null;
+        const parts = h.split('.');
+        if (parts.length < 2 || parts.length > 4) return null;
+        let acc = 0;
+        for (let i = 0; i < parts.length; i++) {
+          const p = parts[i];
+          let v;
+          if (/^0x[0-9a-f]+$/i.test(p)) v = parseInt(p.slice(2), 16);
+          else if (/^0[0-7]+$/.test(p)) v = parseInt(p, 8);
+          else if (/^\d+$/.test(p)) v = parseInt(p, 10);
+          else return null;
+          if (v > 255) return null;
+          // Last component may cover the remaining octets (`127.1`).
+          if (i === parts.length - 1 && v > Math.pow(256, 5 - parts.length) - 1) return null;
+          acc = acc * 256 + v;
+        }
+        return acc >>> 0;
+      };
       const isPrivate = (host) => {
         if (!host) return false;
-        const h = String(host).toLowerCase();
+        let h = String(host).toLowerCase();
+        h = h.replace(/^\[|\]$/g, '').replace(/\.$/, '');
         if (h === 'localhost' || h.endsWith('.localhost')) return true;
-        if (h === '127.0.0.1' || h === '0.0.0.0' || h === '[::1]' || h === '::1') return true;
-        if (h === '::ffff:127.0.0.1' || h === '0:0:0:0:0:0:0:1') return true;
-        if (h === '169.254.169.254' || h.startsWith('169.254.')) return true;
-        if (/^10\./.test(h) || /^192\.168\./.test(h)) return true;
-        if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+        if (h === '::1' || h === '0:0:0:0:0:0:0:1') return true;
+        if (h.startsWith('::ffff:')) return true; // IPv4-mapped: conservative deny
         if (h.endsWith('.local') || h.endsWith('.internal')) return true;
-        return false;
+        if (h.endsWith('.localtest.me') || h.endsWith('.nip.io') || h.endsWith('.sslip.io')) return true;
+        const n = parseV4(h);
+        return n !== null && privateV4(n);
       };
       const allowed = (raw) => {
         try {
           const u = new URL(String(raw), location.href);
-          // data:, blob:, about: etc. do not open a network connection here.
+          // Executable / local-file schemes are never a legitimate
+          // subresource; other non-network schemes (data:image, blob:, about:)
+          // do not open a connection here.
+          if (u.protocol === 'javascript:' || u.protocol === 'vbscript:' || u.protocol === 'file:') return false;
+          if (u.protocol === 'data:' && /^data:text\/html/i.test(String(raw))) return false;
           if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
-          return guard.allowLocal || !isPrivate(u.hostname);
+          // Enforced during agent evaluate / wait_for(function): same-origin
+          // only, so a split-string URL or a DNS-rebound hostname cannot reach
+          // loopback or an external endpoint even when the static gate misses.
+          if (strict && u.origin !== location.origin) return false;
+          // Rust's DNS-aware gate is authoritative for navigation; JS can
+          // only inspect the literal host here.
+          return allowLocal || !isPrivate(u.hostname);
         } catch (_) {
-          // Fail closed: an unexpected parse error must not turn into a
-          // permission to open a network connection.
-          return false;
+          return false; // fail closed on any parse error
         }
       };
       const reason = 'blocked by MIX egress policy';
@@ -380,22 +499,9 @@ pub fn egress_guard(allow_local: bool) -> String {
         return false;
       };
 
-      // Non-configurable own properties resist the common `window.fetch = f`
-      // tamper. This is not bulletproof: a captured original still works.
-      const install = (obj, name, value) => {
-        try {
-          const current = Object.getOwnPropertyDescriptor(obj, name);
-          if (current && !current.configurable) return;
-          Object.defineProperty(obj, name, {
-            value, writable: false, configurable: false,
-            enumerable: current ? current.enumerable : true,
-          });
-        } catch (_) {
-          try { obj[name] = value; } catch (_) {}
-        }
-      };
-
-      // Explicit network APIs.
+      // Explicit network APIs. `install` is defined above; non-configurable
+      // own properties resist the common `window.fetch = f` tamper, but a
+      // reference captured before this script ran still works.
       if (window.fetch) {
         const original = window.fetch;
         install(window, 'fetch', function(input, init) {
@@ -550,6 +656,7 @@ pub fn egress_guard(allow_local: bool) -> String {
         "__MIX_ALLOW_LOCAL__",
         if allow_local { "true" } else { "false" },
     )
+    .replace("__MIX_EVAL_SECRET__", &js_string(eval_secret))
 }
 
 /// Parse the callback value returned by `Webview::eval_with_callback`.
@@ -645,9 +752,11 @@ mod tests {
 
     #[test]
     fn the_egress_shim_covers_subresources_and_substitutes_the_toggle() {
-        let shim = egress_guard(false);
+        let shim = egress_guard(false, "test-secret");
         assert!(shim.contains("const initial = false;"));
         assert!(!shim.contains("__MIX_ALLOW_LOCAL__"));
+        assert!(!shim.contains("__MIX_EVAL_SECRET__"));
+        assert!(shim.contains("const secret = \"test-secret\";"));
         for sink in [
             "HTMLImageElement",
             "HTMLIFrameElement",
@@ -663,10 +772,26 @@ mod tests {
             "sendBeacon",
             "EventSource",
             "serviceWorker",
+            "beginEvaluate",
+            "endEvaluate",
+            "setAllowLocal",
+            "privateV4",
         ] {
             assert!(shim.contains(sink), "guard missed {sink}");
         }
-        assert!(egress_guard(true).contains("const initial = true;"));
+        assert!(egress_guard(true, "test-secret").contains("const initial = true;"));
+    }
+
+    #[test]
+    fn evaluate_wraps_scripts_in_a_strict_same_origin_window() {
+        let script = evaluate("document.title", "test-secret");
+        assert!(script.contains("beginEvaluate(\"test-secret\")"));
+        assert!(script.contains("endEvaluate(\"test-secret\")"));
+        assert!(script.contains("finally"));
+        assert!(script.contains("use strict"));
+        let probe = function_probe("window.__ready === true", "test-secret");
+        assert!(probe.contains("beginEvaluate(\"test-secret\")"));
+        assert!(probe.contains("endEvaluate(\"test-secret\")"));
     }
 
     #[test]

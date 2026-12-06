@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Context assumed for a model whose window discovery could not report.
@@ -25,6 +26,46 @@ use serde::{Deserialize, Serialize};
 /// larger than this is refused for an unknown model instead of being sent and
 /// failing at the provider with a context-length error.
 pub const UNKNOWN_CONTEXT_SAFE_TOKENS: u64 = 32_768;
+
+/// Bumped whenever the scoring policy changes so decisions can be replayed and
+/// compared without guessing which build produced them.
+pub const POLICY_VERSION: u32 = 2;
+
+/// One provider call is one routing decision.  The kind changes the objective
+/// (summary is cost-first, retry prefers another provider, tool_continue may
+/// hand over to a better specialist) while every kind shares the hard filters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestKind {
+    #[default]
+    Initial,
+    ToolContinue,
+    Retry,
+    Summary,
+    Verification,
+}
+
+impl RequestKind {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "tool_continue" => Self::ToolContinue,
+            "retry" => Self::Retry,
+            "summary" => Self::Summary,
+            "verification" => Self::Verification,
+            _ => Self::Initial,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Initial => "initial",
+            Self::ToolContinue => "tool_continue",
+            Self::Retry => "retry",
+            Self::Summary => "summary",
+            Self::Verification => "verification",
+        }
+    }
+}
 
 /// One model that may serve an Auto turn.
 #[derive(Debug, Clone)]
@@ -93,6 +134,8 @@ pub struct CandidateSignals {
     pub reliability_penalty: f64,
     /// Human-readable reason for the penalty, if any.
     pub reliability_reason: Option<String>,
+    /// Hierarchical success probability in `[0, 1]`, or `None` without history.
+    pub reliability_probability: Option<f64>,
     /// Bounded speed bonus in `[-0.16, 0.16]`.
     pub speed_score: f64,
 }
@@ -112,6 +155,27 @@ pub struct AutoSelectOptions {
     /// Give locally hosted models a modest score bonus. The user opts into
     /// this; capability and context filters still apply first.
     pub prefer_local: bool,
+    /// What this provider call is for. Defaults to `Initial` so existing
+    /// callers keep their old behaviour.
+    pub request_kind: RequestKind,
+}
+
+/// One candidate's auditable score breakdown. Kept numeric and bounded so the
+/// UI can render bars and the replay harness can recompute a policy offline.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CandidateScore {
+    pub score: f64,
+    pub quality: Option<f64>,
+    pub feedback_up: f64,
+    pub feedback_down: f64,
+    pub exploration: f64,
+    pub speed: f64,
+    pub cost: Option<f64>,
+    pub cost_score: f64,
+    pub context_penalty: f64,
+    pub reliability_penalty: f64,
+    pub continuity: f64,
+    pub local: bool,
 }
 
 /// Auditable details about the selection, persisted on the run.
@@ -124,6 +188,154 @@ pub struct AutoSelection {
     pub required_tokens: u64,
     pub selected_id: String,
     pub reason: String,
+    #[serde(default)]
+    pub policy_version: u32,
+    #[serde(default)]
+    pub request_kind: String,
+    #[serde(default)]
+    pub task: String,
+    #[serde(default)]
+    pub score: f64,
+    #[serde(default)]
+    pub margin: f64,
+    #[serde(default)]
+    pub runner_up: Option<RunnerUp>,
+    #[serde(default)]
+    pub candidate_scores: HashMap<String, CandidateScore>,
+    #[serde(default)]
+    pub reason_codes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RunnerUp {
+    pub model_id: String,
+    pub score: f64,
+}
+
+/// Outcome of one completed provider call, as seen by the shared breaker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakerEvent {
+    /// A successful turn resets both the model and provider streaks.
+    Success,
+    /// A retryable failure (`rate_limit`, `provider_5xx`, `timeout`, …).
+    Failure,
+    /// A credential failure: trips the provider immediately (not the model).
+    AuthFailure,
+}
+
+/// Which identity a breaker blocks. Both levels are kept: a healthy model on
+/// a broken provider must not be called either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BreakerScope {
+    Model,
+    Provider,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct BreakerState {
+    failures: u32,
+    last_event_at: Option<DateTime<Utc>>,
+    tripped_until: Option<DateTime<Utc>>,
+}
+
+impl BreakerState {
+    fn reset(&mut self) {
+        self.failures = 0;
+        self.tripped_until = None;
+    }
+}
+
+/// Consecutive-failure circuit breaker for provider calls.
+///
+/// The state is plain data so the app layer can rebuild it from the already
+/// persisted `auto_reliability_events` stream on every Auto resolution: all
+/// windows / processes then share the same view without a new table or API.
+/// It never changes the engine's retry or fallback rules — it only removes a
+/// tripped model/provider from the candidates *before* a provider is called.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CircuitBreakers {
+    models: HashMap<String, BreakerState>,
+    providers: HashMap<String, BreakerState>,
+}
+
+impl CircuitBreakers {
+    /// Three consecutive retryable failures trip one model.
+    pub const MODEL_FAILURE_THRESHOLD: u32 = 3;
+    /// Four consecutive failures across models trip the whole provider.
+    pub const PROVIDER_FAILURE_THRESHOLD: u32 = 4;
+    /// Authentication is a provider-wide configuration problem, so one hit is
+    /// enough. This matches the existing 30-minute auth cooldown.
+    pub const AUTH_FAILURE_THRESHOLD: u32 = 1;
+    pub const MODEL_COOLDOWN: ChronoDuration = ChronoDuration::seconds(120);
+    pub const PROVIDER_COOLDOWN: ChronoDuration = ChronoDuration::seconds(300);
+    pub const AUTH_COOLDOWN: ChronoDuration = ChronoDuration::minutes(30);
+    /// Failures separated by more than this are not "consecutive" any more.
+    pub const STREAK_GAP: ChronoDuration = ChronoDuration::minutes(30);
+
+    /// True while the key is tripped. Once the cooldown has elapsed the streak
+    /// is cleared, so a half-open probe needs a fresh run of failures to trip
+    /// again.
+    pub fn is_open(&mut self, scope: BreakerScope, key: &str, now: DateTime<Utc>) -> bool {
+        let state = match scope {
+            BreakerScope::Model => self.models.entry(key.to_string()).or_default(),
+            BreakerScope::Provider => self.providers.entry(key.to_string()).or_default(),
+        };
+        match state.tripped_until {
+            Some(until) if now < until => true,
+            Some(_) => {
+                state.reset();
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Fold one provider outcome into the shared state.
+    pub fn observe(
+        &mut self,
+        model_id: &str,
+        provider_id: &str,
+        event: BreakerEvent,
+        now: DateTime<Utc>,
+    ) {
+        if event == BreakerEvent::Success {
+            if let Some(state) = self.models.get_mut(model_id) {
+                state.reset();
+            }
+            if let Some(state) = self.providers.get_mut(provider_id) {
+                state.reset();
+            }
+            return;
+        }
+        let is_auth = event == BreakerEvent::AuthFailure;
+        let bump = |state: &mut BreakerState, threshold: u32, cooldown: ChronoDuration| {
+            let gap_expired = state
+                .last_event_at
+                .is_some_and(|last| now.signed_duration_since(last) > Self::STREAK_GAP);
+            if gap_expired {
+                state.reset();
+            }
+            state.failures = state.failures.saturating_add(1);
+            state.last_event_at = Some(now);
+            if state.failures >= threshold {
+                state.tripped_until = Some(now + cooldown);
+            }
+        };
+        if is_auth {
+            // Auth failures say nothing about the model's quality.
+            let state = self.providers.entry(provider_id.to_string()).or_default();
+            bump(state, Self::AUTH_FAILURE_THRESHOLD, Self::AUTH_COOLDOWN);
+            return;
+        }
+        let state = self.models.entry(model_id.to_string()).or_default();
+        bump(state, Self::MODEL_FAILURE_THRESHOLD, Self::MODEL_COOLDOWN);
+        let state = self.providers.entry(provider_id.to_string()).or_default();
+        bump(
+            state,
+            Self::PROVIDER_FAILURE_THRESHOLD,
+            Self::PROVIDER_COOLDOWN,
+        );
+    }
 }
 
 /// Models in these namespaces are endpoint-specific (embedding, rerank,
@@ -165,11 +377,12 @@ fn is_known_non_chat(model_name: &str) -> bool {
     PREFIXES.iter().any(|p| id.starts_with(p))
 }
 
-/// Stable, non-user-visible feature key for the current turn.
-pub fn routing_profile(content: &str, mode: &str, tools_required: bool, has_image: bool) -> String {
+/// Weighted task intent.  A mixed request can carry evidence for several
+/// tasks; the dominant score is explicit instead of depending on regex order.
+pub fn task_type(content: &str) -> &'static str {
     let lower = content.to_ascii_lowercase();
-    let coding = lower.contains("```")
-        || [
+    let coding = (if lower.contains("```") { 3.0 } else { 0.0 })
+        + if [
             "python",
             "javascript",
             "typescript",
@@ -182,27 +395,39 @@ pub fn routing_profile(content: &str, mode: &str, tools_required: bool, has_imag
         ]
         .iter()
         .any(|w| contains_word(&lower, w))
-        || content.contains("コード")
-        || content.contains("実装")
-        || content.contains("修正");
-    let task = if coding {
-        "coding"
-    } else if contains_any(&lower, &["translate", "translation"])
+            || content.contains("コード")
+            || content.contains("実装")
+            || content.contains("修正")
+        {
+            1.0
+        } else {
+            0.0
+        };
+    let translation = if contains_any(&lower, &["translate", "translation"])
         || content.contains("英訳")
         || content.contains("和訳")
         || content.contains("翻訳")
     {
-        "translation"
-    } else if lower.contains("summar") || content.contains("要約") || content.contains("まとめ")
-    {
-        "summarize"
-    } else if contains_any(&lower, &["json", "yaml", "schema", "extract"])
+        2.0
+    } else {
+        0.0
+    };
+    let summarize =
+        if lower.contains("summar") || content.contains("要約") || content.contains("まとめ") {
+            2.0
+        } else {
+            0.0
+        };
+    let extraction = if contains_any(&lower, &["json", "yaml", "schema", "extract"])
         || content.contains("構造化")
         || content.contains("抽出")
         || content.contains("表形式")
     {
-        "extraction"
-    } else if contains_any(
+        2.0
+    } else {
+        0.0
+    };
+    let math = if contains_any(
         &lower,
         &[
             "calculate",
@@ -216,8 +441,11 @@ pub fn routing_profile(content: &str, mode: &str, tools_required: bool, has_imag
         || content.contains("計算")
         || content.contains("解け")
     {
-        "math"
-    } else if contains_any(
+        2.0
+    } else {
+        0.0
+    };
+    let reasoning = if contains_any(
         &lower,
         &["why", "prove", "derive", "analyze", "analyse", "reason"],
     ) || content.contains("比較")
@@ -227,12 +455,56 @@ pub fn routing_profile(content: &str, mode: &str, tools_required: bool, has_imag
         || content.contains("考察")
         || content.contains("複雑")
     {
-        "reasoning"
+        1.5
+    } else {
+        0.0
+    };
+    let mut best = ("general", 0.0);
+    for (name, score) in [
+        ("coding", coding),
+        ("translation", translation),
+        ("summarize", summarize),
+        ("extraction", extraction),
+        ("math", math),
+        ("reasoning", reasoning),
+    ] {
+        if score > best.1 {
+            best = (name, score);
+        }
+    }
+    best.0
+}
+
+/// Stable, non-user-visible feature key for the current turn.
+pub fn routing_profile(content: &str, mode: &str, tools_required: bool, has_image: bool) -> String {
+    routing_profile_for(
+        content,
+        mode,
+        tools_required,
+        has_image,
+        RequestKind::Initial,
+    )
+}
+
+pub fn routing_profile_for(
+    content: &str,
+    mode: &str,
+    tools_required: bool,
+    has_image: bool,
+    request_kind: RequestKind,
+) -> String {
+    let lower = content.to_ascii_lowercase();
+    let task = if request_kind == RequestKind::Summary {
+        "summary"
+    } else {
+        task_type(content)
+    };
+    let mut tokens = vec![if task == "coding" {
+        "coding"
     } else {
         "general"
-    };
-    let base = if coding { "coding" } else { "general" };
-    let mut tokens = vec![base.to_string()];
+    }
+    .to_string()];
     if lower.contains("why")
         || lower.contains("prove")
         || lower.contains("reason")
@@ -300,7 +572,14 @@ fn contains_any(haystack: &str, words: &[&str]) -> bool {
 
 /// Static capability prior in `[0, 1]`, or `None` when unknown.
 pub fn quality_prior(model_name: &str, reasoning: bool) -> Option<f64> {
+    quality_prior_for(model_name, reasoning, None)
+}
+
+/// Task-aware quality prior. The task adds only a small specialisation nudge,
+/// so a strong general model can still win when its track record is better.
+pub fn quality_prior_for(model_name: &str, reasoning: bool, task: Option<&str>) -> Option<f64> {
     const TIERS: &[(&str, f64)] = &[
+        ("gpt-5", 0.90),
         ("gpt-4.1-mini", 0.55),
         ("gpt-4.1", 0.78),
         ("gpt-4o-mini", 0.45),
@@ -313,19 +592,40 @@ pub fn quality_prior(model_name: &str, reasoning: bool) -> Option<f64> {
         ("claude-sonnet", 0.75),
         ("claude-haiku", 0.48),
         ("claude-3", 0.55),
+        ("gemini-3", 0.88),
         ("gemini-2.5-pro", 0.85),
         ("gemini-2.5-flash", 0.58),
         ("gemini-2", 0.62),
         ("gemini-1.5-pro", 0.58),
         ("gemini-1.5-flash", 0.42),
+        // Open-weight families dominate local Auto lists.  Without a family
+        // prior a general 70B outranked a coding-specialised 30B for code.
+        ("qwen3-coder", 0.78),
+        ("qwen2.5-coder", 0.72),
+        ("qwen3", 0.68),
+        ("qwen2.5", 0.60),
+        ("deepseek-coder", 0.72),
+        ("deepseek-r1", 0.82),
+        ("deepseek-v3", 0.76),
+        ("deepseek", 0.65),
+        ("llama-4", 0.70),
+        ("llama-3.3", 0.64),
+        ("llama-3.1", 0.58),
+        ("llama", 0.50),
+        ("mistral-large", 0.66),
+        ("mistral", 0.45),
+        ("mixtral", 0.52),
+        ("glm-4", 0.62),
+        ("kimi-k2", 0.76),
+        ("kimi", 0.62),
     ];
     let id = model_name
         .to_ascii_lowercase()
         .trim_start_matches("models/")
         .to_string();
-    let short = id.rsplit('/').next().unwrap_or(&id);
+    let short = id.rsplit('/').next().unwrap_or(&id).to_string();
     let mut best: Option<(usize, f64)> = None;
-    for candidate in [&id, &short.to_string()] {
+    for candidate in [&id, &short] {
         for (prefix, value) in TIERS {
             if candidate.starts_with(prefix)
                 && best.map(|(len, _)| prefix.len() > len).unwrap_or(true)
@@ -334,9 +634,40 @@ pub fn quality_prior(model_name: &str, reasoning: bool) -> Option<f64> {
             }
         }
     }
-    let mut value = best.map(|(_, v)| v).or_else(|| size_prior(&id))?;
+    let size = size_prior(&id);
+    let mut value = match (best.map(|(_, v)| v), size) {
+        // Blend family and size for open-weight models: 70B stays above 8B,
+        // while a specialised 30B can still beat a general 70B.
+        (Some(tier), Some(size)) => tier * 0.6 + size * 0.4,
+        (Some(tier), None) => tier,
+        (None, Some(size)) => size,
+        (None, None) => return None,
+    };
     if reasoning {
         value = (value + 0.04).min(1.0);
+    }
+    const TASK_BIAS: &[(&str, &[(&str, f64)])] = &[
+        ("coding", &[("coder", 0.10), ("code", 0.06), ("qwen", 0.03)]),
+        (
+            "reasoning",
+            &[
+                ("r1", 0.08),
+                ("reason", 0.08),
+                ("thinking", 0.06),
+                ("o1", 0.05),
+                ("o3", 0.06),
+            ],
+        ),
+        ("math", &[("math", 0.08), ("r1", 0.05)]),
+        ("vision", &[("vision", 0.10), ("vl", 0.04)]),
+        ("translation", &[("translate", 0.06)]),
+    ];
+    if let Some(task) = task {
+        if let Some((_, biases)) = TASK_BIAS.iter().find(|(name, _)| *name == task) {
+            if let Some((_, bonus)) = biases.iter().find(|(needle, _)| id.contains(needle)) {
+                value = (value + bonus).min(1.0);
+            }
+        }
     }
     Some(value)
 }
@@ -433,12 +764,18 @@ pub fn select_auto_model(
     opts: &AutoSelectOptions,
     excluded_ids: &[String],
 ) -> Result<(AutoCandidate, AutoSelection), String> {
-    let profile = routing_profile(
+    let profile = routing_profile_for(
         &opts.content,
         &opts.mode,
         opts.tools_required,
         opts.has_image,
+        opts.request_kind,
     );
+    let task = if opts.request_kind == RequestKind::Summary {
+        "summary"
+    } else {
+        task_type(&opts.content)
+    };
     let mut excluded: HashMap<&str, usize> = HashMap::new();
     let excluded_set: std::collections::HashSet<&str> =
         excluded_ids.iter().map(|s| s.as_str()).collect();
@@ -472,6 +809,23 @@ pub fn select_auto_model(
         }
         eligible.push(c);
     }
+    // Compression is a rephrase task.  Keep a known frontier reasoner out of
+    // it unless nothing cheaper fits; unknown-quality models stay eligible
+    // because they are often the local/free option.
+    if opts.request_kind == RequestKind::Summary {
+        let cheap: Vec<&AutoCandidate> = eligible
+            .iter()
+            .copied()
+            .filter(|c| {
+                quality_prior_for(&c.model_name, c.reasoning, Some("summary"))
+                    .map(|q| q <= 0.72)
+                    .unwrap_or(true)
+            })
+            .collect();
+        if !cheap.is_empty() {
+            eligible = cheap;
+        }
+    }
     if eligible.is_empty() {
         let mut kinds: Vec<&str> = excluded.keys().copied().collect();
         kinds.sort_unstable();
@@ -497,7 +851,12 @@ pub fn select_auto_model(
         ));
     }
 
-    let (quality_strength, speed_scale, cost_weight, explore) = opts.priority.weights();
+    let (quality_strength, speed_scale, cost_weight, explore) =
+        if opts.request_kind == RequestKind::Summary {
+            (1.0, 1.0, 0.70, 0.0)
+        } else {
+            opts.priority.weights()
+        };
     let total_feedback: f64 = eligible
         .iter()
         .map(|c| {
@@ -513,14 +872,21 @@ pub fn select_auto_model(
         .map(|c| {
             (
                 c.id.as_str(),
-                request_cost_usd(&c.model_name, opts.required_tokens, reserved),
+                if c.is_local {
+                    // Local tokens are free at the margin.  Keeping `None`
+                    // meant a cost priority could never reward the one class
+                    // that actually costs nothing.
+                    Some(0.0)
+                } else {
+                    request_cost_usd(&c.model_name, opts.required_tokens, reserved)
+                },
             )
         })
         .collect();
     let mut known_costs: Vec<f64> = costs
         .values()
         .filter_map(|v| *v)
-        .filter(|v| *v > 0.0)
+        .filter(|v| *v >= 0.0)
         .collect();
     known_costs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let median_cost = if known_costs.len() >= 2 {
@@ -529,6 +895,9 @@ pub fn select_auto_model(
         None
     };
     let cost_score = |id: &str| -> f64 {
+        if eligible.iter().any(|c| c.id == id && c.is_local) {
+            return 1.0;
+        }
         match (costs.get(id).copied().flatten(), median_cost) {
             (Some(cost), Some(median)) if cost > 0.0 && median > 0.0 => {
                 (median / cost).ln().clamp(-1.0, 1.0)
@@ -544,10 +913,11 @@ pub fn select_auto_model(
 
     let mut ranked: Vec<(f64, usize)> = Vec::new();
     let mut tie_entries: Vec<(usize, f64, f64, f64, f64)> = Vec::new();
+    let mut candidate_scores: HashMap<String, CandidateScore> = HashMap::new();
     for (i, c) in eligible.iter().enumerate() {
         let sig = signals.get(&c.id);
         let (up, down) = sig.map(|s| s.feedback).unwrap_or((0.0, 0.0));
-        let quality = quality_prior(&c.model_name, c.reasoning);
+        let quality = quality_prior_for(&c.model_name, c.reasoning, Some(task));
         let (prior_up, prior_down) = match quality {
             None => (8.0, 8.0),
             Some(q) => (
@@ -573,6 +943,10 @@ pub fn select_auto_model(
         };
         let context_penalty = usage.map(|u| (u - 0.5).max(0.0) * 0.1).unwrap_or(0.0);
         let reliability_penalty = sig.map(|s| s.reliability_penalty).unwrap_or(0.0);
+        let reliability_bonus = sig
+            .and_then(|s| s.reliability_probability)
+            .map(|p| (p - 0.5) * 0.20)
+            .unwrap_or(0.0);
         let provider_retry_penalty = if has_other_provider
             && opts.prefer_other_provider_than.as_ref() == Some(&c.provider_id)
         {
@@ -581,7 +955,13 @@ pub fn select_auto_model(
             0.0
         };
         let continuity_bonus = if opts.current_model_id.as_ref() == Some(&c.id) {
-            0.03
+            // A tool loop may hand over to a real specialist; keep only a
+            // little hysteresis so a marginal score change does not flap.
+            if opts.request_kind == RequestKind::ToolContinue {
+                0.01
+            } else {
+                0.03
+            }
         } else {
             0.0
         };
@@ -592,13 +972,36 @@ pub fn select_auto_model(
         };
         let speed = sig.map(|s| s.speed_score).unwrap_or(0.0) * speed_scale;
         let cost = cost_score(&c.id) * cost_weight;
-        let score =
-            mean + exploration + reasoning_bonus + speed + cost + continuity_bonus + local_bonus
-                - context_penalty
-                - reliability_penalty
-                - provider_retry_penalty;
+        let score = mean
+            + exploration
+            + reasoning_bonus
+            + speed
+            + cost
+            + continuity_bonus
+            + local_bonus
+            + reliability_bonus
+            - context_penalty
+            - reliability_penalty
+            - provider_retry_penalty;
         ranked.push((score, i));
         tie_entries.push((i, up, down, prior_up, prior_down));
+        candidate_scores.insert(
+            c.id.clone(),
+            CandidateScore {
+                score,
+                quality,
+                feedback_up: up,
+                feedback_down: down,
+                exploration,
+                speed: sig.map(|s| s.speed_score).unwrap_or(0.0),
+                cost: costs.get(c.id.as_str()).copied().flatten(),
+                cost_score: cost_score(&c.id),
+                context_penalty,
+                reliability_penalty,
+                continuity: continuity_bonus,
+                local: c.is_local,
+            },
+        );
     }
     let best = ranked
         .iter()
@@ -616,20 +1019,42 @@ pub fn select_auto_model(
         tied[0]
     };
     let selected = eligible[chosen].clone();
+    let selected_score = ranked
+        .iter()
+        .find(|(_, index)| *index == chosen)
+        .map(|(score, _)| *score)
+        .unwrap_or(0.0);
+    let runner = ranked
+        .iter()
+        .filter(|(_, index)| *index != chosen)
+        .max_by(|left, right| {
+            left.0
+                .partial_cmp(&right.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(score, index)| (eligible[*index].id.clone(), *score));
+    let margin = selected_score - runner.as_ref().map(|(_, s)| *s).unwrap_or(selected_score);
 
     let sig = signals.get(&selected.id);
     let mut parts = vec![format!(
         "Auto: {profile} ({}) の実績・探索度・既知Contextの余裕から選択",
         opts.priority.as_str()
     )];
+    let mut reason_codes = vec!["selected.best_utility".to_string()];
     if let Some(reason) = sig.and_then(|s| s.reliability_reason.clone()) {
         parts.push(reason);
+        reason_codes.push("reliability.caution".to_string());
     }
-    if quality_prior(&selected.model_name, selected.reasoning).is_some() {
+    if quality_prior_for(&selected.model_name, selected.reasoning, Some(task)).is_some() {
         parts.push("モデル能力の事前知識も考慮".to_string());
+        reason_codes.push("quality.prior".to_string());
     }
     if cost_score(&selected.id) != 0.0 {
         parts.push("コスト効率も考慮".to_string());
+        reason_codes.push("cost.efficient".to_string());
+    }
+    if selected.is_local {
+        reason_codes.push("local.free".to_string());
     }
     Ok((
         selected.clone(),
@@ -641,6 +1066,14 @@ pub fn select_auto_model(
             required_tokens: opts.required_tokens,
             selected_id: selected.id.clone(),
             reason: parts.join("。"),
+            policy_version: POLICY_VERSION,
+            request_kind: opts.request_kind.as_str().to_string(),
+            task: task.to_string(),
+            score: selected_score,
+            margin,
+            runner_up: runner.map(|(model_id, score)| RunnerUp { model_id, score }),
+            candidate_scores,
+            reason_codes,
         },
     ))
 }
@@ -674,6 +1107,7 @@ mod tests {
             priority: AutoPriority::Balanced,
             request_key: "test-key".to_string(),
             prefer_local: false,
+            request_kind: RequestKind::Initial,
         }
     }
 
@@ -848,5 +1282,110 @@ mod tests {
         o.required_tokens = UNKNOWN_CONTEXT_SAFE_TOKENS + 1;
         let err = select_auto_model(&candidates, &HashMap::new(), &o, &[]).unwrap_err();
         assert!(err.contains("不明"), "got: {err}");
+    }
+
+    #[test]
+    fn breaker_trips_after_three_consecutive_model_failures() {
+        let now = Utc::now();
+        let mut breakers = CircuitBreakers::default();
+        for _ in 0..2 {
+            breakers.observe("m1", "p1", BreakerEvent::Failure, now);
+        }
+        assert!(!breakers.is_open(BreakerScope::Model, "m1", now));
+        breakers.observe("m1", "p1", BreakerEvent::Failure, now);
+        assert!(breakers.is_open(BreakerScope::Model, "m1", now));
+        assert!(!breakers.is_open(BreakerScope::Provider, "p1", now));
+    }
+
+    #[test]
+    fn breaker_success_resets_the_streak_and_auth_trips_the_provider() {
+        let now = Utc::now();
+        let mut breakers = CircuitBreakers::default();
+        breakers.observe("m1", "p1", BreakerEvent::AuthFailure, now);
+        assert!(breakers.is_open(BreakerScope::Provider, "p1", now));
+        assert!(!breakers.is_open(BreakerScope::Model, "m1", now));
+        breakers.observe("m1", "p1", BreakerEvent::Success, now);
+        assert!(!breakers.is_open(BreakerScope::Provider, "p1", now));
+    }
+
+    #[test]
+    fn weighted_task_type_handles_mixed_requests() {
+        assert_eq!(task_type("write a python function"), "coding");
+        assert_eq!(task_type("translate this paragraph"), "translation");
+        assert_eq!(task_type("why is this design better?"), "reasoning");
+        // "summarise" is the explicit instruction even though the text also
+        // contains a code word later.
+        assert_eq!(task_type("summarise this code review"), "summarize");
+    }
+
+    #[test]
+    fn local_free_model_wins_cost_priority() {
+        let candidates = vec![
+            AutoCandidate {
+                is_local: true,
+                ..candidate("local", "p1", "llama3.1:8b")
+            },
+            candidate("cloud", "p2", "gpt-4o-mini"),
+        ];
+        let mut o = opts("hello");
+        o.priority = AutoPriority::Cost;
+        let (selected, selection) =
+            select_auto_model(&candidates, &HashMap::new(), &o, &[]).expect("select");
+        assert_eq!(selected.id, "local");
+        assert_eq!(selection.candidate_scores["local"].cost, Some(0.0));
+        assert!(selection.reason_codes.contains(&"local.free".to_string()));
+    }
+
+    #[test]
+    fn summary_route_avoids_a_frontier_reasoner() {
+        let candidates = vec![
+            AutoCandidate {
+                is_local: true,
+                ..candidate("local", "p1", "qwen3:8b")
+            },
+            candidate("strong", "p2", "gpt-4.1"),
+        ];
+        let mut o = opts("summarise the conversation");
+        o.request_kind = RequestKind::Summary;
+        let (selected, selection) =
+            select_auto_model(&candidates, &HashMap::new(), &o, &[]).expect("select");
+        assert_eq!(selected.id, "local");
+        assert_eq!(selection.request_kind, "summary");
+        assert_eq!(selection.task, "summary");
+    }
+
+    #[test]
+    fn selection_records_score_breakdown_and_margin() {
+        let candidates = vec![
+            candidate("strong", "p1", "gpt-4.1"),
+            candidate("light", "p1", "gpt-4o-mini"),
+        ];
+        let mut o = opts("hello");
+        o.priority = AutoPriority::Quality;
+        let (_, selection) =
+            select_auto_model(&candidates, &HashMap::new(), &o, &[]).expect("select");
+        assert_eq!(selection.policy_version, POLICY_VERSION);
+        assert!(selection.score > 0.0);
+        assert!(selection.margin >= 0.0);
+        assert_eq!(selection.candidate_scores.len(), 2);
+        assert!(selection.runner_up.is_some());
+        assert!(selection
+            .reason_codes
+            .contains(&"selected.best_utility".to_string()));
+    }
+
+    #[test]
+    fn breaker_cooldown_clears_the_streak() {
+        let now = Utc::now();
+        let mut breakers = CircuitBreakers::default();
+        for _ in 0..3 {
+            breakers.observe("m1", "p1", BreakerEvent::Failure, now);
+        }
+        assert!(breakers.is_open(BreakerScope::Model, "m1", now));
+        let after = now + CircuitBreakers::MODEL_COOLDOWN + ChronoDuration::seconds(1);
+        assert!(!breakers.is_open(BreakerScope::Model, "m1", after));
+        // A fresh failure must not immediately re-trip the half-open model.
+        breakers.observe("m1", "p1", BreakerEvent::Failure, after);
+        assert!(!breakers.is_open(BreakerScope::Model, "m1", after));
     }
 }

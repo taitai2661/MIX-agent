@@ -1,3 +1,7 @@
 # Mirrors `rust-version = "1.91"` in Cargo.toml (workspace), so clippy's
 # MSRV-aware suggestions never propose code newer than the declared toolchain.
 msrv = "1.91"
+# Lint *levels* (e.g. `unwrap_used = "deny"`) cannot live here — clippy.toml
+# only holds per-lint options. The levels are declared in
+# `[workspace.lints.clippy]` in Cargo.toml (workspace); member crates opt in
+# with `[lints] workspace = true` once their legacy `unwrap()` sites are gone.

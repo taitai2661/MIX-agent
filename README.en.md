@@ -44,7 +44,7 @@ Choose the edition that best fits your environment and workflow:
 | **Storage & Secrets** | Local SQLite (WAL/FTS5) + AES-GCM encrypted file (`.master_seed` on macOS, Credential Manager on Windows) | PostgreSQL + AES-GCM Encryption (Docker volumes) |
 | **Terminal & Files** | Direct host file editing, **persistent PTY shell** | Operations isolated inside mounted `/project` or runner |
 | **Browser Operator** | Shared native child WebView inside the app | Playwright inside dedicated `execution-runner` |
-| **Security & Sandbox** | OS user permissions + **per-action scoped approval rules** + optional macOS `sandbox-exec` write confinement | Container sandbox (non-root runner, egress-proxy rules) |
+| **Security & Sandbox** | OS user permissions + **per-action scoped approval rules** + opt-in `sandbox-exec`/`bubblewrap` write confinement (off by default; process isolation only on Windows) | Container sandbox (non-root runner, egress-proxy rules) |
 
 ---
 
@@ -173,8 +173,8 @@ Security and isolation models differ by edition:
 ### Desktop Edition Security Model
 - **OS Permissions**: Runs natively with the permissions of your logged-in desktop user.
 - **Secrets Management**: API keys and tokens are encrypted at rest with AES-256-GCM. The master seed lives in the Windows Credential Manager, or in an owner-only 0600 `.master_seed` file on macOS / Linux. macOS uses the file by default because ad-hoc signed builds cannot keep a stable Keychain ACL and would prompt on every launch; set `MIX_SECRET_BACKEND=keychain-seed` to opt back into the Keychain layout.
-- **Interactive Gates**: High-impact actions (file writes, shell commands, browser automation) trigger interactive approval prompts (`Ask`) by default, scoped to specific paths or commands.
-- **Optional Terminal Sandbox**: The opt-in `sandbox_terminal` setting isolates launched shells with OS facilities: macOS uses `sandbox-exec`, Linux uses `bubblewrap` (or `firejail` when unavailable) with a read-only root and writes confined to the workspace and build cache, and Windows uses a Job Object for process-tree isolation only (no filesystem write isolation).
+- **Interactive Gates**: Unless a stored `permission_rules` rule or an explicit `.mix/policy.toml` rule / `[defaults] decision` applies, routine actions (file reads/searches, `edit` string replacements, ordinary shell commands, web fetches) default to `Allow`. `files` `write` / `delete`, durable-memory writes, language-server startup (`lsp`) and web search (`web_search`) still require approval (`Ask`). Direct `files` / `edit` access to a credential path (`.env*`, `.ssh`, `.aws`, `.gnupg`, `id_rsa`, `id_ed25519`) is `Deny` — a hard floor that stored rules and policy files cannot override — and `terminal` commands that read credentials are graded dangerous and need explicit approval. Other dangerous commands (`rm -rf /`, `sudo`, `curl … | sh`, …) are also prompted, and plan hand-off (`user_plan`) plus browser/MCP tools still require approval. Stored `permission_rules` can tighten any tool back to `Ask` or `Deny`.
+- **Terminal Sandbox (off by default)**: The `sandbox_terminal` setting isolates launched shells with OS facilities: macOS uses `sandbox-exec`, Linux uses `bubblewrap` (or `firejail` when unavailable) with a read-only root and writes confined to the workspace and build cache. Enable it from Settings when needed. Set `MIXD_UNSANDBOXED_TERMINAL=1` to opt out explicitly. Windows uses a Job Object for process-tree isolation only (no filesystem write isolation), so it stays off by default and the settings screen warns about it.
 
 ### Docker Edition Security Model
 - **Container Isolation**: Execution runners run non-root with read-only root filesystems, dropped capabilities, and memory limits. The host is not mounted, and the Docker socket is reachable only through the isolated `docker-socket-proxy` by the MCP manager container.

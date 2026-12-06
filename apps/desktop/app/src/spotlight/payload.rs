@@ -8,6 +8,8 @@
 use std::fmt::Write as _;
 
 use chrono::{DateTime, Utc};
+pub use mixd_core::redact::truncate as truncate_flat;
+use mixd_core::redact::truncate_raw;
 use mixd_storage::records::{KnowledgeData, ProjectData};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -133,23 +135,6 @@ impl IndexItem {
         }
         out
     }
-}
-
-/// Collapse whitespace and cap the result. Used for titles and previews, where
-/// Spotlight expects one readable line.
-pub fn truncate_flat(text: &str, max_chars: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_raw(&flat, max_chars)
-}
-
-/// Cap a multi-line string without collapsing its line breaks (body text).
-pub fn truncate_raw(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
 }
 
 /// Both UI languages are searchable: the app ships a Japanese and an English

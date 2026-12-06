@@ -21,7 +21,7 @@ use crate::memory::{MemoryDispatch, MemoryTool};
 use crate::network::{NetworkTool, WebSearchTool};
 use crate::pdf::WebFetchPdfTool;
 use crate::search::{GlobTool, GrepTool};
-use crate::skill::{SkillResourceTool, SkillSource, SkillTool};
+use crate::skill::{SkillActivation, SkillResourceTool, SkillSource, SkillTool};
 use crate::symbols::SymbolsTool;
 use crate::terminal::TerminalTool;
 use crate::todo::{TodoStore, TodoTool};
@@ -29,6 +29,311 @@ use crate::user_plan::UserPlanTool;
 use crate::web::WebFetchTool;
 use crate::workspace_check::WorkspaceCheckTool;
 use crate::{Tool, ToolContext, ToolResult};
+
+/// The Docker builtin vocabulary, mirroring `apps/server/mix_agent/tools/
+/// registry.py::BUILTINS`. Like `packages/tool_contracts/*.json`, the list is
+/// the shared vocabulary; each name must have a disposition in this module.
+/// The test at the bottom fails when Docker adds a tool nobody classified.
+pub const DOCKER_BUILTIN_TOOLS: &[&str] = &[
+    "web_search",
+    "web_fetch",
+    "web_fetch_pdf",
+    "files_list",
+    "read_file",
+    "write_file",
+    "create_artifact",
+    "edit_file",
+    "delete_file",
+    "search_files",
+    "run_terminal",
+    "workspace_check",
+    "process_list",
+    "process_stop",
+    "browser_open",
+    "browser_click",
+    "browser_type",
+    "browser_hover",
+    "browser_press",
+    "browser_select",
+    "browser_check",
+    "browser_reload",
+    "browser_back",
+    "browser_forward",
+    "browser_close",
+    "browser_read",
+    "browser_screenshot",
+    "browser_extract",
+    "browser_wait",
+    "knowledge_add",
+    "knowledge_search",
+    "knowledge_delete",
+    "web_clip_save",
+    "memory_recall",
+    "memory_remember",
+    "memory_forget",
+    "memory_search",
+    "memory_add",
+    "memory_update",
+    "skill_search",
+    "skill_resource",
+    "skill_add",
+    "skill_update",
+    "memory_delete",
+    "update_plan",
+    "schedule_list",
+    "schedule_create",
+    "schedule_update",
+    "schedule_delete",
+    "schedule_run",
+];
+
+/// Docker names that map onto a consolidated Desktop tool. The rewrite in
+/// [`docker_alias`] is the only difference: from that point on the call goes
+/// through the same permission resolver, risk grading and pattern targets as a
+/// native call, so an alias cannot bypass a stored deny rule.
+pub const DOCKER_TOOL_ALIASES: &[(&str, &str)] = &[
+    ("files_list", "files"),
+    ("read_file", "files"),
+    ("write_file", "files"),
+    ("edit_file", "edit"),
+    ("delete_file", "files"),
+    ("search_files", "files"),
+    ("knowledge_search", "knowledge"),
+    ("knowledge_delete", "knowledge"),
+    ("web_clip_save", "knowledge"),
+    ("memory_recall", "memory"),
+    ("memory_remember", "memory"),
+    ("memory_forget", "memory"),
+    ("memory_search", "memory"),
+    ("memory_delete", "memory"),
+    // `check-browser-parity.py` maps every Docker `browser_*` tool onto an
+    // action of the one Desktop `browser` tool. The flat names are accepted
+    // here so a Docker-shaped caller reaches the same egress gates.
+    ("browser_open", "browser"),
+    ("browser_click", "browser"),
+    ("browser_type", "browser"),
+    ("browser_read", "browser"),
+    ("browser_extract", "browser"),
+    ("browser_wait", "browser"),
+    ("browser_screenshot", "browser"),
+    ("browser_hover", "browser"),
+    ("browser_press", "browser"),
+    ("browser_select", "browser"),
+    ("browser_check", "browser"),
+    ("browser_reload", "browser"),
+    ("browser_back", "browser"),
+    ("browser_forward", "browser"),
+    ("browser_close", "browser"),
+];
+
+/// Docker names that are already Desktop tool names (no rewrite needed).
+pub const DOCKER_TOOL_NATIVE: &[&str] = &[
+    "web_search",
+    "web_fetch",
+    "web_fetch_pdf",
+    "workspace_check",
+    "skill_resource",
+];
+
+/// Docker builtins deliberately absent from Desktop, with the reason. A name
+/// is only added here when a safe, contract-equivalent implementation cannot
+/// live in this crate — the same "explicit unsupported" style as the contract
+/// JSONs' `surfaces.*.unsupported` lists.
+pub const DOCKER_TOOL_GAPS: &[(&str, &str)] = &[
+    (
+        "create_artifact",
+        "Docker returns a DB-backed downloadable artifact; Desktop has no artifact delivery surface in the tools crate, so the output contract cannot be met.",
+    ),
+    (
+        "run_terminal",
+        "Docker's `background` flag starts an asynchronous process group; the Desktop terminal tool only has synchronous run/send and cannot honour that argument.",
+    ),
+    (
+        "process_list",
+        "Docker lists container process groups; Desktop owns in-process PTY sessions keyed by workspace, so `process_id` has no equivalent.",
+    ),
+    (
+        "process_stop",
+        "Stopping a Docker process group has no Desktop counterpart; cancelling a Run already goes through `ToolRegistry::cancel_run`.",
+    ),
+    (
+        "knowledge_add",
+        "Docker's `source_type` (workspace/url/text) has no 1:1 mapping to Desktop's `knowledge/add` (filename/text); a faithful conversion needs path resolution and a URL fetch the alias layer must not invent.",
+    ),
+    (
+        "skill_search",
+        "Desktop's `skill` returns the whole catalogue and has no `query` argument; silently ignoring the filter would break the contract.",
+    ),
+    (
+        "skill_add",
+        "Desktop skills are SKILL.md packages managed by the import/export UI, not writable through a tool.",
+    ),
+    (
+        "skill_update",
+        "Desktop skills are SKILL.md packages managed by the import/export UI, not writable through a tool.",
+    ),
+    (
+        "memory_add",
+        "Docker's confidence/salience/entities/concepts ranking arguments are absent from the Desktop `memory` tool; dropping them would silently change ranking.",
+    ),
+    (
+        "memory_update",
+        "The Desktop `memory` tool has no update action, so an id-scoped partial update cannot be expressed.",
+    ),
+    (
+        "update_plan",
+        "Docker's steps/pending/verification schema differs from Desktop's `todo` (todos[]); a blind alias would fail schema validation.",
+    ),
+    (
+        "schedule_list",
+        "Desktop schedules are owned by the app's Tauri commands, not by a dispatch handle available to this crate.",
+    ),
+    (
+        "schedule_create",
+        "Desktop schedules are owned by the app's Tauri commands, not by a dispatch handle available to this crate.",
+    ),
+    (
+        "schedule_update",
+        "Desktop schedules are owned by the app's Tauri commands, not by a dispatch handle available to this crate.",
+    ),
+    (
+        "schedule_delete",
+        "Desktop schedules are owned by the app's Tauri commands, not by a dispatch handle available to this crate.",
+    ),
+    (
+        "schedule_run",
+        "Desktop schedules are owned by the app's Tauri commands, not by a dispatch handle available to this crate.",
+    ),
+];
+
+/// Rewrite a Docker call into its Desktop equivalent.
+///
+/// Only the names in [`DOCKER_TOOL_ALIASES`] are accepted. Unrecognised Docker
+/// names are *not* guessed: they either already exist under the same name
+/// ([`DOCKER_TOOL_NATIVE`]) or are documented in [`DOCKER_TOOL_GAPS`].
+fn docker_alias(name: &str, args: serde_json::Value) -> Option<(&'static str, serde_json::Value)> {
+    fn rewrite(
+        args: serde_json::Value,
+        target: &'static str,
+        action: &'static str,
+        renames: &[(&str, &str)],
+    ) -> (&'static str, serde_json::Value) {
+        let mut object = match args {
+            serde_json::Value::Object(object) => object,
+            _ => serde_json::Map::new(),
+        };
+        for (from, to) in renames {
+            if let Some(value) = object.remove(*from) {
+                object.entry(*to).or_insert(value);
+            }
+        }
+        object.insert(
+            "action".to_string(),
+            serde_json::Value::String(action.to_string()),
+        );
+        (target, serde_json::Value::Object(object))
+    }
+
+    // Every `files` action resolves a path, even `list`; Docker omits it for
+    // `files_list` and `search_files`. An empty path is the workspace root.
+    fn default_path(args: &mut serde_json::Value) {
+        if let serde_json::Value::Object(object) = args {
+            object
+                .entry("path".to_string())
+                .or_insert_with(|| serde_json::Value::String(String::new()));
+        }
+    }
+
+    match name {
+        "files_list" => {
+            let (target, mut args) = rewrite(args, "files", "list", &[]);
+            default_path(&mut args);
+            Some((target, args))
+        }
+        "read_file" => Some(rewrite(args, "files", "read", &[])),
+        "write_file" => Some(rewrite(args, "files", "write", &[])),
+        "delete_file" => Some(rewrite(args, "files", "delete", &[])),
+        "search_files" => {
+            // Docker matches a plain substring; `files/search` takes a regex.
+            let (target, mut args) = rewrite(args, "files", "search", &[("query", "pattern")]);
+            if let Some(pattern) = args
+                .get("pattern")
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+            {
+                args["pattern"] = serde_json::Value::String(regex::escape(&pattern));
+            }
+            default_path(&mut args);
+            Some((target, args))
+        }
+        "edit_file" => Some(rewrite(
+            args,
+            "edit",
+            "replace",
+            &[("old", "old_string"), ("new", "new_string")],
+        )),
+        "knowledge_search" => Some(rewrite(args, "knowledge", "search", &[("top_k", "limit")])),
+        "knowledge_delete" => Some(rewrite(args, "knowledge", "delete", &[])),
+        "web_clip_save" => Some(rewrite(args, "knowledge", "clip", &[])),
+        "memory_recall" | "memory_search" => Some(rewrite(args, "memory", "recall", &[])),
+        "memory_remember" => {
+            let (target, mut args) = rewrite(args, "memory", "remember", &[]);
+            // Docker stores one short fact with no title; Desktop's Memory row
+            // requires one. Derive it from the first line of the same content
+            // rather than inventing a label the user never wrote.
+            let has_title = args
+                .get("title")
+                .and_then(|value| value.as_str())
+                .is_some_and(|title| !title.trim().is_empty());
+            if !has_title {
+                let title: String = args
+                    .get("content")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .take(80)
+                    .collect();
+                if !title.is_empty() {
+                    if let serde_json::Value::Object(object) = &mut args {
+                        object.insert("title".to_string(), serde_json::Value::String(title));
+                    }
+                }
+            }
+            Some((target, args))
+        }
+        "memory_forget" | "memory_delete" => Some(rewrite(args, "memory", "forget", &[])),
+        // The flat Docker tools carry exactly the arguments `browser_action`
+        // already reads; only the tool name differs from the Desktop contract.
+        "browser_open" | "browser_click" | "browser_type" | "browser_read" | "browser_extract"
+        | "browser_wait" | "browser_screenshot" | "browser_hover" | "browser_press"
+        | "browser_select" | "browser_check" | "browser_reload" | "browser_back"
+        | "browser_forward" | "browser_close" => {
+            let action = match name {
+                "browser_open" => "navigate",
+                "browser_click" => "click",
+                "browser_type" => "type",
+                "browser_read" => "dom",
+                "browser_extract" => "extract",
+                "browser_wait" => "wait_for",
+                "browser_screenshot" => "screenshot",
+                "browser_hover" => "hover",
+                "browser_press" => "press",
+                "browser_select" => "select",
+                "browser_check" => "check",
+                "browser_reload" => "reload",
+                "browser_back" => "back",
+                "browser_forward" => "forward",
+                _ => "close",
+            };
+            Some(rewrite(args, "browser", action, &[]))
+        }
+        _ => None,
+    }
+}
 
 /// MCP-backed Tools are dispatched through this hook rather than the static
 /// registry, because the live list depends on which servers are connected.
@@ -53,6 +358,9 @@ pub struct ToolRegistry {
     mcp_specs: Arc<Vec<crate::ToolSpec>>,
     /// The skill catalogue, so the engine can list it in the system prompt.
     skill_tool: Option<Arc<SkillTool>>,
+    /// `allowed-tools` of the skill active in each run. Shared with the skill
+    /// tool, so loading a skill sets the allowlist that dispatch enforces.
+    skill_activation: Option<Arc<SkillActivation>>,
     /// Held typed as well so the caches can be dropped when the user edits a
     /// profile; a `dyn Tool` cannot be downcast back.
     agent_tool: Option<Arc<AgentTool>>,
@@ -116,6 +424,7 @@ impl ToolRegistry {
             todos,
             mcp_specs: Arc::new(Vec::new()),
             skill_tool: None,
+            skill_activation: None,
             agent_tool: None,
             terminal_tool: Some(terminal),
             specs_cache: OnceLock::new(),
@@ -131,6 +440,11 @@ impl ToolRegistry {
 
     /// Kill the live PTY shells owned by a cancelled Run.
     pub async fn cancel_run(&self, run_id: &str) {
+        if let Ok(id) = uuid::Uuid::parse_str(run_id) {
+            // A cancelled run cannot load another skill; drop its allowlist so
+            // no stale grant survives the run.
+            self.clear_skill(id);
+        }
         if let Some(tool) = &self.terminal_tool {
             tool.cancel_run(run_id).await;
         }
@@ -222,6 +536,9 @@ impl ToolRegistry {
     /// become available.
     pub fn with_skills(mut self, source: Arc<dyn SkillSource>) -> Self {
         let tool = Arc::new(SkillTool::new(source.clone()));
+        // The skill tool sets the allowlist and the registry reads it on every
+        // dispatch; both must see the same state even if the registry is cloned.
+        self.skill_activation = Some(tool.activation());
         self.tools.insert(tool.id().to_string(), tool.clone());
         self.skill_tool = Some(tool);
         let resources = Arc::new(SkillResourceTool::new(source));
@@ -408,12 +725,109 @@ impl ToolRegistry {
         self.tools.get(id).cloned()
     }
 
+    /// Name of the skill whose `allowed-tools` is currently restricting this
+    /// run, if any.
+    pub fn active_skill(&self, run_id: uuid::Uuid) -> Option<String> {
+        self.skill_activation
+            .as_ref()
+            .and_then(|state| state.active_skill(run_id))
+    }
+
+    /// End the active skill's allowlist for `run_id`; subsequent dispatches go
+    /// back to the normal permission path.
+    pub fn clear_skill(&self, run_id: uuid::Uuid) {
+        if let Some(state) = &self.skill_activation {
+            state.clear(run_id);
+        }
+    }
+
+    /// Whether `name` may be dispatched while a skill is active.
+    ///
+    /// The two skill-lifecycle tools stay available even when a skill declares
+    /// no tools: they are how the model reads bundled references and switches
+    /// to another skill, not capabilities the procedure acts with. Every other
+    /// tool must be on the active skill's declared list. With no active skill,
+    /// this is unconditionally true — builtin tools keep their Allow default.
+    pub fn skill_allows(&self, run_id: uuid::Uuid, name: &str) -> bool {
+        match &self.skill_activation {
+            None => true,
+            Some(state) => {
+                if name == "skill" || name == "skill_resource" {
+                    return true;
+                }
+                state.allows(run_id, name)
+            }
+        }
+    }
+
     pub async fn dispatch(
         &self,
         ctx: ToolContext,
         name: &str,
-        args: serde_json::Value,
+        mut args: serde_json::Value,
     ) -> anyhow::Result<ToolResult> {
+        // Docker's `memory_forget` also accepts a short query instead of an id.
+        // Resolve it through the same memory tool (the dispatch handle is
+        // already here) so the alias honours the contract without a new
+        // backend surface. Native `memory/forget` still needs an explicit id.
+        if matches!(name, "memory_forget" | "memory_delete") {
+            let missing_id = args
+                .get("id")
+                .and_then(|value| value.as_str())
+                .is_none_or(|id| id.trim().is_empty());
+            if missing_id {
+                if let Some(query) = args
+                    .get("query")
+                    .and_then(|value| value.as_str())
+                    .filter(|query| !query.trim().is_empty())
+                {
+                    if let Some(memory) = self.tools.get("memory") {
+                        let recalled = memory
+                            .invoke(
+                                ctx.clone(),
+                                serde_json::json!({
+                                    "action": "recall",
+                                    "query": query,
+                                    "limit": 1,
+                                }),
+                            )
+                            .await?;
+                        if let Some(id) = recalled
+                            .content
+                            .get("memories")
+                            .and_then(|value| value.as_array())
+                            .and_then(|hits| hits.first())
+                            .and_then(|hit| hit.get("id"))
+                            .and_then(|value| value.as_str())
+                        {
+                            if let serde_json::Value::Object(object) = &mut args {
+                                object.insert(
+                                    "id".to_string(),
+                                    serde_json::Value::String(id.to_string()),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Docker callers may use the flat builtin names. Rewrite them before
+        // any gate so the alias hits exactly the same skill allowlist,
+        // permission rules and risk grading as a native Desktop call. The
+        // aliases are deliberately not advertised in `specs()`: Desktop's
+        // tool names stay canonical in the model's tool list.
+        let (name, args): (&str, serde_json::Value) = match docker_alias(name, args.clone()) {
+            Some((target, args)) => (target, args),
+            None => (name, args),
+        };
+        // Skill `allowed-tools` is a dispatch gate, not a prompt hint. It is
+        // checked here (rather than the engine's permission resolver) so it
+        // applies to every caller of the registry for this run without
+        // changing the builtin Allow defaults.
+        if !self.skill_allows(ctx.run_id, name) {
+            let skill = self.active_skill(ctx.run_id).unwrap_or_default();
+            anyhow::bail!("tool `{name}` is not allowed while skill `{skill}` is active");
+        }
         tracing::debug!(tool = %name, run = %ctx.run_id, "tool dispatch started");
         let outcome = self.dispatch_inner(ctx, name, args).await;
         match &outcome {
@@ -502,6 +916,13 @@ impl ToolRegistry {
     /// Wraps the tool lookup so callers (the Run Engine in particular) can ask
     /// for the right target without knowing whether the tool is a builtin,
     /// `browser`, or an `mcp__<conn>__<tool>` proxy.
+    ///
+    /// For MCP calls the *primary* target stays the connection id. Rules (and
+    /// their remembered digests) written against a server before tool-level
+    /// targets existed must keep covering every tool of that server. The fully
+    /// qualified name is exposed through [`Self::pattern_targets_for`] instead,
+    /// so a rule can also be scoped to one tool without losing that backward
+    /// compatibility.
     pub fn pattern_target_for(&self, name: &str, args: &serde_json::Value) -> Option<String> {
         if name == "browser" {
             // The browser tool's call surface is a single `action` plus
@@ -520,15 +941,53 @@ impl ToolRegistry {
             return Some(format!("{action} {url}"));
         }
         if let Some(rest) = name.strip_prefix("mcp__") {
-            // The connection id is the only stable per-server identifier the
-            // model can target, so use it instead of the inner tool name
-            // (which the model never has to spell).
+            // Keep the connection id as the primary target: rules (and
+            // remembered digests) written against a whole server still apply
+            // to every one of its tools. `pattern_targets_for` adds the
+            // qualified name and the string arguments for tool-level rules.
             let connection_id = rest.split("__").next().unwrap_or(rest);
             return Some(connection_id.to_string());
         }
         self.tools
             .get(name)
             .and_then(|tool| tool.pattern_target(args))
+    }
+
+    /// Additional targets of a multi-target call (batch edits, and MCP calls).
+    ///
+    /// An MCP call has no single "path" the way a builtin does, so it exposes
+    /// two distinct things a rule may want to match:
+    ///
+    /// - the fully qualified `mcp__<conn>__<tool>` name, which distinguishes
+    ///   one tool of a server from its siblings (the connection id remains the
+    ///   primary target from [`Self::pattern_target_for`], so a
+    ///   connection-level rule still covers all of them);
+    /// - the call's top-level string arguments, so a rule can be narrowed to a
+    ///   particular file path, query, URL, and so on — the same shape the
+    ///   builtin tools expose through [`crate::Tool::pattern_target`].
+    ///
+    /// Non-string and empty values are skipped: the pattern engine globs
+    /// strings, so a number or object cannot usefully be matched. Duplicate
+    /// values are dropped so one argument appearing twice cannot require two
+    /// copies of the same rule.
+    pub fn pattern_targets_for(&self, name: &str, args: &serde_json::Value) -> Vec<String> {
+        if name.starts_with("mcp__") {
+            let mut targets = vec![name.to_string()];
+            if let Some(object) = args.as_object() {
+                for value in object.values() {
+                    if let Some(text) = value.as_str().filter(|s| !s.is_empty()) {
+                        if !targets.iter().any(|existing| existing == text) {
+                            targets.push(text.to_string());
+                        }
+                    }
+                }
+            }
+            return targets;
+        }
+        self.tools
+            .get(name)
+            .map(|tool| tool.pattern_targets(args))
+            .unwrap_or_default()
     }
 }
 
@@ -834,5 +1293,183 @@ mod tests {
             registry.specs_for_mode("agent").len(),
             registry.specs().len()
         );
+    }
+
+    #[test]
+    fn docker_builtins_have_exactly_one_desktop_disposition() {
+        let mut seen = std::collections::HashSet::new();
+        for name in DOCKER_BUILTIN_TOOLS {
+            assert!(seen.insert(*name), "duplicate Docker builtin {name}");
+            let covered = DOCKER_TOOL_ALIASES.iter().any(|(from, _)| from == name)
+                || DOCKER_TOOL_NATIVE.contains(name)
+                || DOCKER_TOOL_GAPS.iter().any(|(from, _)| from == name);
+            assert!(covered, "Docker tool {name} has no Desktop disposition");
+        }
+        for (from, to) in DOCKER_TOOL_ALIASES {
+            assert!(
+                DOCKER_BUILTIN_TOOLS.contains(from),
+                "alias source {from} is not a Docker builtin"
+            );
+            assert!(!to.is_empty(), "alias {from} has an empty target");
+            assert!(
+                DOCKER_TOOL_GAPS.iter().all(|(name, _)| name != from),
+                "{from} is both aliased and listed as a gap"
+            );
+        }
+        for (name, reason) in DOCKER_TOOL_GAPS {
+            assert!(
+                DOCKER_BUILTIN_TOOLS.contains(name),
+                "gap {name} is not a Docker builtin"
+            );
+            assert!(!reason.trim().is_empty(), "gap {name} needs a reason");
+            assert!(
+                DOCKER_TOOL_ALIASES.iter().all(|(from, _)| from != name)
+                    && !DOCKER_TOOL_NATIVE.contains(name),
+                "{name} is both covered and listed as a gap"
+            );
+        }
+        for name in DOCKER_TOOL_NATIVE {
+            assert!(
+                DOCKER_BUILTIN_TOOLS.contains(name),
+                "native name {name} is not a Docker builtin"
+            );
+        }
+    }
+
+    struct StubMemory;
+
+    #[async_trait::async_trait]
+    impl crate::MemoryDispatch for StubMemory {
+        async fn recall(&self, query: &str, limit: usize) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({
+                "action": "recall",
+                "query": query,
+                "limit": limit,
+                "memories": [{ "id": "m-1" }],
+            }))
+        }
+        async fn remember(
+            &self,
+            title: &str,
+            content: &str,
+            scope: &str,
+        ) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({ "title": title, "content": content, "scope": scope }))
+        }
+        async fn forget(&self, id: &str) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({ "id": id }))
+        }
+        async fn search_knowledge(
+            &self,
+            query: &str,
+            limit: usize,
+        ) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({ "query": query, "limit": limit }))
+        }
+    }
+
+    struct StubKnowledge;
+
+    #[async_trait::async_trait]
+    impl crate::KnowledgeDispatch for StubKnowledge {
+        async fn ingest(&self, _filename: &str, _text: &str) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({ "saved": true }))
+        }
+        async fn delete(&self, _doc_id: &str) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({ "deleted": true }))
+        }
+        async fn search(&self, _query: &str, _limit: usize) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({ "hits": [] }))
+        }
+    }
+
+    #[test]
+    fn docker_alias_targets_are_registered_desktop_tools() {
+        let registry = ToolRegistry::new(EgressPolicy::default())
+            .with_skills(Arc::new(OneSkill))
+            .with_memory(Arc::new(StubMemory))
+            .with_knowledge(Arc::new(StubKnowledge));
+        for (from, to) in DOCKER_TOOL_ALIASES {
+            // `browser` is a dynamic tool: its host is attached with
+            // `with_browser`, so it is not a key of the static `tools` map.
+            assert!(
+                *to == "browser" || registry.get(to).is_some(),
+                "alias {from} targets unregistered tool {to}"
+            );
+        }
+    }
+
+    #[test]
+    fn docker_aliases_rewrite_arguments_without_silent_loss() {
+        let (tool, args) = docker_alias(
+            "edit_file",
+            serde_json::json!({ "path": "a.txt", "old": "x", "new": "y" }),
+        )
+        .expect("edit alias");
+        assert_eq!(tool, "edit");
+        assert_eq!(args["action"], serde_json::json!("replace"));
+        assert_eq!(args["old_string"], serde_json::json!("x"));
+        assert_eq!(args["new_string"], serde_json::json!("y"));
+
+        let (tool, args) = docker_alias("search_files", serde_json::json!({ "query": "a.b" }))
+            .expect("search alias");
+        assert_eq!(tool, "files");
+        // Docker's plain substring becomes an escaped regex, not a wildcard.
+        assert_eq!(
+            args["pattern"].as_str(),
+            Some(regex::escape("a.b").as_str())
+        );
+        assert_eq!(args["path"], serde_json::json!(""));
+
+        assert!(docker_alias("create_artifact", serde_json::json!({})).is_none());
+
+        let (tool, args) = docker_alias(
+            "browser_open",
+            serde_json::json!({ "url": "https://example.com" }),
+        )
+        .expect("browser alias");
+        assert_eq!(tool, "browser");
+        assert_eq!(args["action"], serde_json::json!("navigate"));
+        assert_eq!(args["url"], serde_json::json!("https://example.com"));
+
+        let (tool, args) = docker_alias(
+            "memory_remember",
+            serde_json::json!({ "content": "日本語で答える\n詳細" }),
+        )
+        .expect("remember alias");
+        assert_eq!(tool, "memory");
+        assert_eq!(args["title"], serde_json::json!("日本語で答える"));
+    }
+
+    #[tokio::test]
+    async fn docker_alias_dispatch_reaches_the_native_tool() {
+        let registry = ToolRegistry::new(EgressPolicy::default()).with_memory(Arc::new(StubMemory));
+        let result = registry
+            .dispatch(
+                ctx(),
+                "memory_recall",
+                serde_json::json!({ "query": "pref", "limit": 3 }),
+            )
+            .await
+            .expect("dispatch");
+        assert!(result.ok, "alias dispatch failed: {:?}", result.error);
+        assert_eq!(result.content["action"], serde_json::json!("recall"));
+        assert_eq!(result.content["query"], serde_json::json!("pref"));
+        assert_eq!(result.content["limit"], serde_json::json!(3));
+    }
+
+    #[tokio::test]
+    async fn docker_memory_forget_resolves_a_query_to_an_id() {
+        let registry = ToolRegistry::new(EgressPolicy::default()).with_memory(Arc::new(StubMemory));
+        let result = registry
+            .dispatch(
+                ctx(),
+                "memory_forget",
+                serde_json::json!({ "query": "日本語で答える" }),
+            )
+            .await
+            .expect("dispatch");
+        assert!(result.ok, "alias dispatch failed: {:?}", result.error);
+        assert_eq!(result.content["id"], serde_json::json!("m-1"));
     }
 }

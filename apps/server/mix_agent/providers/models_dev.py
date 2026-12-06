@@ -18,7 +18,6 @@ import time
 from pathlib import Path
 
 import httpx
-
 from mix_agent import config
 
 TTL_SECONDS = 600

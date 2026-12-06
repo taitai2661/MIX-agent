@@ -1,7 +1,6 @@
 """Alembic migration for the knowledge store."""
 
 from alembic import op
-
 from mix_agent.db.models import Knowledge
 
 revision = "0011"

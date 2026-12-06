@@ -1,4 +1,5 @@
 import { api, type Row } from "@/app/api";
+import { t } from "@/app/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { CircleHelp } from "lucide-react";
 import { type ReactNode } from "react";
@@ -49,7 +50,7 @@ export function Title({
   return (
     <div className="page-title">
       <div>
-        <p className="eyebrow">YOUR WORKSPACE</p>
+        <p className="eyebrow">{t("ワークスペース")}</p>
         <h1>{title}</h1>
         <p>{sub}</p>
       </div>

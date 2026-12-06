@@ -77,11 +77,9 @@ impl Tool for WebFetchPdfTool {
     fn description(&self) -> &str {
         "Extract text from a public PDF URL as untrusted evidence to synthesize into a user-facing answer."
     }
-    /// A model-chosen URL can exfiltrate prompt content, so this stays gated
-    /// like `web_fetch` — unlike Docker, where fetches default to allow.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        true
-    }
+    // A model-chosen URL can exfiltrate prompt content; egress is still
+    // confined by `EgressPolicy`, while the default tool permission is `Allow`
+    // like `web_fetch`.
     fn pattern_target(&self, args: &serde_json::Value) -> Option<String> {
         crate::args::pattern_arg(args, "url")
     }
@@ -235,9 +233,12 @@ mod tests {
     }
 
     #[test]
-    fn fetching_is_gated() {
+    fn fetching_uses_the_permissive_default() {
         let tool = WebFetchPdfTool::default();
-        assert!(tool.is_sensitive(&serde_json::json!({"url": "https://example.com/a.pdf"})));
+        assert_eq!(
+            tool.decision_for(&serde_json::json!({"url": "https://example.com/a.pdf"})),
+            crate::permission::PermissionDecision::Allow
+        );
     }
 
     #[tokio::test]

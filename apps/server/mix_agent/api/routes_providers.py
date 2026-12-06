@@ -10,8 +10,6 @@ import logging
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-
 from mix_agent.api.common import audit, context, own, public
 from mix_agent.api.provider_sync import sync_provider_models
 from mix_agent.api.schemas import ProviderInput, ProviderView
@@ -20,6 +18,7 @@ from mix_agent.db.models import Agent, Conversation, Model, Provider, Secret, Se
 from mix_agent.providers import chatgpt
 from mix_agent.providers.adapters import DEFAULT_URLS, Adapter
 from mix_agent.providers.catalog import CUSTOM_KINDS, KIND_VALUES, catalog, get_preset
+from sqlalchemy import select
 
 router = APIRouter(prefix="/api/v1")
 logger = logging.getLogger(__name__)
@@ -304,7 +303,9 @@ async def provider_action(key: str, action: str, ctx=Depends(context)):
     if action != "sync-models":
         raise HTTPException(404)
     result = await sync_provider_models(db, s.owner_id, row)
-    if result["status"] != "ok":
-        raise HTTPException(502, "モデル一覧を取得できません。既存設定は保持されています。")
+    # Keep the retry metadata even on failure: the scheduler uses it to retry
+    # automatically instead of asking the user to press the button again.
     db.commit()
+    if result["status"] != "ok":
+        raise HTTPException(502, "モデル一覧を取得できません。自動再試行します。既存設定は保持されています。")
     return {"ok": True, **result}

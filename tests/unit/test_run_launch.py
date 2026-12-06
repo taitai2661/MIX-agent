@@ -23,7 +23,6 @@ import asyncio
 import threading
 
 import pytest
-
 from mix_agent.runs import engine
 from mix_agent.runs.engine_support import _next_launch_epoch
 

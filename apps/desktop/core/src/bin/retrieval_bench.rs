@@ -1,4 +1,4 @@
-//! Retrieval-quality bench for `desktop/docs/memory-spec.md` §5 (Desktop edition).
+//! Retrieval-quality bench for `docs/memory-spec.md` §5 (Desktop edition).
 //!
 //! This is the Rust counterpart of the Docker edition's
 //! `experiments/run_retrieval_bench.py`. The two share the *metric
@@ -1178,7 +1178,7 @@ async fn build_report(args: &Args) -> anyhow::Result<Report> {
     let threshold_result = check_thresholds(args, &metrics);
     Ok(Report {
         tool: "core/src/bin/retrieval_bench.rs",
-        spec: "desktop/docs/memory-spec.md §5",
+        spec: "docs/memory-spec.md §5",
         generated_at: started.to_rfc3339(),
         environment: Environment {
             os: std::env::consts::OS,

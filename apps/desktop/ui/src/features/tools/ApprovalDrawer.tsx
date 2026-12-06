@@ -1,6 +1,7 @@
 import { useEffect, useRef, type Ref } from "react";
 import { ShieldAlert } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { isInOverlayPortal } from "@/lib/portal";
 import { useUi } from "@/lib/ui";
 import { usePendingApprovals } from "@/lib/queries";
 import { PanelHeader } from "@/components/layout";
@@ -20,13 +21,43 @@ export function ApprovalDrawer() {
   const setOpen = useUi((s) => s.setApprovalsOpen);
   const pending = usePendingApprovals();
   const asideRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const count = pending.data?.length ?? 0;
+
+  // Move focus into the drawer on open and hand it back on close. Without this
+  // a keyboard user stays on the title-bar indicator and has to Tab through
+  // the whole shell to reach the approval buttons; closing then drops focus
+  // onto <body>.
+  useEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    openerRef.current = active instanceof HTMLElement ? active : null;
+    const focusTarget =
+      asideRef.current?.querySelector<HTMLElement>("button") ??
+      asideRef.current;
+    focusTarget?.focus();
+    return () => {
+      const opener = openerRef.current;
+      if (opener?.isConnected && typeof opener.focus === "function") {
+        opener.focus();
+      }
+      openerRef.current = null;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       const aside = asideRef.current;
-      if (aside && !aside.contains(event.target as Node)) setOpen(false);
+      // Menus/dialogs portal to <body>; their clicks are still actions on this
+      // drawer, so they must not unmount it before onSelect runs.
+      if (
+        aside &&
+        !aside.contains(event.target as Node) &&
+        !isInOverlayPortal(event.target)
+      ) {
+        setOpen(false);
+      }
     };
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);

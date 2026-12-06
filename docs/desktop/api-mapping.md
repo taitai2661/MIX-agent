@@ -309,7 +309,7 @@ Desktop 版に意図的に対応が無いもの。`docs/openapi.json` に存在�
 | `/conversations/{key}/restore` | 会話は物理削除のため復元は未実装 |
 | `/mcp/registry/*`, `/mcp/oauth/client-metadata.json` | MCP パッケージレジストリの参照・導入は未実装（接続設定の編集のみ） |
 | `/mcp/connections/{key}/{reinstall,uninstall,update}` | MCP パッケージのライフサイクル操作は未実装 |
-| `/runs/{key}/browser-manual`, `/browser-pause`, `/browser-return` | Run を停止する pause / return は未実装。設定画面のライブ画面から `click_at` / `type_active` / `press` は実行できる |
+| `/runs/{key}/browser-manual`, `/browser-pause`, `/browser-return` | Run を止めてユーザー操作に譲る pause / return は未実装。合同の contract JSON（Desktop 外）と Run エンジンの停止制御を同時に変更する必要があり今回の範囲外。手動操作は `click_at` / `type_active` / `press` のみ |
 | `/settings/statistics`, `/settings/usage` | 未実装 |
 | `/skills/import/archive`, `/skills/import/directory` | Desktop の `import_skill` が zip / directory を取り込む（経路が異なる） |
 | `/artifacts/*`, `/runs/{key}/browser-frames*` | Artifact / Browser frame の配信は未実装（Browser のフレームは Desktop 側で直接取得） |

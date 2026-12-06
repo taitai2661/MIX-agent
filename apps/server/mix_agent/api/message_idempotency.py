@@ -1,9 +1,8 @@
 """Idempotency-key lookup shared by the message send/edit endpoints."""
 
 from fastapi import HTTPException
-from sqlalchemy import select
-
 from mix_agent.db.models import Run
+from sqlalchemy import select
 
 
 def find_existing_run(db, request_key, owner_id, conversation_id, request_hash):

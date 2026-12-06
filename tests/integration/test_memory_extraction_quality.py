@@ -15,8 +15,6 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from sqlalchemy import func, select
-
 from mix_agent.db.models import (
     Conversation,
     Memory,
@@ -29,6 +27,7 @@ from mix_agent.db.models import (
 from mix_agent.db.session import SessionLocal
 from mix_agent.memory import jobs, service
 from mix_agent.runs import engine as runs_engine
+from sqlalchemy import func, select
 
 # Same shape as scripts/check-memory-parity.py's §6 reader: parent of `tests/`
 # is the edition root both on the host (docker/MIX-agent) and in the test

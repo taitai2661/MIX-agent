@@ -13,12 +13,10 @@ import re
 from sqlalchemy import select
 
 from mix_agent.db.models import Memory, MemoryRevision, now
-from mix_agent.memory.types import LIFECYCLE_CANDIDATE, LIFECYCLE_ESTABLISHED
 from mix_agent.memory.common import (
-    AUTOMATIC_SETTING_KEYS,
     AUTO_OVERRIDES_IGNORED,
+    AUTOMATIC_SETTING_KEYS,
     CANDIDATE_LIMIT,
-    DEFAULTS,
     DECAY_FLOOR,
     DECAY_HALF_LIFE_DAYS,
     DECAY_MIN_DAYS,
@@ -26,6 +24,7 @@ from mix_agent.memory.common import (
     DEFAULT_LIFECYCLE,
     DEFAULT_SALIENCE,
     DEFAULT_STRENGTH,
+    DEFAULTS,
     ITEM_CHAR_LIMIT,
     LEXICAL_WEIGHT_WITH_VECTOR,
     LEXICAL_WEIGHT_WITHOUT_VECTOR,
@@ -37,13 +36,13 @@ from mix_agent.memory.common import (
     LINK_NEIGHBOR_TOP_K,
     LINK_SUGGEST_LIMIT,
     MIN_SCORE,
-    RECENCY_WEIGHT_WITHOUT_VECTOR,
     RECENCY_WEIGHT_WITH_VECTOR,
+    RECENCY_WEIGHT_WITHOUT_VECTOR,
     RESULT_LIMIT_DEFAULT,
     RESULT_LIMIT_MAX,
     ROLE_FACT,
-    SCOPE_MISMATCH_FACTOR,
     SCOPE_MATCH_FACTOR,
+    SCOPE_MISMATCH_FACTOR,
     SCOPE_USER,
     SENSITIVE,
     SOURCE_AGENT,
@@ -83,6 +82,7 @@ from mix_agent.memory.links import (
     sync_links,
 )
 from mix_agent.memory.recall import list_traces, rank, search
+from mix_agent.memory.types import LIFECYCLE_CANDIDATE, LIFECYCLE_ESTABLISHED
 
 __all__ = [
     "AUTOMATIC_SETTING_KEYS",

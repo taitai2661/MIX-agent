@@ -134,8 +134,14 @@ fn run_doctor(json: bool) -> i32 {
     let writable = check_writable(&data_dir);
     let db_exists = db_path.is_file();
     let db_size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
-    let (schema_version, quick_check, db_error) = inspect_database(&db_path);
+    let (schema_version, quick_check, db_error, encrypted) = inspect_database(&db_path);
+    let encryption_label = match encrypted {
+        Some(true) => "encrypted",
+        Some(false) => "plaintext",
+        None => "unknown",
+    };
     let secrets = inspect_secrets(&data_dir);
+    let sandbox = inspect_sandbox();
 
     let ok = writable && db_error.is_none() && (!db_exists || quick_check.as_deref() == Some("ok"));
 
@@ -153,9 +159,11 @@ fn run_doctor(json: bool) -> i32 {
                     "bytes": db_size,
                     "schema_version": schema_version,
                     "quick_check": quick_check,
+                    "encrypted": encrypted,
                     "error": db_error,
                 },
                 "secrets": secrets,
+                "sandbox": sandbox,
                 "ok": ok,
             })
         );
@@ -168,14 +176,20 @@ fn run_doctor(json: bool) -> i32 {
         );
         println!("log dir  : {}", log_dir.display());
         match &db_error {
-            Some(err) => println!("database : {} (error: {err})", db_path.display()),
+            Some(err) => println!(
+                "database : {} (error: {err}, encryption: {encryption_label})",
+                db_path.display()
+            ),
             None if db_exists => println!(
-                "database : {} ({db_size} bytes, schema v{}, quick_check: {})",
+                "database : {} ({db_size} bytes, schema v{}, quick_check: {}, encryption: {encryption_label})",
                 db_path.display(),
                 schema_version.unwrap_or(0),
                 quick_check.as_deref().unwrap_or("not run")
             ),
-            None => println!("database : {} (not created yet)", db_path.display()),
+            None => println!(
+                "database : {} (not created yet, encryption: {encryption_label})",
+                db_path.display()
+            ),
         }
         println!(
             "secrets  : backend={} reachable={} db_key={}",
@@ -187,6 +201,22 @@ fn run_doctor(json: bool) -> i32 {
                 None => "unknown",
             }
         );
+        println!(
+            "sandbox  : enabled_by_default={} os_available={} escape_hatch={}{}",
+            sandbox.enabled_by_default,
+            sandbox.os_available,
+            sandbox.escape_hatch,
+            match sandbox.unavailable_reason {
+                Some(reason) => format!(" (unavailable: {reason})"),
+                None => String::new(),
+            }
+        );
+        if sandbox.escape_hatch {
+            println!(
+                "           WARNING: MIXD_UNSANDBOXED_TERMINAL is set; \
+                 terminal shells will start WITHOUT OS sandboxing."
+            );
+        }
         println!(
             "\n{}",
             if ok {
@@ -220,16 +250,26 @@ fn check_writable(dir: &Path) -> bool {
 
 /// Read-only database inspection. Doctor must never migrate or repair a
 /// database it is diagnosing.
-fn inspect_database(path: &Path) -> (Option<i64>, Option<String>, Option<String>) {
+fn inspect_database(path: &Path) -> (Option<i64>, Option<String>, Option<String>, Option<bool>) {
+    // Header-only: tri-state, so a corrupt file is reported as unknown rather
+    // than being mistaken for an encrypted database.
+    let encrypted = mixd_storage::db::is_encrypted_db(path);
     if !path.is_file() {
-        return (None, None, None);
+        return (None, None, None, encrypted);
     }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
         Ok(runtime) => runtime,
-        Err(err) => return (None, None, Some(format!("could not start runtime: {err}"))),
+        Err(err) => {
+            return (
+                None,
+                None,
+                Some(format!("could not start runtime: {err}")),
+                encrypted,
+            )
+        }
     };
     runtime.block_on(async {
         let options = SqliteConnectOptions::new().filename(path).read_only(true);
@@ -239,7 +279,7 @@ fn inspect_database(path: &Path) -> (Option<i64>, Option<String>, Option<String>
             .await
         {
             Ok(pool) => pool,
-            Err(err) => return (None, None, Some(err.to_string())),
+            Err(err) => return (None, None, Some(err.to_string()), encrypted),
         };
         let version = sqlx::query_scalar::<_, i64>("PRAGMA user_version")
             .fetch_one(&pool)
@@ -253,7 +293,7 @@ fn inspect_database(path: &Path) -> (Option<i64>, Option<String>, Option<String>
             Ok(rows) => (None, Some(rows.join("; "))),
             Err(err) => (None, Some(err.to_string())),
         };
-        (version, check, error)
+        (version, check, error, encrypted)
     })
 }
 
@@ -262,6 +302,31 @@ struct SecretsReport {
     backend: &'static str,
     reachable: bool,
     db_key_present: Option<bool>,
+}
+
+/// Sandbox posture for the terminal tool. `--doctor` reports it because the
+/// escape hatch is easy to leave set in a shell profile and otherwise only
+/// shows up in the settings pane.
+#[derive(serde::Serialize)]
+struct SandboxReport {
+    /// Whether a fresh shell would start under the OS sandbox: off on every
+    /// platform until the user opts in from Settings, and off with the escape
+    /// hatch. Sourced from the same helper as `TerminalTool::default()`.
+    enabled_by_default: bool,
+    /// Whether the platform sandbox mechanism exists on this machine.
+    os_available: bool,
+    /// `MIXD_UNSANDBOXED_TERMINAL` is set to a truthy value.
+    escape_hatch: bool,
+    unavailable_reason: Option<&'static str>,
+}
+
+fn inspect_sandbox() -> SandboxReport {
+    SandboxReport {
+        enabled_by_default: mixd_tools::terminal::sandbox_default_enabled(),
+        os_available: mixd_tools::terminal::os_sandbox_available(),
+        escape_hatch: mixd_tools::terminal::sandbox_escape_hatch_enabled(),
+        unavailable_reason: mixd_tools::terminal::os_sandbox_unavailable_reason(),
+    }
 }
 
 fn inspect_secrets(data_dir: &Path) -> SecretsReport {

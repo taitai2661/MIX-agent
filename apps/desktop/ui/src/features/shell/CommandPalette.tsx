@@ -43,7 +43,12 @@ import {
   type Surface,
   type View,
 } from "@/lib/ui";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ListRow, Kbd } from "@/components/layout";
 import { ListboxSkeleton } from "@/components/common";
 import { EmptyState } from "@/components/shared";
@@ -88,8 +93,8 @@ function fuzzyMatch(haystack: string, needle: string): boolean {
 
 // `chat` is deliberately absent: the palette already has a "チャット"
 // workspace row, so listing it as a view too produced two identical rows that
-// did different things. "エージェント" is reserved for the run mode / workspace;
-// the management page is a profile list.
+// did different things. The bare "エージェント" label is the workspace;
+// the management page is "エージェント設定" (a profile list).
 const VIEW_LABELS: Partial<Record<View, string>> = {
   agents: "エージェント設定",
   projects: "プロジェクト",
@@ -231,7 +236,7 @@ export function CommandPalette() {
       ["chat", "desktop-agent"] as Surface[]
     ).map((id) => ({
       id: `surface:${id}`,
-      label: id === "chat" ? t("チャット") : t("コーディング"),
+      label: id === "chat" ? t("チャット") : t("エージェント"),
       hint: t("ワークスペースを切り替え"),
       icon: id === "chat" ? <MessageSquare size={15} /> : <Bot size={15} />,
       kind: "surface",
@@ -438,12 +443,10 @@ export function CommandPalette() {
       if (item) activate(item);
     } else if (e.key === "Escape") {
       setOpen(false);
-    } else if (e.key === "Tab") {
-      // A modal combobox with nowhere else to go. Radix's focus trap keeps Tab
-      // inside the dialog, so swallowing it here is redundant, but a combobox
-      // that moved focus on Tab would still be wrong.
-      e.preventDefault();
     }
+    // Tab is deliberately not swallowed: Radix traps it inside the dialog, so
+    // keyboard users can reach the close button instead of being locked in the
+    // query field with no visible way out.
   };
 
   const activeId = `palette-option-${selected}`;
@@ -458,6 +461,9 @@ export function CommandPalette() {
         className="top-[12vh] flex max-h-[60vh] w-full max-w-xl -translate-y-0 flex-col overflow-hidden p-0"
       >
         <DialogTitle className="sr-only">{t("コマンドパレット")}</DialogTitle>
+        <DialogDescription className="sr-only">
+          {t("コマンドやスレッドを検索します。")}
+        </DialogDescription>
         <div className="flex shrink-0 items-center gap-2.5 border-b border-line bg-inset px-3.5">
           <Search
             size={15}

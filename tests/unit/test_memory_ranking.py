@@ -12,9 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-
-from mix_agent.memory import embeddings
-from mix_agent.memory import service
+from mix_agent.memory import embeddings, service
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "memory_recall_cases.json"
 CASES = json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]

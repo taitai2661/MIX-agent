@@ -19,12 +19,19 @@
 15. Windows実機で`SHA256SUMS`と`-Windows-x64-Setup.exe`／`-Windows-x64.msi`のチェックサムを照合する。
 16. Linux x64 実機で AppImage と deb を導入し、初回起動、OS Keychain（Secret Service）、WebKitGTKでの子WebView表示、ターミナル、デスクトップエントリ、アンインストールを確認する。AppImageではアプリ内更新、debではGitHub Releasesからの手動更新を確認する。
 17. Linux実機で`SHA256SUMS`と`-Linux-x64.AppImage`／`-Linux-x64.deb`のチェックサムを照合する。
+18. GitHub Releaseから`SHA256SUMS`をダウンロードし、keyless な GitHub Artifact Attestation で真正性を検証する。ダウンロードしたファイルと同じディレクトリで次を実行し、検証が成功し、証明書が `taitai2661/MIX-agent` の `desktop-release` ワークフローに紐づいていることを確認する（`gh` の認証が必要）。
+
+    ````sh
+    gh attestation verify SHA256SUMS --repo taitai2661/MIX-agent
+    ````
 
 公開前にチェックする点:
 
 - `LICENSE`、`NOTICE` とアイコンのライセンス情報が残っている。
 - API key、パスワード、個人データ、開発機の生成物が含まれていない。`scripts/check-secrets.py` と `repo-hygiene` ジョブが成功している。
 - `dependency-audit` が成功し、Python 依存の CycloneDX SBOM（`sbom-python` artifact）が生成されている。`dependency-audit-rust` も成功し、`Cargo.lock` に既知の脆弱性がない。
+- `dependency-audit-js` が成功し、3つの pnpm lockfile（ルート / `apps/web` / `apps/desktop`）の本番依存に HIGH 以上の既知の脆弱性がないこと。CodeQL（`javascript-typescript` / `python` / `rust`）に未対応のアラートがないこと。
+- GitHub Releaseに `sbom-python.json`、`sbom-rust.json`、`sbom-js-web.json`、`sbom-js-desktop.json` が添付されていること。
 - 設定ファイル・README・Releaseノートに非公開の作業用リポジトリへの参照が含まれていない。
 - ZimaOSの既存手動導入からストア導入へのデータ引き継ぎは自動ではない。ガイドのバックアップ・復元説明を維持する。
 - `apps/MIX-agent/docker-compose.yml`の`x-casaos.version`がReleaseタグと一致している。v2/v1ストアは`scripts/stage-store-source.sh`で同じファイルから生成する。
@@ -33,6 +40,7 @@
 - `desktop-release`の`Verify tag matches app version`が成功し、タグと各manifestのバージョンが一致している。
 - `Release notes are present and publishable`（`scripts/check-release-notes.mjs`）が成功している。`docs/release-notes-vX.Y.Z.md` が無い、または「未公開ドラフト」と書かれたままのタグは公開できません。
 - `desktop-rust (windows-latest)`と`desktop-package-windows`が成功し、NSIS/MSIのビルドが通っている。WindowsのPTYテストの一部は既知のConPTY制約として`#[cfg_attr(windows, ignore)]`でスキップされるため、Windows実機で手動確認する。
+- Codex 使用枠（非公式連携）を利用する場合、`python3 scripts/check-chatgpt-parity.py` と `python3 scripts/sync-chatgpt-contract.py --check` が成功すること。`packages/tool_contracts/chatgpt.json` の `CODEX_CLIENT_VERSION` が唯一の管理元で、両版の定数は `python3 scripts/sync-chatgpt-contract.py` から生成される。Codex CLI 側のカタログ仕様が変わった場合は contract の値だけを更新して両版へ反映する（3ファイル同時編集は不要）。更新漏れするとモデル一覧が空になる。
 - ブラウザはTauriのネイティブ子WebViewを使用する。`apps/desktop/browser/src/chromium-manifest.json`、`pnpm chromium:pin`、`desktop-release` の `verify-chromium-pin` は廃止済みで、リリース前に確認する固定ピンやダウンロード手順は存在しない（存在しないステップをチェックしないこと）。
 - 各プラットフォームでOS標準のWebViewランタイムが利用可能であることを確認する（WindowsはWebView2、macOSはWKWebView、LinuxはWebKitGTK）。Chromiumの初回インストールやシステムChromeへのフォールバック手順は不要。
 

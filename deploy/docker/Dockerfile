@@ -1,4 +1,4 @@
-FROM node:22.16.0-bookworm-slim@sha256:048ed02c5fd52e86fda6fbd2f6a76cf0d4492fd6c6fee9e2c463ed5108da0e34 AS web
+FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
 WORKDIR /web
 RUN corepack enable && corepack prepare pnpm@10.11.0 --activate
 COPY apps/web/package.json apps/web/pnpm-lock.yaml ./
@@ -49,7 +49,7 @@ COPY experiments/ /workspace/experiments/
 # `tests/unit/test_repo_config.py` guards the repository's own tooling config.
 # It runs inside this image, so the files it reads travel with the tests
 # instead of being silently absent under /workspace.
-COPY pytest.ini ruff.toml compose.yaml /workspace/
+COPY pytest.ini ruff.toml compose.yaml thresholds.yaml /workspace/
 COPY apps/server/pyproject.toml /workspace/apps/server/pyproject.toml
 COPY .github/workflows/ci.yml /workspace/.github/workflows/ci.yml
 # tests/unit/test_gate_scripts.py imports scripts/check-async-db.py through

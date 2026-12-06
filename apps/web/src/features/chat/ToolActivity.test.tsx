@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ToolActivity } from "./ToolActivity";
+
+beforeEach(() => setLanguage("ja"));
 
 describe("ToolActivity", () => {
   it("shows the live search phrase without source links", () => {

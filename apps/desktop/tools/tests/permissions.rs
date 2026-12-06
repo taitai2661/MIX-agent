@@ -17,6 +17,7 @@ fn ctx() -> PermissionContext<'static> {
     PermissionContext {
         workspace_id: None,
         pattern_target: None,
+        pattern_targets: Vec::new(),
     }
 }
 
@@ -68,6 +69,106 @@ async fn seed_call(executor: &ToolExecutor, tool_call_id: &str) -> Uuid {
         .await
         .expect("seed tool call");
     run_id
+}
+
+/// Seed a run with an explicit start time and wall-clock budget so the
+/// approval clamp can be exercised without waiting real minutes.
+async fn seed_call_with_budget(
+    executor: &ToolExecutor,
+    tool_call_id: &str,
+    started_at: chrono::DateTime<chrono::Utc>,
+    wall_clock_minutes: u64,
+) -> Uuid {
+    let pool = executor.storage.pool();
+    let conversation_id = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO conversations (id, owner_id, data) VALUES (?1, ?2, '{}')")
+        .bind(&conversation_id)
+        .bind(mixd_storage::records::SINGLE_USER_ID)
+        .execute(pool)
+        .await
+        .expect("seed conversation");
+    let run_id = Uuid::new_v4();
+    let data = serde_json::json!({
+        "startedAt": started_at.to_rfc3339(),
+        "budget": { "wallClockMinutes": wall_clock_minutes },
+    });
+    sqlx::query(
+        "INSERT INTO runs (id, owner_id, data, conversation_id, status, request_key) \
+         VALUES (?1, ?2, ?3, ?4, 'running', ?5)",
+    )
+    .bind(run_id.to_string())
+    .bind(mixd_storage::records::SINGLE_USER_ID)
+    .bind(data.to_string())
+    .bind(&conversation_id)
+    .bind(tool_call_id)
+    .execute(pool)
+    .await
+    .expect("seed run");
+    executor
+        .record_tool_call(
+            run_id,
+            tool_call_id,
+            TOOL,
+            serde_json::json!({}),
+            "awaiting_approval",
+            None,
+            None,
+        )
+        .await
+        .expect("seed tool call");
+    run_id
+}
+
+#[tokio::test]
+async fn approval_wait_is_clamped_to_the_remaining_run_budget() {
+    let (executor, _dir) = executor().await;
+    // 88 of 90 minutes are gone; a 24 h TTL must shrink to the two minutes the
+    // Run actually has left.
+    let started = chrono::Utc::now() - chrono::Duration::minutes(88);
+    let run_id = seed_call_with_budget(&executor, "call-clamped", started, 90).await;
+    executor.set_approval_ttl_secs(24 * 60 * 60);
+    let (_rx, deadline) = executor
+        .request_approval(
+            run_id,
+            "call-clamped",
+            TOOL,
+            serde_json::json!({}),
+            None,
+            None,
+        )
+        .await
+        .expect("prompt");
+    let remaining = (deadline - chrono::Utc::now()).num_seconds();
+    assert!(
+        (1..=121).contains(&remaining),
+        "approval deadline must follow the run budget, got {remaining}s"
+    );
+}
+
+#[tokio::test]
+async fn an_exhausted_run_budget_auto_denies_the_prompt() {
+    let (executor, _dir) = executor().await;
+    let started = chrono::Utc::now() - chrono::Duration::minutes(95);
+    let run_id = seed_call_with_budget(&executor, "call-over-budget", started, 90).await;
+    let (rx, deadline) = executor
+        .request_approval(
+            run_id,
+            "call-over-budget",
+            TOOL,
+            serde_json::json!({}),
+            None,
+            None,
+        )
+        .await
+        .expect("prompt must still resolve rather than error");
+    assert!(deadline <= chrono::Utc::now() + chrono::Duration::seconds(1));
+    assert_eq!(
+        rx.await.expect("outcome delivered"),
+        ApprovalOutcome::Deny,
+        "the engine's auto-deny path must receive a Deny when the budget is gone"
+    );
+    assert!(executor.list_pending().await.is_empty());
+    assert_eq!(executor.open_waiters().await, 0);
 }
 
 #[tokio::test]
@@ -248,6 +349,7 @@ async fn always_allow_is_scoped_to_the_prompted_call() {
     let same_call = PermissionContext {
         workspace_id: Some(workspace),
         pattern_target: Some("ls -la"),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -260,6 +362,7 @@ async fn always_allow_is_scoped_to_the_prompted_call() {
     let other_command = PermissionContext {
         workspace_id: Some(workspace),
         pattern_target: Some("rm -rf /"),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -272,6 +375,7 @@ async fn always_allow_is_scoped_to_the_prompted_call() {
     let other_workspace = PermissionContext {
         workspace_id: Some(Uuid::new_v4()),
         pattern_target: Some("ls -la"),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -606,6 +710,7 @@ async fn a_pattern_rule_only_matches_when_the_tool_target_fits() {
     let allow_ctx = PermissionContext {
         workspace_id: None,
         pattern_target: Some("keys/api.secret"),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -618,6 +723,7 @@ async fn a_pattern_rule_only_matches_when_the_tool_target_fits() {
     let miss_ctx = PermissionContext {
         workspace_id: None,
         pattern_target: Some("src/main.rs"),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -630,6 +736,7 @@ async fn a_pattern_rule_only_matches_when_the_tool_target_fits() {
     let no_target_ctx = PermissionContext {
         workspace_id: None,
         pattern_target: None,
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -669,6 +776,7 @@ async fn a_workspace_deny_beats_a_global_allow() {
     let ctx = PermissionContext {
         workspace_id: Some(workspace),
         pattern_target: None,
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -681,6 +789,7 @@ async fn a_workspace_deny_beats_a_global_allow() {
     let other_workspace_ctx = PermissionContext {
         workspace_id: Some(Uuid::new_v4()),
         pattern_target: None,
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -714,6 +823,7 @@ async fn workspace_rules_do_not_apply_to_calls_without_a_workspace() {
                 &PermissionContext {
                     workspace_id: None,
                     pattern_target: None,
+                    pattern_targets: Vec::new(),
                 },
                 PermissionDecision::Allow,
             )
@@ -732,6 +842,7 @@ async fn a_session_allow_is_not_persisted() {
     let scoped = PermissionContext {
         workspace_id: Some(workspace),
         pattern_target: None,
+        pattern_targets: Vec::new(),
     };
     let (rx, _expires) = executor
         .request_approval(
@@ -776,6 +887,7 @@ async fn a_session_allow_is_not_persisted() {
     let other = PermissionContext {
         workspace_id: Some(Uuid::new_v4()),
         pattern_target: None,
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -833,6 +945,7 @@ async fn a_dangerous_command_cannot_be_persisted_by_always_allow() {
     let ctx = PermissionContext {
         workspace_id: None,
         pattern_target: Some(danger),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -874,6 +987,7 @@ async fn a_dangerous_command_cannot_be_persisted_by_always_allow() {
                 &PermissionContext {
                     workspace_id: None,
                     pattern_target: Some("README.md"),
+                    pattern_targets: Vec::new(),
                 },
                 PermissionDecision::Ask,
             )
@@ -899,6 +1013,7 @@ async fn an_unparseable_deny_pattern_fails_closed() {
     let ctx = PermissionContext {
         workspace_id: None,
         pattern_target: Some("src/main.rs"),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -943,6 +1058,7 @@ async fn windows_style_globs_match_after_separator_normalisation() {
     let ctx = PermissionContext {
         workspace_id: None,
         pattern_target: Some(r"C:\Windows\System32\drivers\etc\hosts"),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -988,6 +1104,7 @@ async fn policy_file_fills_the_default_but_never_beats_a_stored_rule() {
     let ctx = PermissionContext {
         workspace_id: None,
         pattern_target: Some("a/.env"),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
@@ -1029,11 +1146,228 @@ async fn policy_file_fills_the_default_but_never_beats_a_stored_rule() {
     let danger = PermissionContext {
         workspace_id: None,
         pattern_target: Some("rm -rf ~"),
+        pattern_targets: Vec::new(),
     };
     assert_eq!(
         executor
             .resolve_permission(TOOL, &danger, PermissionDecision::Ask)
             .await,
         PermissionDecision::Ask
+    );
+}
+
+#[tokio::test]
+async fn a_stored_allow_cannot_re_enable_a_tool_denied_path() {
+    let (executor, _dir) = executor().await;
+    executor
+        .remember_rule(
+            "files",
+            PermissionDecision::Allow,
+            RuleScope::Global,
+            None,
+            None,
+        )
+        .await
+        .expect("stored rule");
+    let ctx = PermissionContext {
+        workspace_id: None,
+        pattern_target: Some("a/.env"),
+        pattern_targets: Vec::new(),
+    };
+    assert_eq!(
+        executor
+            .resolve_permission("files", &ctx, PermissionDecision::Deny)
+            .await,
+        PermissionDecision::Deny,
+        "a tool-level Deny is a hard floor regardless of call path"
+    );
+}
+
+#[tokio::test]
+async fn a_broken_policy_file_asks_even_for_permissive_tools() {
+    let (executor, _dir) = executor().await;
+    // A file that exists but failed to load is an explicit fail-closed ask.
+    // The schema fallback (`default_decision_explicit = false`) alone would
+    // fall through to the tool's Allow default here.
+    executor.set_policy_file(Some(Arc::new(
+        mixd_storage::policy::PolicyFile::fail_closed(),
+    )));
+    assert_eq!(
+        executor
+            .resolve_permission("files", &ctx(), PermissionDecision::Allow)
+            .await,
+        PermissionDecision::Ask
+    );
+}
+
+#[tokio::test]
+async fn a_policy_file_without_an_explicit_default_uses_the_tool_decision() {
+    let (executor, _dir) = executor().await;
+    // A file that only declares one unrelated rule must not turn every other
+    // tool into `Ask` just because the parser's schema default is `ask`.
+    let file = mixd_storage::policy::parse_policy_toml(
+        "version = 1\n[[rules]]\ntool = \"terminal\"\ndecision = \"ask\"\n",
+    )
+    .expect("policy file");
+    executor.set_policy_file(Some(Arc::new(file)));
+
+    assert_eq!(
+        executor
+            .resolve_permission("files", &ctx(), PermissionDecision::Allow)
+            .await,
+        PermissionDecision::Allow
+    );
+    assert_eq!(
+        executor
+            .resolve_permission("files", &ctx(), PermissionDecision::Ask)
+            .await,
+        PermissionDecision::Ask
+    );
+
+    // An explicit `[defaults] decision` is a real policy choice and still wins.
+    let explicit =
+        mixd_storage::policy::parse_policy_toml("version = 1\n[defaults]\ndecision = \"deny\"\n")
+            .expect("explicit policy default");
+    executor.set_policy_file(Some(Arc::new(explicit)));
+    assert_eq!(
+        executor
+            .resolve_permission("files", &ctx(), PermissionDecision::Allow)
+            .await,
+        PermissionDecision::Deny
+    );
+}
+
+#[tokio::test]
+async fn an_allow_rule_does_not_cover_unapproved_batch_targets() {
+    let (executor, _dir) = executor().await;
+    executor
+        .remember_rule(
+            "edit",
+            PermissionDecision::Allow,
+            RuleScope::Global,
+            None,
+            Some("src/*.rs"),
+        )
+        .await
+        .expect("stored rule");
+
+    let batch = PermissionContext {
+        workspace_id: None,
+        pattern_target: Some("src/main.rs"),
+        pattern_targets: vec!["README.md".to_string()],
+    };
+    assert_eq!(
+        executor
+            .resolve_permission("edit", &batch, PermissionDecision::Ask)
+            .await,
+        PermissionDecision::Ask,
+        "allowing src/main.rs must not approve another file in the batch"
+    );
+
+    let single = PermissionContext {
+        workspace_id: None,
+        pattern_target: Some("src/main.rs"),
+        pattern_targets: Vec::new(),
+    };
+    assert_eq!(
+        executor
+            .resolve_permission("edit", &single, PermissionDecision::Ask)
+            .await,
+        PermissionDecision::Allow
+    );
+}
+
+#[tokio::test]
+async fn always_allow_on_a_batch_remembers_every_target() {
+    let (executor, _dir) = executor().await;
+    let run_id = seed_call(&executor, "call-batch").await;
+    let (rx, _expires) = executor
+        .request_approval_graded(
+            run_id,
+            "call-batch",
+            "edit",
+            serde_json::json!({"edits": []}),
+            None,
+            Some("src/main.rs".to_string()),
+            vec!["src/lib.rs".to_string()],
+            mixd_tools::risk::RiskAssessment::safe(),
+        )
+        .await
+        .expect("prompt");
+    let approval_id = executor.list_pending().await[0].approval_id.clone();
+    executor
+        .resolve_approval(
+            &approval_id,
+            "edit",
+            ApprovalOutcome::Approve {
+                remember: true,
+                remember_session: false,
+            },
+        )
+        .await
+        .expect("resolve");
+    rx.await.expect("outcome delivered");
+
+    let batch = |second: &str| PermissionContext {
+        workspace_id: None,
+        pattern_target: Some("src/main.rs"),
+        pattern_targets: vec![second.to_string()],
+    };
+    assert_eq!(
+        executor
+            .resolve_permission("edit", &batch("src/lib.rs"), PermissionDecision::Ask)
+            .await,
+        PermissionDecision::Allow,
+        "the remembered digest covers the whole approved batch"
+    );
+    assert_eq!(
+        executor
+            .resolve_permission("edit", &batch("README.md"), PermissionDecision::Ask)
+            .await,
+        PermissionDecision::Ask,
+        "a different second file must not be covered by the remembered batch"
+    );
+}
+
+#[tokio::test]
+async fn pattern_rules_match_every_target_of_a_batch() {
+    let (executor, _dir) = executor().await;
+    let file = mixd_storage::policy::parse_policy_toml(
+        "version = 1\n[[rules]]\ntool = \"edit\"\ndecision = \"deny\"\npattern = \"**/.env\"\n",
+    )
+    .expect("policy file");
+    executor.set_policy_file(Some(Arc::new(file)));
+
+    // The denied file is not the first target: a rule must still see it.
+    let batch = PermissionContext {
+        workspace_id: None,
+        pattern_target: Some("src/main.rs"),
+        pattern_targets: vec![".env".to_string()],
+    };
+    assert_eq!(
+        executor
+            .resolve_permission("edit", &batch, PermissionDecision::Allow)
+            .await,
+        PermissionDecision::Deny,
+        "a deny rule must cover every file touched by a batch edit"
+    );
+
+    // The same applies to stored rules.
+    executor.set_policy_file(None);
+    executor
+        .remember_rule(
+            "edit",
+            PermissionDecision::Deny,
+            RuleScope::Global,
+            None,
+            Some("**/.env"),
+        )
+        .await
+        .expect("stored rule");
+    assert_eq!(
+        executor
+            .resolve_permission("edit", &batch, PermissionDecision::Allow)
+            .await,
+        PermissionDecision::Deny
     );
 }

@@ -99,7 +99,7 @@ export function DeleteIconButton({
             await confirm({
               title,
               description,
-              confirmLabel: confirmLabel ?? t("削除"),
+              confirmLabel: confirmLabel ?? t("削除する"),
               tone: "danger",
             })
           ) {

@@ -6,13 +6,12 @@ They depend only on the provider adapters, the capability-probe module, and the
 database models, so they belong next to the providers.
 """
 
-from sqlalchemy import select
-
 from mix_agent import config
 from mix_agent.auth.security import read_secret
 from mix_agent.db.models import Model, Provider, Settings
-from mix_agent.providers.adapters import Adapter
 from mix_agent.providers import capability_probe
+from mix_agent.providers.adapters import Adapter
+from sqlalchemy import select
 
 
 def tool_capability(model_data):

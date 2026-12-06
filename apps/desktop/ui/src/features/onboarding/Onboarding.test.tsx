@@ -339,7 +339,7 @@ describe("Onboarding", () => {
     await screen.findByRole("heading", { name: "準備ができました" });
     expect(mockedApi.createProject).not.toHaveBeenCalled();
     expect(
-      screen.getByText(/未設定（チャットはプロジェクトなしで始まります）/),
+      screen.getByText(/未設定（スレッドはプロジェクトなしで始まります）/),
     ).toBeInTheDocument();
   });
 
@@ -367,7 +367,7 @@ describe("Onboarding", () => {
     );
     await screen.findByRole("heading", { name: "準備ができました" });
 
-    await user.click(screen.getByRole("button", { name: "チャットを始める" }));
+    await user.click(screen.getByRole("button", { name: "スレッドを始める" }));
 
     await waitFor(() => expect(onComplete).toHaveBeenCalled());
     await waitFor(() =>

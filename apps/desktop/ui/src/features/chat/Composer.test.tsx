@@ -669,7 +669,7 @@ describe("Composer", () => {
       />,
     );
     const box = screen.getByPlaceholderText(
-      "エージェントにタスクを指示… (ターミナル実行・ファイル編集が可能)",
+      "エージェントへの指示を入力… (ターミナル実行・ファイル編集が可能)",
     );
     await user.type(box, "/plan");
     await screen.findByRole("listbox", { name: "クイックコマンド" });

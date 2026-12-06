@@ -1,0 +1,28 @@
+# MIX-agent 数値ゲートの一元管理 (Single Source of Truth)。
+# CI コメント・各スクリプトの分散値をここに集約。変更時はこのファイル + 参照元を同時更新。
+# 参照: .github/workflows/ci.yml, scripts/check-pyright-budget.py, experiments/run_retrieval_bench.py
+coverage:
+  python_min: 60        # --cov-fail-under (将来: 重要パス auth/crypto/policy/backup は 80)
+  rust_core_min: 60      # cargo llvm-cov -p mixd-core -p mixd-storage --fail-under-lines
+  # Effective global floors in the two vite configs (the single source of
+  # truth is the config; a drift here fails `python3 scripts/check-thresholds.py`).
+  web_lines_min: 67           # apps/web/vite.config.ts coverage.thresholds.lines
+  web_functions_min: 61       # ...functions
+  web_branches_min: 63        # ...branches
+  desktop_ui_lines_min: 68    # apps/desktop/ui/vite.config.ts coverage.thresholds.lines
+  desktop_ui_functions_min: 62
+  desktop_ui_branches_min: 61
+retrieval:
+  min_recall5: 0.95
+  min_recall8: 0.95
+  min_mrr: 0.95
+  max_noise: 0.6
+pyright:
+  max_warnings: 15      # 改善済み: croniter任意依存 + memory.number overload + render_compact + forget narrowing を型修正 (ci.yml の23とのドリフトも解消)
+backup:
+  keep_generations: 10
+  pre_migration_dump: true
+bundle:
+  desktop_initial_kb: 525   # check-desktop-bundle.mjs MAIN_BUDGET / vite 初回チャンク
+  desktop_per_chunk_kb: 600 # check-bundle-budget.mjs PER_CHUNK_RAW_BUDGET / chunkSizeWarningLimit
+  desktop_total_gzip_kb: 460 # check-bundle-budget.mjs TOTAL_GZIP_BUDGET

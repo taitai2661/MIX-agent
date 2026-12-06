@@ -12,12 +12,22 @@
 //! two of the three branches dead. [`classify_tool_call`] fixes that by looking
 //! at what the call actually does.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
 /// How many recent signals each rule judges.
 pub const WINDOW: usize = 12;
+
+/// Steps an injected stagnation hint stays "fresh".
+///
+/// The detector feeds every observed turn, so without a cooldown the same
+/// condition re-fired on every following turn and the engine re-injected the
+/// identical `[self-repair hint]` user turn indefinitely. Docker's engine uses
+/// the same three-step window via `last_stagnation_step`.
+pub const HINT_COOLDOWN_STEPS: u32 = 3;
 
 /// Smallest window any rule needs before it may fire.
 ///
@@ -41,7 +51,8 @@ pub struct StagnationReport {
     pub hint: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TurnSignal {
     /// The model produced a normal answer.
     Progress,
@@ -67,6 +78,12 @@ pub struct StagnationDetector {
     /// Resource keys the run has read, so a second read of the same thing is
     /// distinguishable from ordinary exploration.
     seen_reads: HashSet<String>,
+    /// Step at which a repair hint was last injected, plus its identity. A
+    /// hint is suppressed for [`HINT_COOLDOWN_STEPS`] steps when either the kind
+    /// or the exact text repeats; a genuinely different finding may fire sooner.
+    last_hint_step: Option<u32>,
+    last_hint_kind: Option<StagnationKind>,
+    last_hint_text_hash: Option<u64>,
 }
 
 impl StagnationDetector {
@@ -74,7 +91,44 @@ impl StagnationDetector {
         Self {
             window: Vec::new(),
             seen_reads: HashSet::new(),
+            last_hint_step: None,
+            last_hint_kind: None,
+            last_hint_text_hash: None,
         }
+    }
+
+    /// Persist the recent signal window as snake_case names.
+    pub fn snapshot_window(&self) -> Vec<String> {
+        self.window
+            .iter()
+            .filter_map(|signal| {
+                serde_json::to_value(signal)
+                    .ok()
+                    .and_then(|value| value.as_str().map(str::to_owned))
+            })
+            .collect()
+    }
+
+    /// Persist the resources already read, sorted for a stable checkpoint.
+    pub fn snapshot_reads(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.seen_reads.iter().cloned().collect();
+        out.sort();
+        out
+    }
+
+    /// Restore the observation history captured in a checkpoint. The hint
+    /// cooldown intentionally starts fresh after a resume.
+    pub fn restore(&mut self, window: Vec<String>, seen_reads: Vec<String>) {
+        self.window = window
+            .into_iter()
+            .filter_map(|name| {
+                serde_json::from_value::<TurnSignal>(serde_json::Value::String(name)).ok()
+            })
+            .collect();
+        self.seen_reads = seen_reads.into_iter().collect();
+        self.last_hint_step = None;
+        self.last_hint_kind = None;
+        self.last_hint_text_hash = None;
     }
 
     /// Note a read of `key` without a full signal list. Returns `true` when this
@@ -145,6 +199,40 @@ impl StagnationDetector {
         }
         None
     }
+
+    /// Observe a turn at `step` and inject a hint only if a different finding
+    /// arrived, or enough steps have passed since the last injected hint.
+    ///
+    /// `observe` still runs every turn — the cooldown suppresses the *injected
+    /// message*, not the underlying detection. Dropping the observation would
+    /// let the window forget the stall and make the cooldown hide real
+    /// problems instead of merely repeating an old warning.
+    pub fn observe_at_step(
+        &mut self,
+        step: u32,
+        signals: impl IntoIterator<Item = TurnSignal>,
+    ) -> Option<StagnationReport> {
+        let report = self.observe(signals)?;
+        let hash = hint_hash(&report.hint);
+        if let Some(last_step) = self.last_hint_step {
+            let cooled = step.saturating_sub(last_step) < HINT_COOLDOWN_STEPS;
+            let same_kind = self.last_hint_kind == Some(report.kind);
+            let same_text = self.last_hint_text_hash == Some(hash);
+            if cooled && (same_kind || same_text) {
+                return None;
+            }
+        }
+        self.last_hint_step = Some(step);
+        self.last_hint_kind = Some(report.kind);
+        self.last_hint_text_hash = Some(hash);
+        Some(report)
+    }
+}
+
+fn hint_hash(hint: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hint.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl Default for StagnationDetector {
@@ -702,6 +790,64 @@ mod tests {
         assert!(
             fired,
             "half the calls failing is a stall worth interrupting"
+        );
+    }
+
+    #[test]
+    fn an_injected_hint_is_suppressed_for_a_cooldown_of_steps() {
+        let mut d = StagnationDetector::new();
+        let c = call("edit", serde_json::json!({"path": "a.rs"}));
+        let failures = [classify(&c, true), classify(&c, true)];
+        let mut fired_at = Vec::new();
+        for step in 1..=(HINT_COOLDOWN_STEPS * 3) {
+            if d.observe_at_step(step, failures).is_some() {
+                fired_at.push(step);
+            }
+        }
+        // Two failures a turn reach the half-window threshold on step 3. The
+        // next identical hint is due exactly three steps later.
+        let first = MIN_SIGNALS as u32 / 2;
+        assert_eq!(
+            fired_at,
+            vec![
+                first,
+                first + HINT_COOLDOWN_STEPS,
+                first + 2 * HINT_COOLDOWN_STEPS,
+            ],
+            "the same failure hint must not be re-injected every turn"
+        );
+    }
+
+    #[test]
+    fn a_different_kind_can_fire_during_the_cooldown() {
+        let mut d = StagnationDetector::new();
+        let first = d
+            .observe_at_step(1, [TurnSignal::RepeatedRead; MIN_SIGNALS])
+            .expect("a half window of repeated reads fires the detector");
+        assert_eq!(first.kind, StagnationKind::ReadLoop);
+        // Three provider errors in the window fire a different rule. Reusing a
+        // step inside the cooldown must still be allowed: only the same kind (or
+        // the same text) is suppressed.
+        let second = d.observe_at_step(2, [TurnSignal::ProviderError; 3]);
+        assert_eq!(
+            second.map(|r| r.kind),
+            Some(StagnationKind::ProviderUnstable)
+        );
+    }
+
+    #[test]
+    fn identical_hints_are_deduplicated_inside_the_cooldown() {
+        // The detector tracks both the rule and the exact hint text, so a
+        // repeated finding cannot inject the same wording twice in a row.
+        let mut d = StagnationDetector::new();
+        let reads = [TurnSignal::RepeatedRead; MIN_SIGNALS];
+        let first = d
+            .observe_at_step(5, reads)
+            .expect("repeated reads fire the detector");
+        assert_eq!(first.kind, StagnationKind::ReadLoop);
+        assert!(
+            d.observe_at_step(6, reads).is_none(),
+            "the same hint text must be suppressed inside the cooldown"
         );
     }
 }

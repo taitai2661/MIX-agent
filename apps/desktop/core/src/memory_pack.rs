@@ -102,12 +102,24 @@ fn default_weight() -> f64 {
     0.2
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ImportOptions {
     /// false のとき lifecycle_state を candidate に倒す。
     pub trust: bool,
     /// true のとき書き込まず件数だけ数える。
     pub dry_run: bool,
+}
+
+/// A default import is a preview: `trust` and writing are both explicit
+/// opt-ins. Deriving `Default` from the bool fields would silently make every
+/// caller that omits an option a destructive import.
+impl Default for ImportOptions {
+    fn default() -> Self {
+        Self {
+            trust: false,
+            dry_run: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

@@ -1,14 +1,14 @@
 """Run/message persistence helpers for a new message."""
 
 from fastapi import HTTPException
-from sqlalchemy.exc import IntegrityError
-
 from mix_agent.api.common import title_is_placeholder, with_generated_title
 from mix_agent.api.message_idempotency import find_existing_run
 from mix_agent.api.message_memory import commit_explicit_memory
 from mix_agent.context import task_state as context_task_state
 from mix_agent.db.models import Message, Run, now
+from mix_agent.routing import record_decision
 from mix_agent.storage.cleanup import _delete_message_tail
+from sqlalchemy.exc import IntegrityError
 
 
 def _build_run_record(
@@ -90,6 +90,8 @@ def _build_run_record(
     )
     db.add(message)
     db.flush()
+    if auto_selection:
+        record_decision(db, s.owner_id, run.id, auto_selection, step=0, attempt=0, outcome="selected")
     run.data = {**run.data, "input_message_id": message.id}
     if not temporary_mode:
         conversation.data = with_generated_title(conversation.data, body.content)

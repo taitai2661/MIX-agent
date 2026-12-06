@@ -15,10 +15,9 @@ import json
 from copy import deepcopy
 from typing import Any
 
-from sqlalchemy import select
-
 from mix_agent.db.models import Run, RunCheckpoint
 from mix_agent.runs import state as run_state
+from sqlalchemy import select
 
 # Default cadence.  Stored on the snapshot so future Run-spec changes do not
 # silently tighten or relax the cadence for in-flight Runs.

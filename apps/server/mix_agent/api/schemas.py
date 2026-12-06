@@ -132,6 +132,20 @@ class ToolCallApprovalView(BaseModel):
     risk: str | None = None
 
 
+class ToolCallPreviewView(BaseModel):
+    """One-line, user-safe summary of a tool call's arguments.
+
+    Only the command (run_terminal) and the path (file tools) are exposed —
+    file contents, diffs and other arguments stay server-side. Both values are
+    truncated by the route before they reach the client.
+    """
+
+    command: str | None = None
+    path: str | None = None
+
+    model_config = ConfigDict(extra="allow")
+
+
 class ToolCallHistoryView(BaseModel):
     id: str
     run_id: str
@@ -139,6 +153,7 @@ class ToolCallHistoryView(BaseModel):
     tool_name: str
     activity: ToolCallActivityView | None = None
     result_activity: ToolCallActivityView | None = None
+    preview: ToolCallPreviewView | None = None
     created_at: str
     result: object | None = None
     failure: str | None = None
@@ -528,6 +543,9 @@ class MessageInput(Input):
     temporary_mode: bool = False
     allow_tools: bool = False
     research_mode: bool = False
+    # Per-message thinking depth override. When set, it wins over the
+    # assistant's saved model_settings.reasoning_effort for this run only.
+    reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
 
     @model_validator(mode="after")
     def _requires_text_or_attachment(self):

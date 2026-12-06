@@ -272,7 +272,7 @@ export function MemoryPane() {
         />
       )}
 
-      <SectionHeading>{t("登録済み Memory")}</SectionHeading>
+      <SectionHeading>{t("保存済みメモリ")}</SectionHeading>
       {memories.isPending ? (
         <ListSkeleton />
       ) : memories.isError ? (
@@ -280,7 +280,7 @@ export function MemoryPane() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<Brain size={22} />}
-          title={t("まだ Memory がありません。")}
+          title={t("まだメモリがありません")}
         />
       ) : (
         rows.map((m: MemoryView) => (
@@ -691,7 +691,7 @@ function RevisionsButton({
         </span>
       )}
       {!revisions.isPending && (revisions.data ?? []).length === 0 && (
-        <span className="text-faint">{t("まだ改訂がありません。")}</span>
+        <span className="text-faint">{t("まだ改訂がありません")}</span>
       )}
       {restore.isError && (
         <ErrorBox error={restore.error} className="text-xs" />

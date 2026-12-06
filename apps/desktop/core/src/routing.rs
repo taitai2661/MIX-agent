@@ -27,6 +27,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::auto::RequestKind;
 use crate::mode::Mode;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +95,87 @@ pub struct TierModel {
     pub provider_id: String,
     pub context_window: u32,
     pub keep_alive: Option<String>,
+    /// Task-specific quality priors in a fixed order:
+    /// general, coding, reasoning, math, translation, summarize, extraction.
+    /// Populated by the app layer from the same prior table Auto uses.
+    pub task_quality: [f64; 7],
+    /// Decayed success probability in `[0, 1]` (0.5 when unknown).
+    pub reliability: f64,
+    /// Measured speed bonus in `[-1, 1]` (0 when unknown).
+    pub speed: f64,
+    /// Estimated USD cost for this turn (0 for local).
+    pub cost: f64,
+    pub is_local: bool,
+}
+
+impl Default for TierModel {
+    fn default() -> Self {
+        Self {
+            tier: StepTier::Cheap,
+            model_id: String::new(),
+            provider_id: String::new(),
+            context_window: 0,
+            keep_alive: None,
+            task_quality: [0.5; 7],
+            reliability: 0.5,
+            speed: 0.0,
+            cost: 0.0,
+            is_local: false,
+        }
+    }
+}
+
+fn task_index(task: &str) -> usize {
+    match task {
+        "coding" => 1,
+        "reasoning" => 2,
+        "math" => 3,
+        "translation" => 4,
+        "summarize" => 5,
+        "extraction" => 6,
+        _ => 0,
+    }
+}
+
+fn tier_score(model: &TierModel, task: &str) -> f64 {
+    let quality = model.task_quality[task_index(task)];
+    // Weight rationale: quality dominates (0.65) because a wrong answer costs
+    // more than a slow or pricey one; reliability (0.20) rewards models with a
+    // proven success record; speed (0.15, range +/-0.15) breaks near-ties. The
+    // cost term is capped at min(cost, 0.10) * 4.0 = max 0.40: a typical turn
+    // costs cents ($0.001-$0.05), so the old cap of $0.01 (max 0.04) was always
+    // buried under the +/-0.15 speed swing and price never decided. The 0.10
+    // cap lets a clearly cheaper rival win close quality contests while still
+    // letting a large quality gap justify the frontier model.
+    quality * 0.65 + model.reliability * 0.20 + model.speed * 0.15
+        - if model.is_local {
+            0.0
+        } else {
+            model.cost.min(0.10) * 4.0
+        }
+}
+
+/// [`tier_score`] with non-finite inputs replaced by their priors, so ordering
+/// models can never silently collapse to `Ordering::Equal` on a NaN
+/// comparison. Unknown quality/reliability fall back to 0.5 (the "unknown"
+/// prior [`TierModel`] itself uses) and unknown speed to 0.0.
+fn sanitized_score(model: &TierModel, task: &str) -> f64 {
+    let mut sanitized = model.clone();
+    for quality in sanitized.task_quality.iter_mut() {
+        if !quality.is_finite() {
+            *quality = 0.5;
+        }
+    }
+    if !sanitized.reliability.is_finite() {
+        sanitized.reliability = 0.5;
+    }
+    if !sanitized.speed.is_finite() {
+        sanitized.speed = 0.0;
+    }
+    if !sanitized.cost.is_finite() {
+        sanitized.cost = 0.0;
+    }
+    tier_score(&sanitized, task)
 }
 
 /// The base tier for a turn, before budget pressure is applied.
@@ -148,24 +230,40 @@ pub struct TierDecision {
     pub base: StepTier,
     pub tier: StepTier,
     pub pressure: f32,
+    pub request_kind: RequestKind,
 }
 
 impl TierDecision {
     pub fn reason(&self) -> String {
         if self.tier != self.base {
             format!(
-                "予算圧力 {:.0}% のため {} → {} にダウングレード",
+                "{} のため予算圧力 {:.0}% で {} → {} にダウングレード",
+                self.request_kind.as_str(),
                 self.pressure * 100.0,
                 self.base.as_str(),
                 self.tier.as_str()
             )
         } else {
             format!(
-                "{} tier（予算圧力 {:.0}%）",
+                "{}: {} tier（予算圧力 {:.0}%）",
+                self.request_kind.as_str(),
                 self.tier.as_str(),
                 self.pressure * 100.0
             )
         }
+    }
+}
+
+/// Classify one provider request.  This is deliberately derived from engine
+/// state rather than a model call: it is cheap, deterministic and available on
+/// every turn, including retries and verification follow-ups.
+pub fn request_kind(steps_taken: u32, verification_pending: bool) -> RequestKind {
+    if verification_pending {
+        RequestKind::Verification
+    } else if steps_taken == 0 {
+        RequestKind::Initial
+    } else {
+        RequestKind::ToolContinue
     }
 }
 
@@ -184,6 +282,7 @@ pub fn decide_tier(
         base,
         tier,
         pressure,
+        request_kind: request_kind(steps_taken, verification_pending),
     }
 }
 
@@ -234,12 +333,20 @@ pub fn tier_model_exact(models: &[TierModel], tier: StepTier) -> Option<TierMode
 ///
 /// Returns `None` when no tier model is configured at all (fixed-model runs),
 /// in which case the caller keeps the current model.
-pub fn select_tier_model(requested: StepTier, models: &[TierModel]) -> Option<TierModel> {
+pub fn select_tier_model(
+    requested: StepTier,
+    models: &[TierModel],
+    task: &str,
+) -> Option<TierModel> {
     if models.is_empty() {
         return None;
     }
-    if let Some(exact) = tier_model_exact(models, requested) {
-        return Some(exact);
+    if let Some(exact) = models
+        .iter()
+        .filter(|m| m.tier == requested)
+        .max_by(|a, b| sanitized_score(a, task).total_cmp(&sanitized_score(b, task)))
+    {
+        return Some(exact.clone());
     }
     models
         .iter()
@@ -347,6 +454,7 @@ mod tests {
             provider_id: "p".to_string(),
             context_window: 128_000,
             keep_alive: None,
+            ..Default::default()
         }
     }
 
@@ -357,26 +465,104 @@ mod tests {
             tier_model(StepTier::Strong, "strong"),
         ];
         assert_eq!(
-            select_tier_model(StepTier::Cheap, &models)
+            select_tier_model(StepTier::Cheap, &models, "general")
                 .unwrap()
                 .model_id,
             "cheap"
         );
         // Local requested, none configured: nearest is Cheap (dist 1), not Strong.
         assert_eq!(
-            select_tier_model(StepTier::Local, &models)
+            select_tier_model(StepTier::Local, &models, "general")
                 .unwrap()
                 .model_id,
             "cheap"
         );
         // Strong requested, only Cheap configured: serve it rather than stall.
         assert_eq!(
-            select_tier_model(StepTier::Strong, &[tier_model(StepTier::Cheap, "c")])
-                .unwrap()
-                .model_id,
+            select_tier_model(
+                StepTier::Strong,
+                &[tier_model(StepTier::Cheap, "c")],
+                "general"
+            )
+            .unwrap()
+            .model_id,
             "c"
         );
-        assert!(select_tier_model(StepTier::Strong, &[]).is_none());
+        assert!(select_tier_model(StepTier::Strong, &[], "general").is_none());
+    }
+
+    #[test]
+    fn the_turn_specialist_wins_inside_a_tier() {
+        let mut general = tier_model(StepTier::Strong, "general");
+        general.task_quality = [0.80, 0.55, 0.55, 0.50, 0.50, 0.50, 0.50];
+        let mut coder = tier_model(StepTier::Strong, "coder");
+        coder.task_quality = [0.70, 0.92, 0.60, 0.50, 0.50, 0.50, 0.50];
+        let models = vec![general, coder];
+        assert_eq!(
+            select_tier_model(StepTier::Strong, &models, "coding")
+                .unwrap()
+                .model_id,
+            "coder"
+        );
+        assert_eq!(
+            select_tier_model(StepTier::Strong, &models, "general")
+                .unwrap()
+                .model_id,
+            "general"
+        );
+    }
+
+    #[test]
+    fn request_kind_ignores_mode_and_tracks_progress() {
+        assert_eq!(request_kind(0, false), crate::auto::RequestKind::Initial);
+        assert_eq!(
+            request_kind(3, false),
+            crate::auto::RequestKind::ToolContinue
+        );
+        assert_eq!(
+            request_kind(50, true),
+            crate::auto::RequestKind::Verification
+        );
+    }
+
+    #[test]
+    fn cost_penalty_can_outweigh_the_speed_swing() {
+        // Same quality/reliability/speed: the $0.08/turn gap costs
+        // 0.08 * 4.0 = 0.32, well above the +/-0.15 speed range, so the
+        // cheaper model wins. Under the old $0.01 cap the penalty stalled at
+        // 0.04 and price never decided.
+        let mut pricey = tier_model(StepTier::Cheap, "pricey");
+        pricey.cost = 0.10;
+        let mut thrifty = tier_model(StepTier::Cheap, "thrifty");
+        thrifty.cost = 0.02;
+        assert_eq!(
+            select_tier_model(StepTier::Cheap, &[pricey, thrifty], "general")
+                .unwrap()
+                .model_id,
+            "thrifty"
+        );
+    }
+
+    #[test]
+    fn non_finite_scores_fall_back_to_priors_instead_of_tying() {
+        let mut nan = tier_model(StepTier::Strong, "nan");
+        nan.reliability = f64::NAN;
+        nan.speed = f64::INFINITY;
+        nan.task_quality = [f64::NAN; 7];
+        let mut sane = tier_model(StepTier::Strong, "sane");
+        sane.reliability = 0.9;
+        // Sanitized: quality 0.5, reliability 0.5, speed 0.0 -> 0.5*0.65 +
+        // 0.5*0.20 = 0.425. Sane: 0.5*0.65 + 0.9*0.20 = 0.505, so the sane
+        // model must win rather than tie on an `unwrap_or(Equal)` NaN.
+        assert_eq!(
+            select_tier_model(StepTier::Strong, &[nan, sane], "general")
+                .unwrap()
+                .model_id,
+            "sane"
+        );
+        assert!(
+            (sanitized_score(&tier_model(StepTier::Strong, "x"), "general") - 0.425).abs() < 1e-12
+        );
     }
 
     #[test]

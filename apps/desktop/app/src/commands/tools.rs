@@ -10,30 +10,65 @@ pub struct ToolView {
     pub builtin: bool,
     /// The decision a call gets when nothing is stored.
     pub default_permission: String,
-    /// True when the decision depends on the arguments, as it does for `files`
-    /// (read vs write) — so a single "ask" label would be a lie in one direction
-    /// and unusable in the other.
+    /// True when the default decision depends on the arguments (e.g. `files`
+    /// read vs delete, `memory` recall vs remember) — a single label would be
+    /// a lie in one direction and unusable in the other.
     pub mixed: bool,
     pub parameters: serde_json::Value,
 }
 
-/// How a tool's default decision behaves: never sensitive, always sensitive, or
-/// argument-dependent.
-fn sensitivity(tool: &dyn mixd_tools::Tool) -> (String, bool) {
-    let read_only = tool.decision_for(&serde_json::json!({ "probe": true }));
-    let write = tool.decision_for(&serde_json::json!({
-        "probe": true, "action": "write", "old_string": "a", "new_string": "b", "path": "p"
-    }));
+/// Classify a tool's default permission by probing argument shapes a model
+/// actually sends.
+///
+/// The old probe invented a `probe: true` key and a `write` action no tool
+/// accepts, so every comparison came out equal and `mixed` was always false.
+/// These shapes use the real action vocabularies: `files` read/list vs delete,
+/// `edit`, `memory` recall vs remember, `knowledge` search vs add, `lsp`
+/// diagnostics, `web_search`/`web_fetch`, and an ordinary `terminal` command.
+/// Credential paths are deliberately excluded: tool-level `Deny` on those is
+/// a hard floor at dispatch time, not a display-mode difference. Dangerous
+/// shell grading also happens after permission resolution, so `terminal`
+/// probes use a harmless command.
+pub fn sensitivity(tool: &dyn mixd_tools::Tool) -> (String, bool) {
+    use mixd_tools::PermissionDecision::{Allow, Ask, Deny};
+
     let label = |d: mixd_tools::PermissionDecision| match d {
-        mixd_tools::PermissionDecision::Allow => "allow".to_string(),
-        mixd_tools::PermissionDecision::Ask => "ask".to_string(),
-        mixd_tools::PermissionDecision::Deny => "deny".to_string(),
+        Allow => "allow".to_string(),
+        Ask => "ask".to_string(),
+        Deny => "deny".to_string(),
     };
-    if read_only == write {
-        (label(read_only), false)
-    } else {
-        (label(read_only), true)
+    let rank = |d: mixd_tools::PermissionDecision| match d {
+        Allow => 0,
+        Ask => 1,
+        Deny => 2,
+    };
+    let probes = [
+        serde_json::json!({ "action": "read", "path": "src/main.rs" }),
+        serde_json::json!({ "action": "list", "path": "src" }),
+        serde_json::json!({ "action": "delete", "path": "tmp/scratch.txt" }),
+        serde_json::json!({ "path": "src/main.rs", "old_string": "a", "new_string": "b" }),
+        serde_json::json!({ "action": "recall", "query": "preferences" }),
+        serde_json::json!({
+            "action": "remember", "title": "Preference", "content": "uses Rust"
+        }),
+        serde_json::json!({ "action": "search", "query": "notes" }),
+        serde_json::json!({ "action": "add", "title": "Note", "content": "text" }),
+        serde_json::json!({ "action": "diagnostics", "path": "src/main.rs" }),
+        serde_json::json!({ "query": "rust", "max_results": 6 }),
+        serde_json::json!({ "url": "https://example.com/doc" }),
+        serde_json::json!({ "action": "run", "command": "pwd" }),
+    ];
+    let mut decisions: Vec<mixd_tools::PermissionDecision> = Vec::new();
+    for args in &probes {
+        let decision = tool.decision_for(args);
+        if !decisions.contains(&decision) {
+            decisions.push(decision);
+        }
     }
+    // The UI renders mixed as "<label> / ask": keep the most permissive
+    // routine decision as the primary label and flag the gated actions.
+    decisions.sort_by_key(|d| rank(*d));
+    (label(decisions[0]), decisions.len() > 1)
 }
 
 #[tauri::command]
@@ -121,7 +156,10 @@ pub async fn set_permission_rule(
     // never matches, silently leaving the caller unprotected.
     let known = state.engine.tools.read().await.list();
     if !known.iter().any(|t| t.id() == input.tool_id) {
-        return Err(format!("unknown tool: {}", input.tool_id));
+        // Truncate via the shared helper so a pathological id cannot blow up
+        // the error payload (see `mixd_core::redact`).
+        let shown = mixd_core::redact::truncate(&input.tool_id, 80);
+        return Err(format!("unknown tool: {shown}"));
     }
     // Glob gate: reject patterns that can never match so a permissive
     // fallback does not silently take over.

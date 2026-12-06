@@ -42,11 +42,6 @@ export const Textarea = forwardRef<
 });
 
 /**
- * Wraps a native `<select>`. Deliberately not a Radix listbox: the app has
- * ~20 of these inside a Tauri WebView, and native gives correct OS keyboard
- * handling and a real popup for free.
- */
-/**
  * Search box: leading icon, borderless input, optional trailing clear.
  *
  * The sidebar's thread filter hand-typed the whole control — including a copy of
@@ -94,22 +89,19 @@ export const SearchField = forwardRef<
   );
 });
 
-/** Chevron drawn as a mask so its fill is `currentColor` and follows the theme
- *  (the previous data-URI hardcoded the light-mode `--color-faint` hex, which
- *  left a light-grey arrow on a dark field in dark mode). */
-const chevron = {
-  WebkitMaskImage:
-    "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
-  maskImage:
-    "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
-  WebkitMaskRepeat: "no-repeat",
-  maskRepeat: "no-repeat",
-  WebkitMaskPosition: "right 8px center",
-  maskPosition: "right 8px center",
-  WebkitMaskSize: "12px 12px",
-  maskSize: "12px 12px",
-} as const;
-
+/**
+ * Wraps a native `<select>`. Deliberately not a Radix listbox: the app has
+ * ~15 of these inside a Tauri WebView, and native gives correct OS keyboard
+ * handling and a real popup for free.
+ *
+ * The chevron used to be a `mask-image` on the `<select>` itself. A mask
+ * clips the *whole* control, not just the arrow — in Chromium the field and
+ * its selected value vanished and only the 12px arrow survived. It is now a
+ * background image (theme-aware token in tokens.css), and the popup is made
+ * opaque there too: WebKit draws a native `<select>` popup as a translucent
+ * OS menu, so page content behind it showed through. See `.ui-select` in
+ * tokens.css for both fixes.
+ */
 export const Select = forwardRef<
   HTMLSelectElement,
   React.ComponentProps<"select">
@@ -119,11 +111,10 @@ export const Select = forwardRef<
       ref={ref}
       className={cn(
         control,
-        "h-control cursor-pointer appearance-none pr-7 text-fg",
+        "ui-select h-control cursor-pointer appearance-none pr-7 text-fg",
         "has-[option:checked]:text-fg",
         className,
       )}
-      style={chevron}
       {...props}
     />
   );

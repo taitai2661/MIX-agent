@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import re
 import sys
-from pathlib import Path
 
 import yaml
+from _contract import ROOT
 
-ROOT = Path(__file__).resolve().parents[1]
 # The v2 store source uses `apps/`. Both upstream store builders need an
 # `Apps/` tree, but committing both spellings breaks case-insensitive
 # filesystems; the release workflows stage it with scripts/stage-store-source.sh.
@@ -42,6 +41,22 @@ ALLOWED_BIND_MOUNTS = ("/var/run/docker.sock",)
 # A tag without an entry is an error on purpose: a wrong one-liner published
 # to the store is worse than a failed generation.
 RELEASE_META = {
+    "v0.5.9": {
+        "update_at": "2026-12-06",
+        "notes": {
+            "en_US": (
+                "Feature release: shareable memory packs, auditable Auto routing "
+                "decisions, faster memory and knowledge retrieval, revised default "
+                "permissions with credential hard floors, and browser and shell UI "
+                "improvements."
+            ),
+            "ja_JP": (
+                "機能リリース。Memory共有パック、Autoルーティングの判断記録、"
+                "記憶・検索の高速化、認証情報へのハードフロアを含む既定権限の見直し、"
+                "ブラウザとシェルUIの改善など。"
+            ),
+        },
+    },
     "v0.5.8": {
         "update_at": "2026-11-28",
         "notes": {
@@ -194,7 +209,8 @@ def render(tag: str) -> str:
     for name in list(source["services"]):
         # `db`, `db-backup` and the Docker socket proxy are infrastructure
         # services, not release images: keep them verbatim (the postgres and
-        # proxy images are pinned by digest in compose.yaml and must not be
+        # proxy images float their major/minor line in compose.yaml so
+        # `docker compose pull` picks up security fixes, and must not be
         # rewritten to a GHCR tag).
         #
         # `db-backup` used to be dropped here, which left `migrate`'s

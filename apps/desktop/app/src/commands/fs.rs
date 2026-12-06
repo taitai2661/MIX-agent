@@ -101,6 +101,31 @@ pub async fn preview_file_diff(
         ensure_access(&app, &state, &target, "読み込む").await?;
     }
 
+    // Symlink guard before the read: `safe_join` resolves symlink *components*,
+    // but a symlink swapped in at the leaf afterwards would make `read_to_string`
+    // follow it. The `files` Tool opens with `O_NOFOLLOW` (`open_no_follow`);
+    // this preview path keeps the plain read as the minimal fix, so a leaf
+    // symlink is detected here and re-validated after canonicalization instead
+    // of being read blindly.
+    if let Ok(link_meta) = tokio::fs::symlink_metadata(&target).await {
+        if link_meta.file_type().is_symlink() {
+            let canonical = tokio::fs::canonicalize(&target)
+                .await
+                .map_err(crate::error::cmd_err)?;
+            let root_canon =
+                mixd_tools::files::FilesTool::resolve_context_root(input.root_path.as_deref())
+                    .map_err(crate::error::cmd_err)?;
+            if !canonical.starts_with(&root_canon) {
+                return Err("path escapes the workspace".to_string());
+            }
+            // Re-gate the resolved target: a swapped symlink must not inherit
+            // the grant of the name that was checked above.
+            if diff_target_needs_confirmation(&state.grants, &canonical) {
+                ensure_access(&app, &state, &canonical, "読み込む").await?;
+            }
+        }
+    }
+
     let meta = tokio::fs::metadata(&target).await.ok();
     let exists = meta.is_some();
     // A diff is a preview, not the file itself. Reading a multi-hundred-megabyte
@@ -252,13 +277,29 @@ fn mime_from_name(name: &str) -> String {
     .to_string()
 }
 
-/// Open an http(s) URL in the user's default browser. Only the scheme is
-/// validated; the launcher is the platform's own URL handler.
+/// Open a URL in the user's default handler. Only `http`/`https` (browser),
+/// `mailto` (mail client) and `file` (local file, workspace-granted only) are
+/// allowed; anything else (`javascript:`, custom app schemes, …) is rejected
+/// so a rendered string can never become an arbitrary protocol launch.
+/// `file:` targets go through the same grant confirmation as any other file
+/// read — without it a WebView-forged path could open a sensitive local file
+/// in another application.
 #[tauri::command]
-pub async fn open_external(url: String) -> Result<(), String> {
+pub async fn open_external(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<(), String> {
+    const ALLOWED_SCHEMES: &[&str] = &["http", "https", "mailto", "file"];
     let parsed = url::Url::parse(url.trim()).map_err(crate::error::cmd_err)?;
-    if parsed.scheme() != "https" && parsed.scheme() != "http" {
-        return Err("only http(s) URLs can be opened".to_string());
+    if !ALLOWED_SCHEMES.contains(&parsed.scheme()) {
+        return Err("only http(s), mailto and file URLs can be opened".to_string());
+    }
+    if parsed.scheme() == "file" {
+        let file_path = parsed
+            .to_file_path()
+            .map_err(|_| "invalid file URL".to_string())?;
+        ensure_access(&app, &state, &file_path, "開く").await?;
     }
     let url = parsed.to_string();
     #[cfg(target_os = "macos")]
@@ -285,6 +326,13 @@ pub async fn open_external(url: String) -> Result<(), String> {
 
 /// Write UTF-8 text to a path the user picked with the OS save dialog (used
 /// by the Markdown export). Parent directories must already exist.
+///
+/// TOCTOU note: the grant check above (`ensure_access`) and the write below
+/// are not atomic — a path the user approved could be swapped for a symlink
+/// (or replaced by a huge file) in between. Fully closing that window needs an
+/// `open(O_NOFOLLOW)`-then-`fstat` write path; as a minimal hardening step the
+/// written file is re-checked *after* the write (not a symlink, within the
+/// size cap) and a mismatch is reported instead of silently succeeding.
 #[tauri::command]
 pub async fn save_text_file(
     app: AppHandle,
@@ -304,15 +352,60 @@ pub async fn save_text_file(
         ));
     }
     ensure_access(&app, &state, &path, "書き込む").await?;
+    reject_pre_write_symlink(&path)?;
     let bytes = content.len() as u64;
     tokio::fs::write(&path, content)
         .await
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    verify_written_file(&path, bytes, MAX_WRITE_BYTES)?;
     Ok(bytes)
+}
+
+/// Verify a just-written file: it must not be a symlink and must still be
+/// within the size cap. Best-effort post-write re-check against a
+/// grant-check/write TOCTOU swap; a mismatch is an error, never silent.
+fn verify_written_file(path: &Path, expected_bytes: u64, max_bytes: u64) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("cannot verify {}: {e}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "{} became a symlink during the write; refusing to trust it",
+            path.display()
+        ));
+    }
+    if !meta.is_file() {
+        return Err(format!("{} is not a file after the write", path.display()));
+    }
+    if meta.len() > max_bytes || meta.len() != expected_bytes {
+        return Err(format!(
+            "{} changed during the write (now {} bytes); refusing to trust it",
+            path.display(),
+            meta.len()
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse an obvious pre-write symlink swap. Does not close the TOCTOU
+/// window (see the post-write `verify_written_file`), just fails fast.
+fn reject_pre_write_symlink(path: &Path) -> Result<(), String> {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "{} is a symlink; refusing to write through it",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Write base64-decoded bytes to a path from the OS save dialog (used by the
 /// skill ZIP export).
+///
+/// Same TOCTOU note as `save_text_file`: the grant check and the write are
+/// not atomic, so the result is re-verified after the write and a mismatch
+/// is an error.
 #[tauri::command]
 pub async fn save_base64_file(
     app: AppHandle,
@@ -330,6 +423,7 @@ pub async fn save_base64_file(
         return Err("base64 payload is too large".to_string());
     }
     ensure_access(&app, &state, &path, "書き込む").await?;
+    reject_pre_write_symlink(&path)?;
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data_base64)
         .map_err(|e| format!("invalid base64: {e}"))?;
     if bytes.len() as u64 > MAX_WRITE_BYTES {
@@ -342,6 +436,7 @@ pub async fn save_base64_file(
     tokio::fs::write(&path, bytes)
         .await
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    verify_written_file(&path, len, MAX_WRITE_BYTES)?;
     Ok(len)
 }
 

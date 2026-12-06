@@ -2,7 +2,12 @@ import { Keyboard } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { modKey, shiftKey } from "@/lib/platform";
 import { useUi } from "@/lib/ui";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Kbd, SectionLabel } from "@/components/layout";
 
 interface Shortcut {
@@ -36,9 +41,19 @@ const GROUPS: ShortcutGroup[] = [
       { keys: ["Mod", ","], label: "設定を開く" },
       { keys: ["Mod", "Shift", "E"], label: "ファイルツリー" },
       { keys: ["Mod", "Shift", "B"], label: "ブラウザ" },
-      { keys: ["Mod", "Shift", "C"], label: "チャットに切り替え" },
-      { keys: ["Mod", "Shift", "D"], label: "エージェントに切り替え" },
+      { keys: ["Mod", "Shift", "C"], label: "チャットモードに切り替え" },
+      { keys: ["Mod", "Shift", "D"], label: "エージェントモードに切り替え" },
       { keys: ["?"], label: "この一覧を表示" },
+    ],
+  },
+  {
+    // These three are bound in `useAppShortcuts` only while the browser panel
+    // is visible; the qualifier keeps the sheet honest about when they work.
+    title: "ブラウザ（パネル表示時）",
+    items: [
+      { keys: ["Mod", "T"], label: "新しいタブ" },
+      { keys: ["Mod", "L"], label: "アドレスバーに移動" },
+      { keys: ["Mod", "R"], label: "ページを再読み込み" },
     ],
   },
   {
@@ -88,6 +103,9 @@ export function ShortcutHelp() {
           <Keyboard size={16} className="text-faint" aria-hidden="true" />
           {t("キーボードショートカット")}
         </DialogTitle>
+        <DialogDescription className="sr-only">
+          {t("キーの一覧です。? でも開けます。")}
+        </DialogDescription>
         <div className="mt-5 flex flex-col gap-5">
           {groups.map((group) => (
             <section key={group.title} className="flex flex-col gap-2">

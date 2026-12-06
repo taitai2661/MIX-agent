@@ -7,9 +7,11 @@
 //! history still routes sensibly on capabilities + quality priors alone.
 
 use std::collections::HashMap;
+use std::time::{Duration as StdDuration, Instant};
 
 use mixd_core::auto::{
-    AutoCandidate, AutoPriority, AutoSelectOptions, AutoSelection, CandidateSignals,
+    AutoCandidate, AutoPriority, AutoSelectOptions, AutoSelection, BreakerEvent, BreakerScope,
+    CandidateSignals, CircuitBreakers, RequestKind,
 };
 use mixd_core::runs::engine::TurnPerformance;
 use serde::Serialize;
@@ -35,6 +37,9 @@ type CandidateRow = (
     Option<String>,
     Option<String>,
 );
+
+/// Provider fields read before deciding whether to wait for a local runtime.
+type LocalRuntimeProviderRow = (Option<String>, Option<String>, Option<String>, Option<i64>);
 
 /// Every Auto candidate whose provider still exists, newest first.
 pub async fn fetch_auto_candidates(
@@ -128,7 +133,25 @@ struct FeedbackSummary {
 /// The old query read every rating ever written and filtered profiles in Rust.
 /// It is now bounded to 180 days (backed by an index) and weighted so last
 /// week's rating counts more than last year's.
+/// Reuse broader evidence when an exact profile is still cold.
+///
+/// Desktop profiles are `tokens:lang:…:task:…:diff:…`.  The coarse key drops
+/// the language/task/difficulty suffix and the legacy key keeps only the base
+/// capability bucket, mirroring Docker's exact > coarse > legacy hierarchy.
+fn profile_levels(profile: &str) -> HashMap<&str, f64> {
+    let mut levels = HashMap::new();
+    levels.insert(profile, 1.0);
+    if let Some(index) = profile.find(":lang:") {
+        levels.entry(&profile[..index]).or_insert(0.5);
+    }
+    if let Some(base) = profile.split(':').next() {
+        levels.entry(base).or_insert(0.25);
+    }
+    levels
+}
+
 async fn feedback_summary(pool: &sqlx::Pool<sqlx::Sqlite>, profile: &str) -> FeedbackSummary {
+    let levels = profile_levels(profile);
     type Row = (Option<String>, Option<String>, Option<String>, String);
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT json_extract(data, '$.modelId'), json_extract(data, '$.profile'), \
@@ -158,23 +181,80 @@ async fn feedback_summary(pool: &sqlx::Pool<sqlx::Sqlite>, profile: &str) -> Fee
             continue;
         }
         *out.total.entry(model_id.clone()).or_default() += weight;
-        if row_profile.as_deref() != Some(profile) {
+        let Some(row_profile) = row_profile else {
             continue;
-        }
+        };
+        let Some(level) = levels.get(row_profile.as_str()).copied() else {
+            continue;
+        };
         let entry = out.by_profile.entry(model_id).or_default();
         match value.as_str() {
-            "up" => entry.0 += weight,
-            "down" => entry.1 += weight,
+            "up" => entry.0 += weight * level,
+            "down" => entry.1 += weight * level,
             _ => unreachable!("value was checked above"),
         }
     }
+
+    // Implicit signals never touch `message_feedback`: explicit 👍/👎 keeps its
+    // strong weight and its unique `message_id` constraint. User actions that
+    // suggest dissatisfaction instead live in `auto_reliability_events` as
+    // `outcome = "implicit"`, with a deliberately smaller weight.
+    type ImplicitRow = (Option<String>, Option<String>, Option<String>, String);
+    let implicit: Vec<ImplicitRow> = sqlx::query_as(
+        "SELECT json_extract(data, '$.modelId'), json_extract(data, '$.classification'), \
+                json_extract(data, '$.profile'), created_at \
+           FROM auto_reliability_events \
+          WHERE owner_id = ? AND json_extract(data, '$.outcome') = 'implicit' \
+            AND created_at >= datetime('now', '-180 days')",
+    )
+    .bind(mixd_storage::records::SINGLE_USER_ID)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    for (model_id, kind, row_profile, created_at) in implicit {
+        let (Some(model_id), Some(weight)) = (model_id, implicit_weight(kind.as_deref())) else {
+            continue;
+        };
+        let Ok(ts) = chrono::DateTime::parse_from_rfc3339(&created_at) else {
+            continue;
+        };
+        let age_days = now
+            .signed_duration_since(ts.with_timezone(&chrono::Utc))
+            .num_seconds() as f64
+            / 86_400.0;
+        let weight = weight * 0.5f64.powf(age_days.max(0.0) / 60.0);
+        *out.total.entry(model_id.clone()).or_default() += weight;
+        if let Some(level) = row_profile
+            .as_deref()
+            .and_then(|value| levels.get(value))
+            .copied()
+        {
+            out.by_profile.entry(model_id).or_default().1 += weight * level;
+        }
+    }
     out
+}
+
+/// How strongly one implicit action counts as a "down" rating.
+///
+/// Editing the request and asking for a regeneration are stronger dissatisfaction
+/// signals than steering an in-flight Run, but all are weaker than an explicit
+/// 👎 so a single impatient click cannot undo a long track record.
+fn implicit_weight(kind: Option<&str>) -> Option<f64> {
+    match kind? {
+        "edit" => Some(0.60),
+        "regenerate" => Some(0.45),
+        "steer" => Some(0.30),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
 struct ReliabilitySignals {
     /// Penalty and reason keyed by model record id.
     by_model: HashMap<String, (f64, Option<String>)>,
+    /// Decayed Beta success probability per model record id.
+    success_probability: HashMap<String, f64>,
     /// Last authentication failure per provider. Applied to every candidate of
     /// that provider in `resolve_auto_model`, where the model/provider mapping
     /// is available.
@@ -201,11 +281,11 @@ async fn reliability_penalties(pool: &sqlx::Pool<sqlx::Sqlite>) -> ReliabilitySi
     let mut provider_models: HashMap<String, HashMap<String, Vec<chrono::DateTime<chrono::Utc>>>> =
         HashMap::new();
     let mut provider_auth: HashMap<String, Vec<chrono::DateTime<chrono::Utc>>> = HashMap::new();
+    let mut success_weight: HashMap<String, f64> = HashMap::new();
+    let mut failure_weight: HashMap<String, f64> = HashMap::new();
     for (raw, created_at) in rows {
         let value: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
-        if value.get("outcome").and_then(|v| v.as_str()) != Some("failure") {
-            continue;
-        }
+        let outcome = value.get("outcome").and_then(|v| v.as_str());
         let classification = value
             .get("classification")
             .and_then(|v| v.as_str())
@@ -214,6 +294,28 @@ async fn reliability_penalties(pool: &sqlx::Pool<sqlx::Sqlite>) -> ReliabilitySi
             continue;
         };
         let ts = ts.with_timezone(&chrono::Utc);
+        let age_days = now.signed_duration_since(ts).num_seconds() as f64 / 86_400.0;
+        let weight = 0.5f64.powf(age_days.max(0.0) / 7.0);
+        if let Some(model_id) = value.get("modelId").and_then(|v| v.as_str()) {
+            match outcome {
+                Some("success") => {
+                    *success_weight.entry(model_id.to_string()).or_default() += weight;
+                    continue;
+                }
+                Some("failure")
+                    if matches!(
+                        classification,
+                        "rate_limit" | "provider_5xx" | "timeout" | "transport" | "incomplete"
+                    ) =>
+                {
+                    *failure_weight.entry(model_id.to_string()).or_default() += weight;
+                }
+                _ => {}
+            }
+        }
+        if outcome != Some("failure") {
+            continue;
+        }
         let provider_id = value.get("providerId").and_then(|v| v.as_str());
         if classification == "auth" {
             if let Some(provider_id) = provider_id {
@@ -291,7 +393,65 @@ async fn reliability_penalties(pool: &sqlx::Pool<sqlx::Sqlite>) -> ReliabilitySi
             out.auth_providers.insert(provider_id.clone(), *latest);
         }
     }
+    // Hierarchical-ish Beta prior: conservative on a fresh install, and
+    // strong evidence can still move it.  Failure rows are availability
+    // failures only; auth/tool/context errors say nothing about model quality.
+    for model_id in success_weight.keys().chain(failure_weight.keys()) {
+        let success = success_weight.get(model_id).copied().unwrap_or(0.0);
+        let failure = failure_weight.get(model_id).copied().unwrap_or(0.0);
+        out.success_probability.insert(
+            model_id.clone(),
+            (8.0 + success) / (10.0 + success + failure),
+        );
+    }
     out
+}
+
+/// Rebuild the shared call-breaker from the persisted outcome stream.
+///
+/// `auto_reliability_events` is already written after every Auto turn and read
+/// by reliability scoring, so both sides see the same state across windows and
+/// processes — no new table, migration or public API. Success rows are written
+/// by [`record_turn_performance`]; older history that only has failures simply
+/// yields a shorter streak and cannot block a fresh install.
+async fn circuit_breakers(pool: &sqlx::Pool<sqlx::Sqlite>) -> CircuitBreakers {
+    type Row = (String, String);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT data, created_at FROM auto_reliability_events \
+          WHERE owner_id = ? AND created_at >= datetime('now', '-7 days') \
+          ORDER BY created_at ASC, rowid ASC",
+    )
+    .bind(mixd_storage::records::SINGLE_USER_ID)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut breakers = CircuitBreakers::default();
+    for (raw, created_at) in rows {
+        let Ok(ts) = chrono::DateTime::parse_from_rfc3339(&created_at) else {
+            continue;
+        };
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+        let event = match value.get("outcome").and_then(|v| v.as_str()) {
+            Some("success") => BreakerEvent::Success,
+            Some("failure") => match value.get("classification").and_then(|v| v.as_str()) {
+                Some("auth") => BreakerEvent::AuthFailure,
+                Some("rate_limit" | "provider_5xx" | "timeout" | "transport" | "incomplete") => {
+                    BreakerEvent::Failure
+                }
+                // context_overflow is a request-specific rejection, not an
+                // availability signal; implicit feedback is not a call at all.
+                _ => continue,
+            },
+            _ => continue,
+        };
+        let model_id = value.get("modelId").and_then(|v| v.as_str());
+        let provider_id = value.get("providerId").and_then(|v| v.as_str());
+        let (Some(model_id), Some(provider_id)) = (model_id, provider_id) else {
+            continue;
+        };
+        breakers.observe(model_id, provider_id, event, ts.with_timezone(&chrono::Utc));
+    }
+    breakers
 }
 
 /// One model's measured speed, from `auto_model_stats`.
@@ -451,6 +611,39 @@ pub async fn resolve_auto_model_excluding(
                 .to_string(),
         );
     }
+    // Shared circuit breaker: a tripped model or provider is removed before
+    // any provider call is made. The same function serves primary resolution
+    // and fallback resolution, so a broken candidate cannot be re-picked as a
+    // "fallback" either.
+    let mut breakers = circuit_breakers(pool).await;
+    let now = chrono::Utc::now();
+    let mut blocked: Vec<String> = Vec::new();
+    let candidates: Vec<AutoCandidate> = candidates
+        .into_iter()
+        .filter(|c| {
+            let model_open = breakers.is_open(BreakerScope::Model, &c.id, now);
+            let provider_open = breakers.is_open(BreakerScope::Provider, &c.provider_id, now);
+            if model_open || provider_open {
+                blocked.push(format!(
+                    "{}（{}）",
+                    c.model_name,
+                    if provider_open {
+                        "プロバイダ遮断"
+                    } else {
+                        "連続失敗で遮断"
+                    }
+                ));
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Err(
+            "Auto候補がすべて回路遮断中です。少し待ってから再試行してください。".to_string(),
+        );
+    }
     let required_tokens =
         estimate_required_tokens(context_parts, reserved_output_tokens, attachment_tokens);
     let profile = mixd_core::auto::routing_profile(content, mode, tools_required, has_image);
@@ -491,6 +684,7 @@ pub async fn resolve_auto_model_excluding(
                 _total_feedback: feedback.total.get(&c.id).copied().unwrap_or(0.0),
                 reliability_penalty: penalty.0,
                 reliability_reason: penalty.1,
+                reliability_probability: penalties.success_probability.get(&c.id).copied(),
                 speed_score: speed_scores.get(&c.id).copied().unwrap_or(0.0),
             },
         );
@@ -510,15 +704,65 @@ pub async fn resolve_auto_model_excluding(
         priority,
         request_key: request_key.to_string(),
         prefer_local,
+        request_kind: RequestKind::Initial,
     };
     let (selected, selection) =
         mixd_core::auto::select_auto_model(&candidates, &signals, &opts, excluded_ids)?;
+    let mut selection = selection;
+    if !blocked.is_empty() {
+        selection.reason = format!(
+            "{}。回路遮断中のため除外: {}",
+            selection.reason,
+            blocked.join("、")
+        );
+    }
+    record_auto_decision(pool, &selection).await;
     Ok(ResolvedAuto {
         model_id: selected.id.clone(),
         provider_id: selected.provider_id.clone(),
         context_window: selected.context_window,
         selection,
     })
+}
+
+/// Persist one routing decision.  The row contains only scores and model ids,
+/// never prompt text.  Retention is applied opportunistically here so the table
+/// stays bounded without a scheduler.
+async fn record_auto_decision(pool: &sqlx::Pool<sqlx::Sqlite>, selection: &AutoSelection) {
+    let mut value = match serde_json::to_value(selection) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    if let Some(scores) = value
+        .get_mut("candidate_scores")
+        .and_then(|v| v.as_object_mut())
+    {
+        let mut ranked: Vec<(String, f64)> = scores
+            .iter()
+            .map(|(id, item)| {
+                (
+                    id.clone(),
+                    item.get("score").and_then(|s| s.as_f64()).unwrap_or(0.0),
+                )
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let keep: std::collections::HashSet<String> =
+            ranked.into_iter().take(8).map(|(id, _)| id).collect();
+        scores.retain(|id, _| keep.contains(id));
+    }
+    let _ = sqlx::query(
+        "INSERT INTO auto_decisions (id, owner_id, run_id, data) VALUES (?, ?, NULL, ?)",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(mixd_storage::records::SINGLE_USER_ID)
+    .bind(value.to_string())
+    .execute(pool)
+    .await;
+    let _ =
+        sqlx::query("DELETE FROM auto_decisions WHERE created_at < datetime('now', '-90 days')")
+            .execute(pool)
+            .await;
 }
 
 /// Record one Auto turn outcome for future routing.
@@ -614,7 +858,22 @@ pub async fn record_turn_performance(
         failure_kind,
     )
     .await;
-    if let Some(kind) = failure_kind {
+    // The breaker needs to know when a streak ends. A success is an additive
+    // `outcome` value in the existing event table; `reliability_penalties`
+    // ignores anything that is not a failure, and feedback uses its own table.
+    if success {
+        record_auto_outcome(
+            pool,
+            &perf.model_id,
+            &perf.provider_id,
+            mode,
+            "success",
+            None,
+            Some(profile),
+            None,
+        )
+        .await;
+    } else if let Some(kind) = failure_kind {
         record_auto_outcome(
             pool,
             &perf.model_id,
@@ -759,7 +1018,11 @@ pub async fn set_message_feedback(
             .map_err(crate::error::cmd_err)?;
         return Ok(None);
     }
-    let value = value.unwrap();
+    // The early return above guarantees a value; destructure instead of
+    // `unwrap` so the compiler enforces it.
+    let Some(value) = value else {
+        return Ok(None);
+    };
     let data = serde_json::json!({
         "modelId": model_record_id,
         "profile": profile,
@@ -777,4 +1040,175 @@ pub async fn set_message_feedback(
     .await
     .map_err(crate::error::cmd_err)?;
     Ok(Some(value))
+}
+
+/// Record a user action that implicitly rates an Auto answer.
+///
+/// Explicit 👍/👎 is the only writer of `message_feedback`. Implicit signals
+/// (additional instruction, regeneration, edited request) are separate rows in
+/// `auto_reliability_events` with `outcome = "implicit"`, so a later explicit
+/// rating can still replace its own row without touching this history.
+pub async fn record_implicit_feedback(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    message_id: &str,
+    kind: &str,
+) {
+    if implicit_weight(Some(kind)).is_none() {
+        return;
+    }
+    let Ok(Some((raw,))) = sqlx::query_as::<_, (String,)>("SELECT data FROM messages WHERE id = ?")
+        .bind(message_id)
+        .fetch_optional(pool)
+        .await
+    else {
+        return;
+    };
+    let Ok(message) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    if message.get("role").and_then(|v| v.as_str()) != Some("assistant") {
+        return;
+    }
+    let Some(selection) = message.get("autoSelection") else {
+        return;
+    };
+    let Some(model_id) = selection.get("selected_id").and_then(|v| v.as_str()) else {
+        return;
+    };
+    let Some(profile) = selection.get("profile").and_then(|v| v.as_str()) else {
+        return;
+    };
+    let data = serde_json::json!({
+        "modelId": model_id,
+        "profile": profile,
+        "scope": "implicit_feedback",
+        "outcome": "implicit",
+        "classification": kind,
+        "messageId": message_id,
+    });
+    let _ =
+        sqlx::query("INSERT INTO auto_reliability_events (id, owner_id, data) VALUES (?, ?, ?)")
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(mixd_storage::records::SINGLE_USER_ID)
+            .bind(data.to_string())
+            .execute(pool)
+            .await;
+}
+
+/// Rate the latest Auto-answered assistant message of a conversation.
+pub async fn record_implicit_feedback_for_conversation(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    conversation_id: &str,
+    kind: &str,
+) {
+    let Ok(Some((id,))) = sqlx::query_as::<_, (String,)>(
+        "SELECT id FROM messages \
+          WHERE conversation_id = ? \
+            AND json_extract(data, '$.role') = 'assistant' \
+            AND json_extract(data, '$.autoSelection') IS NOT NULL \
+          ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(conversation_id)
+    .fetch_optional(pool)
+    .await
+    else {
+        return;
+    };
+    record_implicit_feedback(pool, &id, kind).await;
+}
+
+/// Make sure a managed local runtime chosen by Auto has finished starting.
+///
+/// This goes through the same `LocalRuntimeManager` as the `local_runtime_start`
+/// command, so process ownership, suppression of an explicit Stop and the
+/// in-flight start at app launch stay consistent. When auto-start is off and no
+/// start is in flight we do nothing: the existing pre-content fallback chain
+/// still handles a stopped runtime instead of turning it into a hard error.
+pub async fn wait_for_local_runtime(
+    state: &crate::AppState,
+    provider_id: &str,
+) -> Result<(), String> {
+    let pool = state.storage.pool();
+    let row: Option<LocalRuntimeProviderRow> = sqlx::query_as(
+        "SELECT json_extract(data, '$.kind'), json_extract(data, '$.preset'), \
+                    json_extract(data, '$.baseUrl'), json_extract(data, '$.local.autoStart') \
+               FROM providers WHERE id = ?",
+    )
+    .bind(provider_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((kind, preset, base_url, auto_start_override)) = row else {
+        return Ok(());
+    };
+    if !crate::commands::providers::is_managed_provider(
+        kind.as_deref(),
+        preset.as_deref(),
+        base_url.as_deref(),
+    ) {
+        return Ok(());
+    }
+    let slug = preset.or(kind).unwrap_or_default();
+    if slug.is_empty() {
+        return Ok(());
+    }
+    let global_auto_start = crate::commands::settings::read_settings(pool)
+        .await
+        .ok()
+        .map(|settings| settings.local_auto_start)
+        .unwrap_or(false);
+    let auto_start = auto_start_override
+        .map(|value| value != 0)
+        .unwrap_or(global_auto_start);
+    let mut snapshot = state
+        .local_runtime
+        .snapshot()
+        .await
+        .into_iter()
+        .find(|runtime| runtime.slug == slug);
+    let Some(mut runtime) = snapshot.take() else {
+        return Ok(());
+    };
+    if runtime.online || runtime.auto_start_suppressed {
+        return Ok(());
+    }
+    let starting = matches!(runtime.state.as_str(), "starting" | "unknown");
+    if auto_start && runtime.can_start {
+        let label = runtime.label.clone();
+        runtime =
+            state.local_runtime.start(&slug).await.map_err(|err| {
+                format!("ローカルランタイム {label} を起動できませんでした: {err}")
+            })?;
+    } else if !starting {
+        return Ok(());
+    }
+    if !runtime.online && starting {
+        // A start may already be running from app startup; poll the same
+        // snapshot the UI uses rather than starting a second process.
+        let deadline = Instant::now() + StdDuration::from_secs(30);
+        while Instant::now() < deadline {
+            tokio::time::sleep(StdDuration::from_millis(250)).await;
+            let Some(next) = state
+                .local_runtime
+                .snapshot()
+                .await
+                .into_iter()
+                .find(|candidate| candidate.slug == slug)
+            else {
+                break;
+            };
+            runtime = next;
+            if runtime.online || !matches!(runtime.state.as_str(), "starting" | "unknown") {
+                break;
+            }
+        }
+    }
+    if !runtime.online {
+        return Err(format!(
+            "Autoが選択したローカルランタイム {} の起動が完了していません。",
+            runtime.label
+        ));
+    }
+    Ok(())
 }

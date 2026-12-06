@@ -8,8 +8,6 @@ frozen Run snapshot, budget-aware history and retrieved context.
 import base64
 
 from fastapi import HTTPException
-from starlette.concurrency import run_in_threadpool
-
 from mix_agent import config, project_docs
 from mix_agent import todos as conversation_todos
 from mix_agent.api.common import own
@@ -20,11 +18,6 @@ from mix_agent.context import retrievers as context_retrievers
 from mix_agent.context import task_state as context_task_state
 from mix_agent.db.models import Project
 from mix_agent.memory import service as memory
-from mix_agent.runs.engine_support import auto_retry_count
-from mix_agent.runs.mode_policy import apply_mode_defaults, mode_prompt, tool_allowed
-from mix_agent.tools.execute import runner_request
-from mix_agent.tools.registry import registry
-
 from mix_agent.prompt_policy import (
     ARTIFACT_POLICY,
     CHAT_TOOL_HINT,
@@ -33,6 +26,11 @@ from mix_agent.prompt_policy import (
     SCHEDULED_POLICY,
     TOOL_USE_POLICY,
 )
+from mix_agent.runs.engine_support import auto_retry_count
+from mix_agent.runs.mode_policy import apply_mode_defaults, mode_prompt, tool_allowed
+from mix_agent.tools.execute import runner_request
+from mix_agent.tools.registry import registry
+from starlette.concurrency import run_in_threadpool
 
 
 def _handle_explicit_memory_requests(db, owner_id, content, temporary_mode):

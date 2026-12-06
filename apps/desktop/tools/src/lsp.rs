@@ -296,8 +296,11 @@ impl Session {
                     "workspaceFolders": [{ "uri": root_uri, "name": "workspace" }],
                     // rust-analyzer runs `cargo check`, build scripts and
                     // proc-macros by default — arbitrary code from the opened
-                    // repository. The tool is approval-gated too, but disable
-                    // the automatic execution paths as defence in depth.
+                    // repository. The tool is approval-gated (a call can start
+                    // a server), and this disables those execution paths for
+                    // Rust as defence in depth. Other language servers do not
+                    // have an equivalent switch, which is why the approval
+                    // gate is not per-language.
                     "initializationOptions": if lang == Lang::Rust {
                         json!({
                             "cargo": {
@@ -799,11 +802,12 @@ impl Tool for LspTool {
             "required": ["action", "path"]
         })
     }
-    fn is_sensitive(&self, _args: &Value) -> bool {
-        // Starting a language server executes code from the opened repository
-        // (cargo check / build scripts / proc macros) and inherits the user's
-        // environment. Never dispatch it without an approval decision.
-        true
+    /// Any call may start a language server, which executes build scripts and
+    /// proc macros from the opened repository. The run engine only grades
+    /// `terminal` commands, so this tool keeps its own `Ask` gate rather than
+    /// inheriting the permissive default.
+    fn decision_for(&self, _args: &Value) -> crate::permission::PermissionDecision {
+        crate::permission::PermissionDecision::Ask
     }
     fn pattern_target(&self, args: &Value) -> Option<String> {
         args.get("path").and_then(Value::as_str).map(str::to_string)

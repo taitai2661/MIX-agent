@@ -99,6 +99,7 @@ export function ThreadList(props: ThreadListProps) {
     otherSurfaceLabel,
     onSwitchSurface,
   } = props;
+  void isAgent;
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- key delegation over native buttons
@@ -336,9 +337,7 @@ export function ThreadList(props: ThreadListProps) {
                 title={
                   filtering && !searching
                     ? t("該当するスレッドがありません")
-                    : isAgent
-                      ? t("一致するコーディングがありません")
-                      : t("一致するチャットがありません")
+                    : t("一致するスレッドがありません")
                 }
                 onClear={
                   filtering && !searching
@@ -372,16 +371,8 @@ export function ThreadList(props: ThreadListProps) {
       ) : (
         <EmptyState
           compact
-          title={
-            isAgent
-              ? t("コーディング履歴がありません")
-              : t("チャット履歴がありません")
-          }
-          sub={
-            isAgent
-              ? t("新しいコーディングを始めましょう")
-              : t("新しい会話を始めましょう")
-          }
+          title={t("スレッド履歴がありません")}
+          sub={t("新しいスレッドを始めましょう")}
           action={
             <Button size="sm" variant="ghost" onClick={onSwitchSurface}>
               {tf("{label}の履歴を見る", { label: otherSurfaceLabel })}

@@ -3,8 +3,8 @@
 import base64
 import binascii
 import os
-from pathlib import Path, PurePosixPath
 import shutil
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 LIMIT = 64 * 1024 * 1024

@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { TodoPane, normalizeTodos } from "./TodoPane";
+
+beforeEach(() => setLanguage("ja"));
 
 describe("TodoPane", () => {
   it("renders statuses, progress, and hides phase markers", () => {

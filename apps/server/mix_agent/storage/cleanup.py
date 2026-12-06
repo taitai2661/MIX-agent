@@ -6,8 +6,6 @@ module manageable.  They are re-exported from routes.py for backward compat.
 
 from datetime import timedelta
 
-from sqlalchemy import delete, select
-
 from mix_agent import config
 from mix_agent.db.models import (
     Approval,
@@ -24,6 +22,7 @@ from mix_agent.db.models import (
     ToolCall,
     now,
 )
+from sqlalchemy import delete, select
 
 _LAST_HISTORY_PURGE = None
 TERMINAL_RUN_STATES = ("completed", "failed", "cancelled", "interrupted")

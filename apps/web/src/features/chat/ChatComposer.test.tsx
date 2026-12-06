@@ -1,10 +1,13 @@
 import type { Row } from "@/app/api";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 
 import { ChatComposer, type ChatComposerProps } from "./ChatComposer";
 import type { Artifact, ChatModel, PermissionRule, Tool } from "./types";
+
+beforeEach(() => setLanguage("ja"));
 
 const noop = () => {};
 

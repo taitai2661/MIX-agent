@@ -1,8 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import Float, case, cast, func, select
-
 from mix_agent.api.common import (
     context,
 )
@@ -17,6 +15,7 @@ from mix_agent.db.models import (
     PerformanceEvent,
     Provider,
 )
+from sqlalchemy import Float, case, cast, func, select
 
 router = APIRouter(prefix="/api/v1")
 

@@ -22,8 +22,8 @@ const SURFACES: SurfaceMeta[] = [
   },
   {
     id: "desktop-agent",
-    label: "コーディング",
-    shortLabel: "コード",
+    label: "エージェント",
+    shortLabel: "エージェント",
     hint: "ファイル編集とターミナルを使うワークスペース。",
     Icon: Bot,
   },

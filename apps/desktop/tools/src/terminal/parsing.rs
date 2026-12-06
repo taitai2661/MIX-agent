@@ -84,10 +84,9 @@ pub(crate) fn parse_user_status(
 
 /// Cap the returned output, saying how much was dropped.
 ///
-/// Shared with the workspace `git_diff` preview path via
-/// [`truncate_to_char_boundary`]: both caps must cut on a character boundary
-/// (the release profile is `panic = "abort"`), so the boundary walk lives in
-/// one place. See `app/src/commands/workspace.rs` (`git_diff` truncation).
+/// Byte-oriented head/tail cap stays local: it bounds a raw command output
+/// buffer (not a UI string), so the char-oriented `mixd_core::redact` helpers
+/// do not fit. The char-boundary walks below keep UTF-8 whole.
 pub(crate) fn truncate_output(text: &str) -> String {
     if text.len() <= MAX_OUTPUT_BYTES {
         return text.to_string();

@@ -2,9 +2,7 @@ import base64
 import json
 
 import pytest
-
-from mix_agent.providers import adapters, chatgpt
-from mix_agent.providers import chatgpt_config
+from mix_agent.providers import adapters, chatgpt, chatgpt_config
 from mix_agent.providers.adapters import Adapter, ProviderConfigurationError
 
 
@@ -614,3 +612,25 @@ def test_embedding_provider_selection_skips_chatgpt():
     )
     assert not mem_embeddings.provider_can_embed(chatgpt_row)
     assert mem_embeddings.provider_can_embed(openai_row)
+
+
+def test_window_id_uses_half_up_hours_like_desktop():
+    """Window ids under 6h are the 5h window; larger ones round half-up like Rust."""
+    assert chatgpt._window_id(9000, "fallback") == "5h"
+    assert chatgpt._window_id(27000, "fallback") == "8h"
+    assert chatgpt._window_id(0, "fallback") == "fallback"
+    assert chatgpt._window_id(6 * 3600 - 1, "fallback") == "5h"
+    assert chatgpt._window_id(6 * 86400, "fallback") == "week"
+
+
+@pytest.mark.asyncio
+async def test_refresh_markers_are_permanent_regardless_of_status(monkeypatch):
+    """A gone refresh token is permanent even when the backend answers 5xx."""
+    monkeypatch.setattr(
+        chatgpt.httpx,
+        "AsyncClient",
+        lambda **kwargs: _Client(_Response(500, {}, "invalid_grant")),
+    )
+    with pytest.raises(chatgpt.ChatGptError) as error:
+        await chatgpt.refresh_credentials(chatgpt.ChatGptCredentials(access_token="a", refresh_token="r"))
+    assert error.value.code == chatgpt.AUTH_EXPIRED

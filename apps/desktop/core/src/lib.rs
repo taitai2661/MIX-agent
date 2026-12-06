@@ -7,6 +7,7 @@
 
 pub mod auto;
 pub mod context;
+pub mod embeddings;
 pub mod instructions;
 pub mod knowledge;
 pub mod memory;
@@ -19,8 +20,10 @@ pub mod pricing;
 pub mod prompt;
 pub mod providers_bridge;
 pub mod recall_fixture;
+pub mod redact;
 pub mod reliability;
 pub mod retrieval;
+pub mod retrieval_tokenizer;
 pub mod routing;
 pub mod runs;
 pub mod schedule;

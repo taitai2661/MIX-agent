@@ -13,6 +13,20 @@ import type { SettingsView } from "@/lib/types";
 
 export const SETTINGS_QUERY_KEY = ["settings"] as const;
 
+/** The single settings read config for every consumer.
+ *
+ * The form edits this cache entry in place with `staleTime: Infinity`. With the
+ * default (0) a view switch refetched the server row and silently discarded the
+ * user's in-flight draft before the autosave debounce fired. Window focus must
+ * behave the same for every observer: a differing `refetchOnWindowFocus` made
+ * one pane reload the row another pane was still editing. */
+export const SETTINGS_QUERY_OPTIONS = {
+  queryKey: SETTINGS_QUERY_KEY,
+  queryFn: api.getSettings,
+  staleTime: Infinity,
+  refetchOnWindowFocus: false,
+} as const;
+
 /**
  * The last persisted settings row, serialised.
  *
@@ -106,6 +120,10 @@ export const DEFAULT_SETTINGS: SettingsView = {
   // Backend default: one day, so an approval prompt survives a trip away from
   // the desk. The executor clamps anything outside 1 minute–7 days.
   approval_ttl_minutes: 24 * 60,
+  // Legacy key kept for the settings contract: the only surface is the run
+  // status bar's 承認 action, which opens the review drawer. The backend
+  // normalises old `banner` rows to this value.
+  approval_display: "status",
   monthly_budget_usd: null,
   // SQLCipher is not wired yet; the only honest value is `false`.
   database_encryption: false,
@@ -140,15 +158,8 @@ export const DEFAULT_SETTINGS: SettingsView = {
  * finishes (which would make a later Save persist them). */
 export function useSettingsForm() {
   const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: SETTINGS_QUERY_KEY,
-    queryFn: api.getSettings,
-    // The form edits the query cache directly. A fresh observer (switching
-    // Settings tabs) with the default staleTime 0 refetched on mount and threw
-    // those edits away without warning, leaving the Save flow unusable unless
-    // the user never left the tab. Invalidation after a save still refetches.
-    staleTime: Infinity,
-  });
+  // One cache entry for every settings reader; the form edits it in place.
+  const query = useQuery(SETTINGS_QUERY_OPTIONS);
   const loaded = query.data !== undefined;
   const data = query.data ?? DEFAULT_SETTINGS;
   const baseline = useSettingsBaseline((state) => state.baseline);

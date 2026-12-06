@@ -1,6 +1,6 @@
 {
   "name": "mix-agent-desktop-workspace",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "private": true,
   "license": "Apache-2.0",
   "description": "MIX-agent Desktop \u2014 Rust + Tauri 2 + React workspace root",
@@ -20,6 +20,7 @@
     "rust:fmt": "cargo fmt --all",
     "rust:fmt:check": "cargo fmt --all -- --check",
     "rust:clippy": "cargo clippy --workspace --all-targets -- -D warnings",
+    "rust:deny": "cargo deny --manifest-path ./Cargo.toml check",
     "rust:test": "cargo test --workspace --all-targets",
     "rust:clean": "cargo clean --profile dev",
     "rust:clean:all": "cargo clean",

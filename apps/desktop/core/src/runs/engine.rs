@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 use crate::mode::Mode;
+use crate::retrieval::EmbeddingSource;
 use crate::runs::budget::{Budget, BudgetVerdict};
 use crate::runs::checkpoint_store::CheckpointStore;
 use crate::runs::mode_policy::AgentModePolicy;
@@ -105,6 +106,15 @@ pub struct RunEngine {
     /// Per-run wake-ups for a blocked `ask_user`. `steer` notifies the waiter
     /// instead of making it poll, and `release_run` drops the entry with the run.
     pub steering_notifies: Arc<tokio::sync::Mutex<HashMap<RunId, Arc<tokio::sync::Notify>>>>,
+    /// Checkpoint state restored by `resume_run`, keyed by the new (same) run
+    /// id. The run loop owns its ledger/summary instances locally; keeping the
+    /// restored record here makes it available to the resumed execution without
+    /// mutating a request that is also the dispatch audit record.
+    pub restored_checkpoints: Arc<tokio::sync::Mutex<HashMap<RunId, CheckpointState>>>,
+    /// Optional embedding source resolved by the app layer (where the Keychain
+    /// lives) and handed to automatic context recall for this run. `None` keeps
+    /// the lexical-only path. Keyed by run so concurrent runs cannot cross-talk.
+    pub embeddings: Arc<tokio::sync::Mutex<HashMap<RunId, EmbeddingSource>>>,
 }
 
 /// One queued user message, with the sequence assigned at enqueue time.
@@ -162,7 +172,9 @@ impl Default for RunCancellation {
 /// A file's content before a Run first changed it.
 ///
 /// `previous: None` means the file did not exist, so reverting deletes it.
-#[derive(Debug, Clone)]
+/// Serialised so the undo ledger can travel with a checkpoint; the in-memory
+/// ledger still keeps the originals until a revert has actually succeeded.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct FileSnapshot {
     pub path: std::path::PathBuf,
     pub previous: Option<Vec<u8>>,
@@ -174,12 +186,31 @@ pub struct FileSnapshot {
 /// the run the user was about to undo while keeping an ancient one. Keeping
 /// the order in a deque makes eviction predictable and lets `release_run` age
 /// entries out after the undo window.
-#[derive(Default)]
 pub struct SnapshotLedger {
     entries: std::collections::VecDeque<(RunId, Instant, Vec<FileSnapshot>)>,
+    /// Undo window. Production always uses `helpers::SNAPSHOT_TTL`; tests can
+    /// shrink it so a simulated pause does not need a huge `Instant` offset.
+    ttl: Duration,
+}
+
+impl Default for SnapshotLedger {
+    fn default() -> Self {
+        Self {
+            entries: std::collections::VecDeque::new(),
+            ttl: helpers::SNAPSHOT_TTL,
+        }
+    }
 }
 
 impl SnapshotLedger {
+    #[cfg(test)]
+    fn with_ttl(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            ..Self::default()
+        }
+    }
+
     /// The entry for `run_id`, creating it if absent and promoting it to the
     /// most-recently-used end.
     ///
@@ -200,9 +231,9 @@ impl SnapshotLedger {
             self.entries.push_back((run_id, now, Vec::new()));
         }
         // Age out stale runs other than the one we just promoted/refreshed.
-        self.entries.retain(|(id, stamp, _)| {
-            *id == run_id || now.duration_since(*stamp) < helpers::SNAPSHOT_TTL
-        });
+        let ttl = self.ttl;
+        self.entries
+            .retain(|(id, stamp, _)| *id == run_id || now.duration_since(*stamp) < ttl);
         while self.entries.len() > helpers::MAX_SNAPSHOT_RUNS {
             self.entries.pop_front();
         }
@@ -237,8 +268,9 @@ impl SnapshotLedger {
 
     /// Age out undo history older than the window.
     pub(crate) fn drop_stale(&mut self, now: Instant) {
+        let ttl = self.ttl;
         self.entries
-            .retain(|(_, stamp, _)| now.duration_since(*stamp) < helpers::SNAPSHOT_TTL);
+            .retain(|(_, stamp, _)| now.duration_since(*stamp) < ttl);
     }
 
     #[cfg(test)]
@@ -276,7 +308,14 @@ impl RunEngine {
         // every-10 checkpointing (30 snapshots) plus headroom. The trim is per
         // run (`WHERE run_id = ?`), so a smaller keep would evict the early
         // checkpoints a long run would most want to resume from.
-        let checkpoints = Arc::new(CheckpointStore::new(CHECKPOINT_KEEP));
+        // One ledger shared with the checkpoint store: a snapshot written by
+        // the run loop must include the same undo history the engine can
+        // restore on resume.
+        let snapshots = Arc::new(tokio::sync::Mutex::new(SnapshotLedger::default()));
+        let checkpoints = Arc::new(CheckpointStore::with_snapshots(
+            CHECKPOINT_KEEP,
+            snapshots.clone(),
+        ));
         Self {
             storage,
             providers: Arc::new(ProviderRegistry::default()),
@@ -294,10 +333,64 @@ impl RunEngine {
             steering: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             steering_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             steering_notifies: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
-            snapshots: Arc::new(tokio::sync::Mutex::new(SnapshotLedger::default())),
+            restored_checkpoints: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            embeddings: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            snapshots,
             read_fingerprints: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
     }
+
+    /// Reinstall the in-memory layers captured in a checkpoint before a resumed
+    /// Run is spawned.
+    ///
+    /// Undo history is restored into the live ledger so a resume can still
+    /// revert the files it changed before the interruption. The remaining
+    /// layers (verification, stagnation, summary, todos) are kept in
+    /// `restored_checkpoints` for the run loop to pick up; they are plain data
+    /// because their live owners are created inside `execute`.
+    pub async fn restore_checkpoint_state(&self, run_id: RunId, state: CheckpointState) {
+        {
+            let mut ledger = self.snapshots.lock().await;
+            let restored = ledger.entry(run_id);
+            restored.clear();
+            restored.extend(state.undo_snapshots.iter().cloned());
+        }
+        helpers::forget_checkpoint_head(run_id).await;
+        self.restored_checkpoints.lock().await.insert(run_id, state);
+    }
+
+    /// The checkpoint state restored for `run_id`, if any.
+    pub async fn restored_checkpoint(&self, run_id: RunId) -> Option<CheckpointState> {
+        self.restored_checkpoints.lock().await.get(&run_id).cloned()
+    }
+
+    /// Install the embedding source resolved by the app for this run. The app
+    /// owns the Keychain, so the core cannot derive one on its own; `None` is
+    /// the honest "no embeddings configured" answer and stays cached per run.
+    pub async fn set_embedding(&self, run_id: RunId, source: Option<EmbeddingSource>) {
+        let mut embeddings = self.embeddings.lock().await;
+        match source {
+            Some(source) => {
+                embeddings.insert(run_id, source);
+            }
+            None => {
+                embeddings.remove(&run_id);
+            }
+        }
+    }
+
+    /// Source for automatic context recall during this run.
+    pub async fn embedding_for(&self, run_id: RunId) -> Option<EmbeddingSource> {
+        self.embeddings.lock().await.get(&run_id).cloned()
+    }
+}
+
+/// Head state captured for a run by its last `render_head` call.
+///
+/// `CheckpointStore` lives in a sibling module, so this is the narrow bridge
+/// it uses to include the current goal / checklist in a new checkpoint.
+pub(crate) async fn captured_checkpoint_state(run_id: RunId) -> CheckpointState {
+    helpers::captured_checkpoint_state(run_id).await
 }
 fn parse_status(value: &str) -> Option<RunStatus> {
     match value {
@@ -614,7 +707,7 @@ pub struct RunRequest {
 }
 
 /// One candidate the engine may switch to after a pre-content provider failure.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AutoFallback {
     pub model_id: String,
     pub provider_id: String,
@@ -670,6 +763,206 @@ pub struct CheckpointSnapshot {
     #[serde(default)]
     pub tool_calls: u32,
     pub messages: Vec<HistoryMessage>,
+}
+
+/// Everything the run loop keeps in memory besides the transcript.
+///
+/// `CheckpointSnapshot` deliberately stays a three-field struct: existing
+/// callers and persisted checkpoints construct it that way. The rest of the
+/// run state travels as this companion record, written under `"state"` in the
+/// same checkpoint JSON row. Every field is `Default`-able and the container
+/// itself is `#[serde(default)]`, so a checkpoint written before this record
+/// existed still loads cleanly.
+///
+/// The shapes below are intentionally plain data (strings and vectors) rather
+/// than the engine's live types: the live types either own private state in
+/// sibling modules or are not serialisable, and a persisted record must never
+/// depend on their internals.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CheckpointState {
+    /// Strict-verification ledger: which effects still need a confirming read
+    /// and which changed files still need the project's own check.
+    pub verification: VerificationCheckpoint,
+    /// The run's todo checklist, in stable id order.
+    pub todos: Vec<TodoCheckpoint>,
+    /// Recent stagnation signals and the resources already read.
+    pub stagnation: StagnationCheckpoint,
+    /// Pre-edit file contents, so Undo still works after a resume.
+    pub undo_snapshots: Vec<FileSnapshot>,
+    /// Generation parameters chosen for the original run.
+    pub generation: GenerationCheckpoint,
+    /// Pre-resolved Auto candidates, in fallback order.
+    pub auto_fallbacks: Vec<AutoFallback>,
+    /// Routing / summarisation configuration and the tiered summary itself.
+    pub tier: TierCheckpoint,
+    /// Per-run counters that must not restart at zero on resume.
+    pub counters: CounterCheckpoint,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct VerificationCheckpoint {
+    /// Effect key → reason it needs verification.
+    pub outstanding: std::collections::BTreeMap<String, String>,
+    /// Keys already confirmed by a read.
+    pub confirmed: Vec<String>,
+    /// Workspace root used to normalise path keys.
+    pub root: Option<String>,
+    pub last_reason: Option<String>,
+    pub verify_command: Option<String>,
+    /// Changed paths still waiting for `verify_command`.
+    pub unverified: Vec<String>,
+    /// Provenance of the command that last cleared the check gate.
+    pub verified_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TodoCheckpoint {
+    pub id: usize,
+    pub content: String,
+    /// One of `pending`, `in_progress`, `completed`. Kept as a string so the
+    /// record stays independent of the tools crate's enum.
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct StagnationCheckpoint {
+    /// Signals as their snake_case names, oldest first.
+    pub window: Vec<String>,
+    pub seen_reads: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct GenerationCheckpoint {
+    pub temperature: Option<f32>,
+    pub reasoning: Option<ReasoningControl>,
+    pub max_tokens: Option<u32>,
+    pub keep_alive: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct TierCheckpoint {
+    pub step_models: Vec<TierModelCheckpoint>,
+    pub monthly_pressure: f32,
+    /// The active / archived context summary.
+    pub summary: crate::context::TieredSummary,
+    /// Goal, plan, pending work and facts kept verbatim in the head block.
+    pub task_state: crate::context::TaskState,
+    /// Policy switches captured at checkpoint time, when the caller had them.
+    pub context_tiered_summary: Option<bool>,
+    pub checkpoint_every_steps: Option<u32>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TierModelCheckpoint {
+    pub tier: String,
+    pub model_id: String,
+    pub provider_id: String,
+    pub context_window: u32,
+    pub keep_alive: Option<String>,
+    #[serde(default = "default_task_quality")]
+    pub task_quality: [f64; 7],
+    #[serde(default = "default_half")]
+    pub reliability: f64,
+    #[serde(default)]
+    pub speed: f64,
+    #[serde(default)]
+    pub cost: f64,
+    #[serde(default)]
+    pub is_local: bool,
+}
+
+fn default_task_quality() -> [f64; 7] {
+    [0.5; 7]
+}
+
+fn default_half() -> f64 {
+    0.5
+}
+
+impl TierModelCheckpoint {
+    pub fn new(model: &crate::routing::TierModel) -> Self {
+        Self {
+            tier: model.tier.as_str().to_string(),
+            model_id: model.model_id.clone(),
+            provider_id: model.provider_id.clone(),
+            context_window: model.context_window,
+            keep_alive: model.keep_alive.clone(),
+            task_quality: model.task_quality,
+            reliability: model.reliability,
+            speed: model.speed,
+            cost: model.cost,
+            is_local: model.is_local,
+        }
+    }
+
+    /// Unknown tier names fall back to the base tier rather than discarding the
+    /// whole routing table when a checkpoint predates a tier rename.
+    pub fn into_tier_model(self) -> crate::routing::TierModel {
+        let tier = match self.tier.as_str() {
+            "cheap" => crate::routing::StepTier::Cheap,
+            "local" => crate::routing::StepTier::Local,
+            _ => crate::routing::StepTier::Strong,
+        };
+        crate::routing::TierModel {
+            tier,
+            model_id: self.model_id,
+            provider_id: self.provider_id,
+            context_window: self.context_window,
+            keep_alive: self.keep_alive,
+            task_quality: self.task_quality,
+            reliability: self.reliability,
+            speed: self.speed,
+            cost: self.cost,
+            is_local: self.is_local,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CounterCheckpoint {
+    pub pending_provider_errors: u32,
+    pub unverified_repair_turns: u32,
+    pub auto_verified: bool,
+    pub plan_approved: bool,
+    /// Consecutive summariser failures, used by the context fallback.
+    pub summary_failures: u32,
+}
+
+/// Apply a restored checkpoint state to the request the resume spawns.
+///
+/// Request-level settings (generation parameters, Auto candidates, tier
+/// routing) are part of the dispatch record; restoring them here means the
+/// first resumed turn sees exactly the settings the original run used. The
+/// in-memory-only layers (verification, stagnation, summary, undo) are handed
+/// to the engine separately by `resume_run`.
+pub fn apply_checkpoint_state_to_request(request: &mut RunRequest, state: &CheckpointState) {
+    request.temperature = state.generation.temperature;
+    request.reasoning = state.generation.reasoning;
+    request.max_tokens = state.generation.max_tokens;
+    if state.generation.keep_alive.is_some() {
+        request.keep_alive = state.generation.keep_alive.clone();
+    }
+    if !state.auto_fallbacks.is_empty() {
+        request.auto_fallbacks = state.auto_fallbacks.clone();
+    }
+    if !state.tier.step_models.is_empty() {
+        request.step_models = state
+            .tier
+            .step_models
+            .iter()
+            .cloned()
+            .map(TierModelCheckpoint::into_tier_model)
+            .collect();
+    }
+    if state.tier.monthly_pressure > 0.0 {
+        request.monthly_pressure = state.tier.monthly_pressure;
+    }
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -842,6 +1135,7 @@ mod execute_tests {
                 provider_id: "cheap-p".to_string(),
                 context_window: 4096,
                 keep_alive: None,
+                ..Default::default()
             }],
             monthly_pressure: 0.0,
         };
@@ -955,6 +1249,34 @@ mod execute_tests {
 }
 
 #[cfg(test)]
+mod tier_checkpoint_compat_tests {
+    use super::TierModelCheckpoint;
+
+    /// A v9 checkpoint wrote `step_models` entries with only the identity
+    /// fields. Every newer field carries `#[serde(default)]`, so that JSON
+    /// must still load instead of failing the whole resume.
+    #[test]
+    fn a_v9_tier_model_without_the_new_fields_still_loads() {
+        let raw = serde_json::json!({
+            "tier": "cheap",
+            "model_id": "p1:cheap",
+            "provider_id": "p1",
+            "context_window": 8000,
+        });
+        let parsed: TierModelCheckpoint = serde_json::from_value(raw).expect("v9 entry must load");
+        assert_eq!(parsed.task_quality, [0.5; 7]);
+        assert_eq!(parsed.reliability, 0.5);
+        assert_eq!(parsed.speed, 0.0);
+        assert_eq!(parsed.cost, 0.0);
+        assert!(!parsed.is_local);
+        assert!(parsed.keep_alive.is_none());
+        let restored = parsed.into_tier_model();
+        assert_eq!(restored.tier, crate::routing::StepTier::Cheap);
+        assert_eq!(restored.model_id, "p1:cheap");
+    }
+}
+
+#[cfg(test)]
 mod snapshot_tests {
     use super::*;
 
@@ -1005,18 +1327,35 @@ mod snapshot_tests {
 
     #[test]
     fn re_editing_a_run_after_the_ttl_keeps_its_undo_history() {
-        let mut ledger = SnapshotLedger::default();
+        // A short injected window keeps the simulated pause small.
+        let mut ledger = SnapshotLedger::with_ttl(Duration::from_secs(1));
         let id = RunId::new_v4();
         ledger.entry(id).push(FileSnapshot {
             path: std::path::PathBuf::from("a.rs"),
             previous: Some(b"before".to_vec()),
         });
-        // Simulate a pause longer than the undo window between two edits.
-        // Anchor in the future: subtracting the TTL from `Instant::now()`
-        // overflows on Windows, where Instants start at boot time.
-        let future = Instant::now() + helpers::SNAPSHOT_TTL + Duration::from_secs(2);
-        ledger.entries.back_mut().unwrap().1 =
-            future - helpers::SNAPSHOT_TTL - Duration::from_secs(1);
+        // `entry()` compares stamps against its own `Instant::now()`, so the
+        // stamp must really be in the past: anchoring it in the future makes
+        // `duration_since` saturate to zero and hides the regression.
+        // `checked_sub` avoids underflow on Windows, where Instants cannot
+        // precede boot; in that rare case an empty window makes the stamp stale.
+        let now = Instant::now();
+        let (stamp, ttl) = match now.checked_sub(Duration::from_millis(1_500)) {
+            Some(stale) => (stale, Duration::from_secs(1)),
+            None => (now, Duration::ZERO),
+        };
+        ledger.ttl = ttl;
+        ledger.entries.back_mut().unwrap().1 = stamp;
+
+        // Prove the stamp really is outside the window: the old "drop stale
+        // first" order would evict this run before it could refresh the stamp.
+        let mut control = SnapshotLedger::with_ttl(ttl);
+        control.entries.push_back((id, stamp, Vec::new()));
+        control.drop_stale(Instant::now());
+        assert!(
+            control.get(id).is_none(),
+            "the seeded stamp must be stale under the injected window"
+        );
 
         // `entry` used to call `drop_stale` first, which removed this run's only
         // snapshot before it had a chance to refresh the stamp.

@@ -4,7 +4,6 @@ import {
   useState,
   type ComponentProps,
   type FormEvent,
-  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -15,6 +14,9 @@ import { t } from "@/app/i18n";
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Open dialogs in mount order. Only the last one handles Escape / Tab. */
+const openDialogPanels: HTMLElement[] = [];
 
 export function trapFocus(
   panel: HTMLElement,
@@ -33,6 +35,32 @@ export function trapFocus(
   }
 }
 
+/**
+ * Make everything outside the dialog inert. Modals are rendered inline (not
+ * portalled), so walk from the backdrop up to `body` and inert each sibling
+ * subtree. Elements already inert are left alone, which keeps nested dialogs
+ * from un-inerting their parent when the top one closes.
+ */
+function inertBackground(panel: HTMLElement): () => void {
+  const backdrop = panel.closest<HTMLElement>('[role="presentation"]') ?? panel;
+  const inerted: HTMLElement[] = [];
+  let node: HTMLElement = backdrop;
+  while (node && node !== document.body) {
+    const parent = node.parentElement;
+    if (!parent) break;
+    for (const child of Array.from(parent.children)) {
+      if (child === node || !(child instanceof HTMLElement)) continue;
+      if (child.hasAttribute("inert")) continue;
+      child.setAttribute("inert", "");
+      inerted.push(child);
+    }
+    node = parent;
+  }
+  return () => {
+    for (const child of inerted) child.removeAttribute("inert");
+  };
+}
+
 export function useModalDialog<T extends HTMLElement>(
   panelRef: RefObject<T | null>,
   onCancel: () => void,
@@ -42,25 +70,38 @@ export function useModalDialog<T extends HTMLElement>(
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
   useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
     const previouslyFocused =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    const restoreInert = inertBackground(panel);
+    openDialogPanels.push(panel);
+    const isTopmost = () =>
+      openDialogPanels[openDialogPanels.length - 1] === panel;
     const preferred =
-      panelRef.current?.querySelector<HTMLElement>("[data-autofocus]");
-    (
-      preferred ?? panelRef.current?.querySelector<HTMLElement>(FOCUSABLE)
-    )?.focus();
+      panel.querySelector<HTMLElement>("[data-autofocus]") ??
+      panel.querySelector<HTMLElement>(FOCUSABLE);
+    preferred?.focus();
     const keydown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") cancelRef.current();
-      if (event.key === "Tab" && panelRef.current) {
-        trapFocus(panelRef.current, event);
+      // A document-level handler must not let a background dialog react to a
+      // key meant for the dialog on top of it.
+      if (!isTopmost()) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        cancelRef.current();
+      } else if (event.key === "Tab") {
+        trapFocus(panel, event);
       }
     };
     document.addEventListener("keydown", keydown);
     return () => {
       document.removeEventListener("keydown", keydown);
-      previouslyFocused?.focus();
+      const index = openDialogPanels.lastIndexOf(panel);
+      if (index >= 0) openDialogPanels.splice(index, 1);
+      restoreInert();
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
     };
   }, [panelRef]);
 }
@@ -69,25 +110,22 @@ function ModalFrame({
   panelRef,
   title,
   onMouseDown,
-  onKeyDown,
   children,
 }: {
   panelRef: RefObject<HTMLDivElement | null>;
   title: string;
   onMouseDown: (e: MouseEvent<HTMLDivElement>) => void;
-  onKeyDown: (e: KeyboardEvent) => void;
   children: ReactNode;
 }) {
   return (
     <div
-      className="mcp-install-backdrop"
+      className="modal-backdrop"
       role="presentation"
       onMouseDown={onMouseDown}
-      onKeyDown={onKeyDown}
     >
       <div
         ref={panelRef}
-        className="mcp-install-panel card form-grid"
+        className="modal-panel card form-grid"
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -127,9 +165,6 @@ export function ConfirmModal({
       title={title}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onCancel();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Tab") trapFocus(panelRef.current as HTMLElement, e);
       }}
     >
       <h2>{title}</h2>
@@ -202,7 +237,6 @@ export function PromptModal({
 }) {
   const [value, setValue] = useState(defaultValue);
   const panelRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
   useModalDialog(panelRef, () => cancelRef.current());
@@ -213,9 +247,6 @@ export function PromptModal({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onCancel();
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Tab") trapFocus(panelRef.current as HTMLElement, e);
-      }}
     >
       <form
         onSubmit={(e: FormEvent) => {
@@ -225,7 +256,6 @@ export function PromptModal({
       >
         <h2>{title}</h2>
         <input
-          ref={inputRef}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           data-autofocus

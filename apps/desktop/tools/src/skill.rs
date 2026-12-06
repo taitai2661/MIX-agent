@@ -12,8 +12,8 @@
 //! The tools delegate storage lookup to the host because the tools crate has no
 //! database handle of its own beyond the approval tables.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, RwLock as StdRwLock};
 
 use async_trait::async_trait;
 use tokio::sync::RwLock;
@@ -137,11 +137,87 @@ impl SkillSource for CompositeSkillSource {
     }
 }
 
+/// The `allowed-tools` frontmatter of the skill currently loaded in a run.
+///
+/// A skill body is Markdown handed to the model; the run lifecycle has no
+/// "skill started / skill finished" event to hang a scope on. The grant is
+/// therefore keyed by run id and shared (`Arc`) between the skill tool, which
+/// sets it when a named skill is loaded, and the registry, which enforces it on
+/// every dispatch. The tool resets it when the model lists skills again or asks
+/// for an unknown one (both mean the previous skill is no longer being
+/// followed), on error paths, and `clear` lets a caller end it explicitly.
+///
+/// An empty allowlist means "the skill declared no restriction", so it removes
+/// any grant rather than denying every tool.
+#[derive(Debug, Clone, Default)]
+pub struct SkillActivation {
+    grants: Arc<StdRwLock<HashMap<uuid::Uuid, SkillGrant>>>,
+}
+
+#[derive(Debug, Clone)]
+struct SkillGrant {
+    skill: String,
+    /// Empty would mean "no restriction" and is never stored.
+    tools: HashSet<String>,
+}
+
+impl SkillActivation {
+    /// Replace the active skill for `run_id`. An empty `allowed_tools` clears
+    /// the restriction, matching the documented meaning of the frontmatter.
+    pub fn activate(&self, run_id: uuid::Uuid, skill: String, allowed_tools: Vec<String>) {
+        let tools: HashSet<String> = allowed_tools
+            .into_iter()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let mut grants = self.grants.write().unwrap_or_else(|e| e.into_inner());
+        if tools.is_empty() {
+            grants.remove(&run_id);
+        } else {
+            grants.insert(run_id, SkillGrant { skill, tools });
+        }
+    }
+
+    /// End the active skill for `run_id`. Safe to call repeatedly.
+    pub fn clear(&self, run_id: uuid::Uuid) {
+        self.grants
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&run_id);
+    }
+
+    /// Name of the active skill, if any.
+    pub fn active_skill(&self, run_id: uuid::Uuid) -> Option<String> {
+        self.grants
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&run_id)
+            .map(|grant| grant.skill.clone())
+    }
+
+    /// Whether `tool` may be dispatched while the skill is active. With no
+    /// grant this is always true — normal dispatch is completely unaffected.
+    pub fn allows(&self, run_id: uuid::Uuid, tool: &str) -> bool {
+        match self
+            .grants
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&run_id)
+        {
+            None => true,
+            Some(grant) => grant.tools.contains(tool),
+        }
+    }
+}
+
 pub struct SkillTool {
     source: Arc<dyn SkillSource>,
     /// One entry per project root: a run for another folder must not reuse a
     /// catalogue that does not contain that folder's skills.
     cache: Arc<RwLock<HashMap<Option<String>, Vec<SkillSummary>>>>,
+    /// Shared with the registry so a loaded skill's `allowed-tools` is enforced
+    /// at the tool-call boundary.
+    activation: Arc<SkillActivation>,
 }
 
 impl SkillTool {
@@ -149,7 +225,14 @@ impl SkillTool {
         Self {
             source,
             cache: Arc::new(RwLock::new(HashMap::new())),
+            activation: Arc::new(SkillActivation::default()),
         }
+    }
+
+    /// The activation state shared with the registry (see
+    /// [`crate::registry::ToolRegistry::with_skills`]).
+    pub fn activation(&self) -> Arc<SkillActivation> {
+        self.activation.clone()
     }
 
     /// The catalogue for this project folder, cached for the process.
@@ -209,10 +292,6 @@ impl Tool for SkillTool {
     fn id(&self) -> &str {
         "skill"
     }
-    /// Reading a procedure the user installed is not a side effect.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
-    }
     fn name(&self) -> &str {
         "Skill"
     }
@@ -239,9 +318,17 @@ impl Tool for SkillTool {
         ctx: ToolContext,
         args: serde_json::Value,
     ) -> anyhow::Result<ToolResult> {
-        let catalogue = self.catalogue(ctx.root_path.as_deref()).await?;
+        // An error here must not leave a previous skill's allowlist in force.
+        let catalogue = match self.catalogue(ctx.root_path.as_deref()).await {
+            Ok(catalogue) => catalogue,
+            Err(err) => {
+                self.activation.clear(ctx.run_id);
+                return Err(err);
+            }
+        };
         let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("");
         if catalogue.is_empty() {
+            self.activation.clear(ctx.run_id);
             return Ok(ToolResult {
                 ok: false,
                 content: serde_json::json!({ "skills": [] }),
@@ -250,6 +337,9 @@ impl Tool for SkillTool {
         }
         let name = name.trim();
         if name.is_empty() {
+            // Re-listing the catalogue means the model is choosing again, so
+            // the previous skill is no longer active.
+            self.activation.clear(ctx.run_id);
             return Ok(ToolResult {
                 ok: true,
                 content: serde_json::json!({
@@ -267,21 +357,34 @@ impl Tool for SkillTool {
             });
         }
         match catalogue.iter().find(|s| s.name.eq_ignore_ascii_case(name)) {
-            Some(skill) => Ok(ToolResult {
-                ok: true,
-                content: serde_json::to_value(skill).unwrap_or_else(|_| serde_json::json!({})),
-                error: None,
-            }),
-            None => Ok(ToolResult {
-                ok: false,
-                content: serde_json::json!({
-                    "available": catalogue
-                        .iter()
-                        .map(|s| s.name.clone())
-                        .collect::<Vec<_>>()
-                }),
-                error: Some(format!("no skill named {name:?}")),
-            }),
+            Some(skill) => {
+                // The frontmatter is a promise about what the procedure needs;
+                // enforce it from here on. `activate` with an empty list is a
+                // no-op clear, so skills without `allowed-tools` stay normal.
+                self.activation.activate(
+                    ctx.run_id,
+                    skill.name.clone(),
+                    skill.allowed_tools.clone(),
+                );
+                Ok(ToolResult {
+                    ok: true,
+                    content: serde_json::to_value(skill).unwrap_or_else(|_| serde_json::json!({})),
+                    error: None,
+                })
+            }
+            None => {
+                self.activation.clear(ctx.run_id);
+                Ok(ToolResult {
+                    ok: false,
+                    content: serde_json::json!({
+                        "available": catalogue
+                            .iter()
+                            .map(|s| s.name.clone())
+                            .collect::<Vec<_>>()
+                    }),
+                    error: Some(format!("no skill named {name:?}")),
+                })
+            }
         }
     }
 }
@@ -305,9 +408,6 @@ impl SkillResourceTool {
 impl Tool for SkillResourceTool {
     fn id(&self) -> &str {
         "skill_resource"
-    }
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
     }
     fn name(&self) -> &str {
         "Skill resource"

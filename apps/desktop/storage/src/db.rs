@@ -24,7 +24,7 @@ const SEARCH_SCHEMA: &str = include_str!("migrations/0002_search.sql");
 /// Current schema version, tracked via `PRAGMA user_version`.
 /// Bump when adding a new `migrations/00NN_*.sql` step and extend
 /// `run_schema` with the corresponding branch.
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 11;
 
 /// Conversation pagination index (schema version 3).
 const CONVERSATION_PAGE_SCHEMA: &str = include_str!("migrations/0003_conversation_page.sql");
@@ -40,8 +40,14 @@ const RUN_EVENTS_SEARCH_SCHEMA: &str = include_str!("migrations/0007_run_events_
 const AUDIT_LOG_SCHEMA: &str = include_str!("migrations/0008_audit_log.sql");
 /// Unique skill name index plus legacy duplicate cleanup (schema version 9).
 const SKILLS_UNIQUE_SCHEMA: &str = include_str!("migrations/0009_skills_unique.sql");
+/// Auto routing decision log (schema version 10).
+const AUTO_DECISIONS_SCHEMA: &str = include_str!("migrations/0010_auto_decisions.sql");
+/// Indexes for generated embedding metadata plus triggers that skip FTS
+/// rewrites when only a vector changed (schema version 11).
+const EMBEDDING_INDEX_SCHEMA: &str = include_str!("migrations/0011_embedding_index.sql");
 
-/// Virtual (generated) columns added by schema version 2.
+/// Virtual (generated) columns owned by the search/embedding schema steps
+/// (0002 added the first three, 0011 the embedding metadata).
 ///
 /// SQLite has no `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, and
 /// `user_version` cannot be trusted on its own: a database written by a build
@@ -49,7 +55,9 @@ const SKILLS_UNIQUE_SCHEMA: &str = include_str!("migrations/0009_skills_unique.s
 /// [`SCHEMA_VERSION`] while missing these columns (the sidebar then fails with
 /// `no such column: c.updated_at`). Each entry is
 /// `(table, column, generation expression)`; `ensure_search_columns` probes the
-/// catalog before adding one, so replaying the step is safe.
+/// catalog before adding one, so replaying the step is safe. Expressions are
+/// guarded with `json_valid` so a single malformed blob cannot fail the index
+/// build during an upgrade.
 const SEARCH_COLUMNS: &[(&str, &str, &str)] = &[
     (
         "conversations",
@@ -58,12 +66,72 @@ const SEARCH_COLUMNS: &[(&str, &str, &str)] = &[
     ),
     ("messages", "role", "json_extract(data, '$.role')"),
     ("messages", "content", "json_extract(data, '$.content')"),
+    // Embedding metadata lives in `data`, but backfills and the bounded
+    // vector-candidate queries filter on it. Generated columns make those
+    // filters indexable without moving the vector out of the document.
+    (
+        "knowledge",
+        "doc_id",
+        "CASE WHEN json_valid(data) THEN json_extract(data, '$.docId') END",
+    ),
+    (
+        "knowledge",
+        "embedding_model",
+        "CASE WHEN json_valid(data) THEN json_extract(data, '$.embedding_model') END",
+    ),
+    (
+        "memories",
+        "embedding_model",
+        "CASE WHEN json_valid(data) THEN json_extract(data, '$.embedding_model') END",
+    ),
 ];
 
 #[derive(Clone)]
 pub struct Storage {
     pool: DbPool,
     data_dir: PathBuf,
+}
+
+/// Recognised header for an encrypted database file.
+///
+/// Plain SQLite starts with `SQLite format 3\0`. SQLCipher replaces that with
+/// a random salt that cannot be verified without the passphrase, so a random
+/// or truncated file is **not** proof of encryption: 非平文を暗号化と名乗らない
+/// (do not call non-plaintext "encrypted"). A future SQLCipher wiring must
+/// write this marker explicitly; until then no file can be reported as
+/// definitely encrypted. `--doctor database.encrypted` reports `null` for
+/// that unknown state instead of guessing.
+const SQLCIPHER_MARKER: &[u8; 16] = b"MIXD-SQLCIP\0\0\0\0\0";
+
+/// At-rest encryption state of a database file.
+///
+/// `Some(false)` = plain SQLite header, `Some(true)` = recognised encrypted
+/// codec header, `None` = missing, unreadable, truncated or arbitrary bytes
+/// (unknown/corrupt — not "encrypted").
+pub fn is_encrypted_db(path: &Path) -> Option<bool> {
+    use std::io::Read;
+    let mut file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return None,
+    };
+    let mut magic = [0u8; 16];
+    if file.read_exact(&mut magic).is_err() {
+        return None;
+    }
+    if &magic == SQLCIPHER_MARKER {
+        Some(true)
+    } else if &magic == b"SQLite format 3\0" {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+impl Storage {
+    /// Real at-rest encryption state of the live database file.
+    pub fn encryption_status(&self) -> Option<bool> {
+        is_encrypted_db(&self.data_dir.join("mix-agent.db"))
+    }
 }
 
 impl Storage {
@@ -275,6 +343,18 @@ impl Storage {
             .fetch_one(&mut *conn)
             .await
             .context("reading PRAGMA user_version")?;
+        // Downgrade guard: a database stamped by a newer build may own tables,
+        // columns or triggers this build never created. Opening it would both
+        // misread its rows and stamp `user_version` back into a shape the
+        // newer build no longer trusts, so refuse loudly instead of silently
+        // corrupting it.
+        if version > SCHEMA_VERSION {
+            anyhow::bail!(
+                "database schema v{} is newer than this build (v{}). Please upgrade the app",
+                version,
+                SCHEMA_VERSION
+            );
+        }
         // `user_version` alone is not a safe gate. It is one integer shared by
         // every migration lineage: a database touched by a build whose
         // migrations were numbered differently can report a version *ahead* of
@@ -314,6 +394,15 @@ impl Storage {
                     .execute(&mut *conn)
                     .await
                     .context("applying schema 0002_search")?;
+            }
+            // Idempotent (indexes are IF NOT EXISTS, the two triggers are
+            // dropped first): replaying is cheaper than detecting every
+            // lineage that might still carry the old unconditional triggers.
+            if !embedding_schema_is_current(&mut conn).await? {
+                sqlx::raw_sql(EMBEDDING_INDEX_SCHEMA)
+                    .execute(&mut *conn)
+                    .await
+                    .context("applying schema 0011_embedding_index")?;
             }
             // `CREATE INDEX IF NOT EXISTS`: always safe to replay, and cheap.
             sqlx::raw_sql(CONVERSATION_PAGE_SCHEMA)
@@ -361,6 +450,12 @@ impl Storage {
                 .execute(&mut *conn)
                 .await
                 .context("applying schema 0009_skills_unique")?;
+            // Decision log: both statements are `IF NOT EXISTS`, so a replay
+            // heals a database written by a foreign migration lineage.
+            sqlx::raw_sql(AUTO_DECISIONS_SCHEMA)
+                .execute(&mut *conn)
+                .await
+                .context("applying schema 0010_auto_decisions")?;
             // Only ever raise the stamp. Lowering it would invite a build from
             // the lineage that wrote the higher number to replay its own
             // (non-idempotent) backfills on the next launch.
@@ -499,6 +594,37 @@ async fn memory_search_is_current(conn: &mut SqliteConnection) -> anyhow::Result
     Ok(true)
 }
 
+/// Is schema version 11 (embedding indexes and conditional FTS triggers)
+/// applied?
+///
+/// The trigger names already existed before this step, so checking the name
+/// alone is not enough: an old unconditional trigger would keep re-tokenising
+/// the whole chunk on every vector write. Require the `WHEN` clause too.
+async fn embedding_schema_is_current(conn: &mut SqliteConnection) -> anyhow::Result<bool> {
+    for name in [
+        "knowledge_doc_id_idx",
+        "knowledge_embedding_model_idx",
+        "memories_embedding_model_idx",
+    ] {
+        if !object_exists(conn, "index", name).await? {
+            return Ok(false);
+        }
+    }
+    for name in ["knowledge_search_au", "memory_search_au"] {
+        let sql: Option<String> =
+            sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?")
+                .bind(name)
+                .fetch_optional(&mut *conn)
+                .await
+                .with_context(|| format!("reading trigger {name}"))?;
+        match sql {
+            Some(sql) if sql.to_ascii_uppercase().contains("WHEN") => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
 /// Is schema version 8 (the append-only audit log and its guards) applied?
 async fn audit_log_is_current(conn: &mut SqliteConnection) -> anyhow::Result<bool> {
     if !table_exists(conn, "audit_log").await?
@@ -557,12 +683,18 @@ async fn schema_is_current(conn: &mut SqliteConnection) -> anyhow::Result<bool> 
     if !memory_search_is_current(conn).await? {
         return Ok(false);
     }
+    if !embedding_schema_is_current(conn).await? {
+        return Ok(false);
+    }
     if !table_exists(conn, "spotlight_items").await?
         || !table_exists(conn, "spotlight_meta").await?
     {
         return Ok(false);
     }
     if !table_exists(conn, "auto_model_stats").await? {
+        return Ok(false);
+    }
+    if !table_exists(conn, "auto_decisions").await? {
         return Ok(false);
     }
     if !run_events_search_is_current(conn).await? {
@@ -936,6 +1068,34 @@ async fn promote_staged_restore(data_dir: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn encryption_status_distinguishes_plaintext_encrypted_and_corrupt() {
+        let dir = std::env::temp_dir().join(format!("mixd-enc-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let plain = dir.join("plain.db");
+        let mut bytes = b"SQLite format 3\0".to_vec();
+        bytes.extend_from_slice(&[0u8; 100]);
+        std::fs::write(&plain, &bytes).expect("write plain");
+        assert_eq!(is_encrypted_db(&plain), Some(false));
+
+        let cipher = dir.join("cipher.db");
+        let mut cipher_bytes = SQLCIPHER_MARKER.to_vec();
+        cipher_bytes.extend_from_slice(&[7u8; 100]);
+        std::fs::write(&cipher, &cipher_bytes).expect("write cipher");
+        assert_eq!(is_encrypted_db(&cipher), Some(true));
+
+        // Arbitrary bytes are not proof of encryption: a corrupt SQLite file
+        // used to be reported as `true` just for lacking the magic.
+        let corrupt = dir.join("corrupt.db");
+        std::fs::write(&corrupt, [7u8; 116]).expect("write corrupt");
+        assert_eq!(is_encrypted_db(&corrupt), None);
+        let short = dir.join("short.db");
+        std::fs::write(&short, b"SQLite").expect("write short");
+        assert_eq!(is_encrypted_db(&short), None);
+        assert_eq!(is_encrypted_db(&dir.join("missing.db")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `run_schema` stamps `user_version = SCHEMA_VERSION` and a second
     /// `open` on the same directory is idempotent (no error, version stays).
     #[tokio::test]
@@ -1021,6 +1181,87 @@ mod upgrade_tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, "m1");
 
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    /// A v10 database already has the FTS triggers, but the old ones fire on
+    /// every `data` update. The v11 step must replace them (name checks alone
+    /// would miss this) and create the embedding indexes.
+    #[tokio::test]
+    async fn an_old_unconditional_search_trigger_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("mixd-trigger-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        {
+            let storage = Storage::open(&dir).await.expect("initial open");
+            // One connection for the whole setup: a pooled DROP can land on a
+            // different connection than the CREATE, and the second connection
+            // may still serve the old schema cache.
+            let mut conn = storage.pool().acquire().await.unwrap();
+            for name in [
+                "knowledge_doc_id_idx",
+                "knowledge_embedding_model_idx",
+                "memories_embedding_model_idx",
+            ] {
+                sqlx::query(&format!("DROP INDEX IF EXISTS {name}"))
+                    .execute(&mut *conn)
+                    .await
+                    .unwrap();
+            }
+            for (table, trigger, fts, id_column) in [
+                (
+                    "knowledge",
+                    "knowledge_search_au",
+                    "knowledge_search",
+                    "knowledge_id",
+                ),
+                ("memories", "memory_search_au", "memory_search", "memory_id"),
+            ] {
+                sqlx::query(&format!("DROP TRIGGER IF EXISTS {trigger}"))
+                    .execute(&mut *conn)
+                    .await
+                    .unwrap();
+                sqlx::query(&format!(
+                    "CREATE TRIGGER {trigger} AFTER UPDATE OF data ON {table} \
+                     BEGIN DELETE FROM {fts} WHERE {id_column} = old.id; END"
+                ))
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+            }
+            sqlx::query("PRAGMA user_version = 10")
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+            drop(conn);
+            storage.pool().close().await;
+        }
+
+        let storage = Storage::open(&dir).await.expect("upgrade open");
+        for name in [
+            "knowledge_doc_id_idx",
+            "knowledge_embedding_model_idx",
+            "memories_embedding_model_idx",
+        ] {
+            assert!(
+                object_exists(&mut storage.pool().acquire().await.unwrap(), "index", name)
+                    .await
+                    .unwrap(),
+                "missing index {name}"
+            );
+        }
+        for name in ["knowledge_search_au", "memory_search_au"] {
+            let sql: String = sqlx::query_scalar(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+            )
+            .bind(name)
+            .fetch_one(storage.pool())
+            .await
+            .unwrap();
+            assert!(
+                sql.to_ascii_uppercase().contains("WHEN"),
+                "old trigger {name} was not replaced: {sql}"
+            );
+        }
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 
@@ -1168,6 +1409,150 @@ mod upgrade_tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, "r1");
         drop(storage);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    /// A v10 database lacks the generated embedding columns and indexes that
+    /// v11 adds. Upgrading, then stamping the file back to v10 (as an older
+    /// build would), must not duplicate columns or leave a half-upgraded
+    /// schema: the next open has to repair it and restore v11.
+    #[tokio::test]
+    async fn a_v11_to_v10_downgrade_restores_a_consistent_schema() {
+        let dir = std::env::temp_dir().join(format!("mixd-v10-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let db_path = dir.join("mix-agent.db");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db_path)
+                .create_if_missing(true);
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(opts)
+                .await
+                .unwrap();
+            for stmt in split_statements(SCHEMA) {
+                if !stmt.trim().is_empty() {
+                    sqlx::query(&stmt).execute(&pool).await.unwrap();
+                }
+            }
+            // v2's three columns are shared by v10; v11's three are not.
+            for (table, column, expression) in SEARCH_COLUMNS.iter().take(3) {
+                sqlx::query(&format!(
+                    "ALTER TABLE {table} ADD COLUMN {column} TEXT GENERATED ALWAYS AS ({expression}) VIRTUAL"
+                ))
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            sqlx::raw_sql(SEARCH_SCHEMA).execute(&pool).await.unwrap();
+            for step in [
+                CONVERSATION_PAGE_SCHEMA,
+                MEMORY_SEARCH_SCHEMA,
+                SPOTLIGHT_SCHEMA,
+                AUTO_STATS_SCHEMA,
+                RUN_EVENTS_SEARCH_SCHEMA,
+                AUDIT_LOG_SCHEMA,
+                SKILLS_UNIQUE_SCHEMA,
+                AUTO_DECISIONS_SCHEMA,
+            ] {
+                sqlx::raw_sql(step).execute(&pool).await.unwrap();
+            }
+            sqlx::query("PRAGMA user_version = 10")
+                .execute(&pool)
+                .await
+                .unwrap();
+            pool.close().await;
+        }
+
+        let storage = Storage::open(&dir).await.expect("v10 -> v11 upgrade");
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("PRAGMA user_version")
+                .fetch_one(storage.pool())
+                .await
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+        for (table, column, _) in SEARCH_COLUMNS {
+            let count: i64 = sqlx::query_scalar(&format!(
+                "SELECT COUNT(*) FROM pragma_table_xinfo('{table}') WHERE name = '{column}'"
+            ))
+            .fetch_one(storage.pool())
+            .await
+            .unwrap();
+            assert_eq!(
+                count, 1,
+                "duplicate or missing generated column {table}.{column}"
+            );
+        }
+
+        // Simulate an older build downgrading the stamp. Reopening must replay
+        // only the missing objects, not add the generated columns twice.
+        sqlx::query("PRAGMA user_version = 10")
+            .execute(storage.pool())
+            .await
+            .unwrap();
+        storage.pool().close().await;
+        let reopened = Storage::open(&dir).await.expect("v10 stamp repair");
+        let mut conn = reopened.pool().acquire().await.unwrap();
+        assert!(search_schema_is_current(&mut conn).await.unwrap());
+        assert!(embedding_schema_is_current(&mut conn).await.unwrap());
+        assert!(schema_is_current(&mut conn).await.unwrap());
+        drop(conn);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("PRAGMA user_version")
+                .fetch_one(reopened.pool())
+                .await
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+        for (table, column, _) in SEARCH_COLUMNS {
+            let count: i64 = sqlx::query_scalar(&format!(
+                "SELECT COUNT(*) FROM pragma_table_xinfo('{table}') WHERE name = '{column}'"
+            ))
+            .fetch_one(reopened.pool())
+            .await
+            .unwrap();
+            assert_eq!(count, 1, "downgrade duplicated {table}.{column}");
+        }
+        drop(reopened);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    /// A database stamped by a newer build must refuse to open instead of being
+    /// silently downgraded and corrupted.
+    #[tokio::test]
+    async fn a_newer_schema_version_fails_to_open() {
+        let dir = std::env::temp_dir().join(format!("mixd-downgrade-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let db_path = dir.join("mix-agent.db");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db_path)
+                .create_if_missing(true);
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(opts)
+                .await
+                .unwrap();
+            for stmt in split_statements(SCHEMA) {
+                if !stmt.trim().is_empty() {
+                    sqlx::query(&stmt).execute(&pool).await.unwrap();
+                }
+            }
+            sqlx::query(&format!("PRAGMA user_version = {}", SCHEMA_VERSION + 1))
+                .execute(&pool)
+                .await
+                .unwrap();
+            pool.close().await;
+        }
+        let err = match Storage::open(&dir).await {
+            Ok(_) => panic!("a newer schema must not open"),
+            Err(err) => err,
+        };
+        assert!(
+            err.to_string().contains("newer than this build"),
+            "unexpected error: {err}"
+        );
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 

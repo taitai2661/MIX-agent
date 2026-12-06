@@ -16,6 +16,8 @@ This script fails (exit status 1) when:
   * a fragment id or Japanese text is duplicated inside one edition
   * a fragment id exists in only one edition (unless explicitly allowed below)
   * a shared fragment id has a different English text
+  * an edition's generated `translations.ts` drifted from the canonical map in
+    `packages/greeting-core/translations.ts` (missing, extra or changed key)
 
 Usage::
 
@@ -30,7 +32,9 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _contract import ROOT
+
+CANONICAL_TRANSLATIONS = ROOT / "packages/greeting-core/translations.ts"
 
 EDITIONS = {
     "desktop": {
@@ -49,7 +53,8 @@ EDITIONS = {
 
 # Shared fragment ids that intentionally differ in wording between the editions:
 # the Desktop edition says "スレッド" where the Docker edition says "会話"
-# (see desktop/README.md), which changes both the Japanese and English text.
+# (see desktop/README.md). The Japanese text still differs; the English text is
+# now the single canonical wording from packages/greeting-core/translations.ts.
 ALLOWED_DIVERGENCE = {"ac-1", "wk-3"}
 
 # Fragment ids that deliberately exist on only one side. All of them are
@@ -138,11 +143,25 @@ def parse_translations(path: Path) -> dict[str, str]:
 def main() -> int:
     problems: list[str] = []
     editions: dict[str, dict[str, dict[str, str]]] = {}
+    canonical = parse_translations(CANONICAL_TRANSLATIONS)
 
     for name, paths in EDITIONS.items():
         fragments, pool_texts = parse_fragments(paths, name, problems)
         suggestions = parse_suggestions(paths["suggestions"])
         translations = parse_translations(paths["translations"])
+
+        # translations.ts is generated from packages/greeting-core; a hand edit
+        # in one edition silently desynchronises the English UI.
+        for key in sorted(set(translations) - set(canonical)):
+            problems.append(f"{name}: translation {key!r} is not in the canonical map")
+        for key in sorted(set(canonical) - set(translations)):
+            problems.append(f"{name}: missing canonical translation {key!r}")
+        for key in sorted(set(canonical) & set(translations)):
+            if canonical[key] != translations[key]:
+                problems.append(
+                    f"{name}: translation {key!r} drifted from canonical: "
+                    f"{translations[key]!r} != {canonical[key]!r}"
+                )
 
         for key, text in {**fragments, **suggestions}.items():
             if key not in translations:

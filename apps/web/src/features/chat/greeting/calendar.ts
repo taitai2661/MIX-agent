@@ -1,3 +1,10 @@
+/// Canonical greeting calendar shared by both UI editions.
+///
+/// This file lives in packages/greeting-core and is copied into
+/// `apps/web/src/features/chat/greeting/calendar.ts` and
+/// `apps/desktop/ui/src/features/chat/greeting/calendar.ts` by
+/// `scripts/sync-greeting.py`. Edit it here, not in the editions.
+
 const MS_DAY = 86_400_000;
 const RAD = Math.PI / 180;
 const J1970 = 2_440_587.5;

@@ -11,9 +11,8 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 
-from sqlalchemy import select
-
 from mix_agent.db.models import ToolCall
+from sqlalchemy import select
 
 # Number of recent steps inspected for stagnation patterns.
 WINDOW = 12

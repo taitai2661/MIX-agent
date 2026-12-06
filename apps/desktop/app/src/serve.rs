@@ -480,6 +480,10 @@ async fn execute(args: Args) -> anyhow::Result<()> {
         allowed_request_targets(addr.ip(), port, explicit_origin);
 
     let storage = Arc::new(mixd_storage::Storage::open(&data_dir).await?);
+    // Headless startup path: verify the audit chain before any tool call can
+    // run. A failed check is logged and recorded in Diagnostics warnings; the
+    // guard makes the later `read_settings` hook a no-op.
+    crate::verify_startup_security(storage.pool(), &data_dir).await;
     let secrets = Arc::new(mixd_storage::SecretStore::open(&data_dir));
     let settings = crate::commands::settings::read_settings(storage.pool())
         .await

@@ -17,6 +17,11 @@ export const DropdownMenuContent = forwardRef<
         ref={ref}
         sideOffset={sideOffset}
         collisionPadding={8}
+        // A native child WebView always paints above HTML, so an anchored menu
+        // that overlaps the browser pane would be cut off at the page's top
+        // edge. `BrowserPanel` watches this marker and hides the page while
+        // the menu is open, just as it does for dialogs.
+        data-occludes-native-browser="true"
         className={cn(
           "z-50 min-w-44 overflow-hidden rounded-xl border border-line bg-elevated p-1 shadow-md",
           "animate-fade",

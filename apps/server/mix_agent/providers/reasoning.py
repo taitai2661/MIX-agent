@@ -2,6 +2,43 @@
 
 import re
 
+REASONING_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+# Desktop provider mapping for Gemini 2.5-style budgets.
+GEMINI_BUDGET_BY_EFFORT = {
+    "low": 1024,
+    "medium": 4096,
+    "high": 16384,
+    "xhigh": 32768,
+    "max": 32768,
+}
+
+# Anthropic budget_tokens mapping for extended-thinking models.
+ANTHROPIC_BUDGET_BY_EFFORT = {
+    "low": 1024,
+    "medium": 2048,
+    "high": 4096,
+    "xhigh": 8192,
+    "max": 16000,
+}
+
+GEMINI_LEVEL_BY_EFFORT = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    # xhigh/max have limited model support on Gemini 3; cap to high so a
+    # stored "max" never 400s on models that only accept low/medium/high.
+    "xhigh": "high",
+    "max": "high",
+}
+
+
+def _thinking_effort(settings: dict, default: str) -> str:
+    effort = settings.get("reasoning_effort", default)
+    if effort not in REASONING_EFFORTS:
+        raise ValueError("Thinkingのreasoning_effortはlow以上に設定してください。")
+    return effort
+
 
 def reasoning_control(kind: str, model: str) -> str | None:
     if kind in ("openai", "openrouter"):
@@ -37,16 +74,15 @@ def resolve_reasoning(kind: str, model: str, caps: dict, mode: str, settings: di
             "summary": False,
         }
     auto = mode == "chat"
-    effort = "low" if auto else settings.get("reasoning_effort", "medium")
-    if effort not in ("low", "medium", "high", "xhigh", "max"):
-        raise ValueError("Thinkingのreasoning_effortはlow以上に設定してください。")
     request = {}
     if control == "openai":
+        effort = "low" if auto else _thinking_effort(settings, "medium")
         request = {
             "reasoning": {"summary": "auto", "effort": effort},
             "include": ["reasoning.encrypted_content"],
         }
     elif control == "openrouter":
+        effort = "low" if auto else _thinking_effort(settings, "medium")
         request = {
             "extra_body": {
                 "reasoning": {"enabled": True, "effort": effort},
@@ -54,16 +90,40 @@ def resolve_reasoning(kind: str, model: str, caps: dict, mode: str, settings: di
             }
         }
     elif control == "anthropic_adaptive":
-        request = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low" if auto else "high"}}
+        effort = "low" if auto else _thinking_effort(settings, "high")
+        request = {"thinking": {"type": "adaptive"}, "output_config": {"effort": effort}}
     elif control == "anthropic_budget":
         maximum = settings.get("max_output_tokens", 4096)
         if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum <= 1024:
             raise ValueError("このモデルの思考にはmax_output_tokensを1024より大きく設定してください。")
-        request = {"thinking": {"type": "enabled", "budget_tokens": 1024}}
+        if auto:
+            budget = 1024
+        elif "reasoning_effort" in settings:
+            effort = _thinking_effort(settings, "low")
+            budget = min(ANTHROPIC_BUDGET_BY_EFFORT[effort], maximum - 1)
+            if budget < 1024:
+                raise ValueError("このモデルの思考にはmax_output_tokensを1024より大きく設定してください。")
+        else:
+            budget = 1024
+        request = {"thinking": {"type": "enabled", "budget_tokens": budget}}
     elif control == "gemini_budget":
-        request = {"thinking_config": {"include_thoughts": True, "thinking_budget": -1 if auto else 1024}}
+        if auto:
+            budget = -1
+        elif "reasoning_effort" in settings:
+            effort = _thinking_effort(settings, "medium")
+            budget = GEMINI_BUDGET_BY_EFFORT[effort]
+        else:
+            budget = 1024
+        request = {"thinking_config": {"include_thoughts": True, "thinking_budget": budget}}
     elif control == "gemini_level":
-        request = {"thinking_config": {"include_thoughts": True, "thinking_level": "low" if auto else "high"}}
+        if auto:
+            level = "low"
+        elif "reasoning_effort" in settings:
+            effort = _thinking_effort(settings, "high")
+            level = GEMINI_LEVEL_BY_EFFORT[effort]
+        else:
+            level = "high"
+        request = {"thinking_config": {"include_thoughts": True, "thinking_level": level}}
     return {
         "policy": "auto" if auto else "required",
         "control": control,

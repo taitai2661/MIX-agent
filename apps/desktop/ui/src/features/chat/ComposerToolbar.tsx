@@ -62,8 +62,6 @@ interface ComposerToolbarProps {
   screenshotAvailable?: boolean;
   /** Inserts `@` at the caret and opens the mention popover. */
   onInsertMention: () => void;
-  /** Root of the active project; disables the mention button when absent. */
-  rootPath: string | null;
   temporaryMode: boolean;
   onTemporaryModeChange: (value: boolean) => void;
   allowTools: boolean;
@@ -100,7 +98,6 @@ export function ComposerToolbar({
   onScreenshot,
   screenshotAvailable = false,
   onInsertMention,
-  rootPath,
   temporaryMode,
   onTemporaryModeChange,
   allowTools,
@@ -138,7 +135,7 @@ export function ComposerToolbar({
         aria-label={t("画像を添付")}
         className="shrink-0 rounded-full"
       >
-        {attaching ? <Spinner size={18} /> : <Paperclip size={18} />}
+        {attaching ? <Spinner size={16} /> : <Paperclip size={16} />}
       </Button>
 
       {onScreenshot && (
@@ -159,7 +156,7 @@ export function ComposerToolbar({
           aria-label={t("スクショを撮って添付")}
           className="shrink-0 rounded-full"
         >
-          <Camera size={18} />
+          <Camera size={16} />
         </Button>
       )}
 
@@ -167,20 +164,13 @@ export function ComposerToolbar({
         variant="ghost"
         size="icon"
         onClick={onInsertMention}
-        disabled={!rootPath}
-        title={
-          rootPath
-            ? t("ファイルをメンション (@)")
-            : t("プロジェクトを選択するとファイルをメンションできます")
-        }
-        aria-label={
-          rootPath
-            ? t("ファイルをメンション (@)")
-            : t("プロジェクトを選択するとファイルをメンションできます")
-        }
+        title={t("@ でファイル・スキル・エージェント・メモリを参照できます")}
+        aria-label={t(
+          "@ でファイル・スキル・エージェント・メモリを参照できます",
+        )}
         className="shrink-0 rounded-full"
       >
-        <AtSign size={18} />
+        <AtSign size={16} />
       </Button>
 
       {MODES.length > 1 ? (
@@ -298,7 +288,7 @@ export function ComposerToolbar({
           aria-disabled={!speechSupported}
           className={cn("shrink-0 rounded-full", listening && "relative")}
         >
-          <Mic size={18} />
+          <Mic size={16} />
           {listening && (
             <span
               aria-hidden="true"
@@ -320,7 +310,7 @@ export function ComposerToolbar({
                 title={t("実行中に追加指示を送る")}
                 className="rounded-full shadow-md"
               >
-                <ArrowUp size={18} />
+                <ArrowUp size={16} />
               </Button>
             )}
             <Button
@@ -331,7 +321,7 @@ export function ComposerToolbar({
               title={t("停止")}
               className="shrink-0 rounded-full shadow-md"
             >
-              <Square size={18} />
+              <Square size={16} />
             </Button>
           </div>
         ) : (
@@ -356,7 +346,7 @@ export function ComposerToolbar({
             }
             className="shrink-0 rounded-full shadow-md disabled:shadow-none"
           >
-            <ArrowUp size={18} />
+            <ArrowUp size={16} />
           </Button>
         )}
       </div>

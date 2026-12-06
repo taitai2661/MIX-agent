@@ -43,10 +43,6 @@ impl Tool for GitTool {
          commit (default HEAD); \"blame\" shows line provenance for a file."
     }
 
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        false
-    }
-
     fn parameters(&self) -> serde_json::Value {
         serde_json::json!({
             "type": "object",

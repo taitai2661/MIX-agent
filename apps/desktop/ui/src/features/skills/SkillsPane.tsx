@@ -125,7 +125,9 @@ export function SkillsPane() {
       if (!target) return;
       const b64 = await api.exportSkill(name, true);
       await api.saveBase64File(target, b64);
-      setNotice(tf("{name} を {target} に書き出しました", { name, target }));
+      setNotice(
+        tf("{name} を {target} にエクスポートしました", { name, target }),
+      );
     },
     onError: (e) => setError(errorMessage(e)),
   });
@@ -156,7 +158,7 @@ export function SkillsPane() {
         </Row>
       </Card>
 
-      <Card title={t("取り込む")} icon={<Upload size={13} />}>
+      <Card title={t("インポート")} icon={<Upload size={13} />}>
         <Segmented
           aria-label={t("取り込み元")}
           className="w-fit min-w-0 max-w-full"
@@ -191,7 +193,7 @@ export function SkillsPane() {
                 disabled={!paste.trim() || importPaste.isPending}
                 onClick={() => importPaste.mutate()}
               >
-                <Upload size={12} /> {t("取り込む")}
+                <Upload size={12} /> {t("インポート")}
               </Button>
             </Row>
           </>
@@ -239,7 +241,7 @@ export function SkillsPane() {
               disabled={!directory || importDirectory.isPending}
               onClick={() => importDirectory.mutate(directory)}
             >
-              <Upload size={12} /> {t("取り込む")}
+              <Upload size={12} /> {t("インポート")}
             </Button>
           </Row>
         )}
@@ -255,7 +257,7 @@ export function SkillsPane() {
       ) : list.length === 0 ? (
         <EmptyState
           icon={<Sparkles size={22} />}
-          title={t("まだ Skill はありません。")}
+          title={t("まだスキルがありません")}
         />
       ) : (
         list.map((s: SkillView) => (
@@ -430,7 +432,7 @@ function ResourceList({ name }: { name: string }) {
     <div className="flex flex-col gap-1.5">
       {resources.length === 0 && (
         <p className="m-0 text-xs text-faint">
-          {t("同梱リソースはありません。")}
+          {t("同梱リソースはありません")}
         </p>
       )}
       {resources.map((r) => (

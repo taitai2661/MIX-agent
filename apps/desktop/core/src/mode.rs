@@ -3,6 +3,15 @@
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
+/// Longest wall-clock budget any mode grants a Run.
+///
+/// A tool-approval wait is only meaningful while the Run is alive, so the
+/// executor clamps its prompt TTL to the remaining run budget and never past
+/// this ceiling. `mixd-tools` cannot depend on `mixd-core`, so the executor
+/// mirrors the value as `mixd_tools::execute::MAX_RUN_WALL_CLOCK_SECS`; an
+/// app-level test keeps the two in sync.
+pub const MAX_WALL_CLOCK_MINUTES: u32 = 90;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -68,7 +77,7 @@ impl Mode {
             Mode::Chat => 20,
             Mode::Thinking => 45,
             Mode::Plan => 45,
-            Mode::Agent => 90,
+            Mode::Agent => MAX_WALL_CLOCK_MINUTES,
         }
     }
 
@@ -113,5 +122,16 @@ mod tests {
         for mode in [Mode::Chat, Mode::Thinking, Mode::Agent] {
             assert!(!mode.is_read_only(), "{mode:?} must be writable");
         }
+    }
+
+    #[test]
+    fn no_mode_budget_outlives_the_approval_wait_ceiling() {
+        for mode in [Mode::Chat, Mode::Thinking, Mode::Plan, Mode::Agent] {
+            assert!(
+                mode.default_wall_clock_minutes() <= MAX_WALL_CLOCK_MINUTES,
+                "{mode:?} would let a Run outlive its approval deadline"
+            );
+        }
+        assert_eq!(Mode::Agent.default_wall_clock_minutes(), 90);
     }
 }

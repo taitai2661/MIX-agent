@@ -167,7 +167,7 @@ export function ErrorBadge({ error }: { error: unknown }) {
   const message = errorMessage(error);
   if (!message) return null;
   return (
-    <Badge tone="danger" title={message} className="cursor-help">
+    <Badge tone="danger" title={message} role="alert" className="cursor-help">
       {message}
     </Badge>
   );

@@ -20,8 +20,8 @@ chrono.workspace = true
 uuid.workspace = true
 base64.workspace = true
 reqwest = { workspace = true, features = ["stream", "gzip"] }
-futures-util = "0.3"
-async-stream = "0.3"
+futures-util.workspace = true
+async-stream.workspace = true
 bytes = "1"
 
 [dev-dependencies]

@@ -88,33 +88,27 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> &str;
     fn description(&self) -> &str;
     fn parameters(&self) -> serde_json::Value;
-    fn default_permission(&self) -> permission::PermissionDecision {
-        permission::PermissionDecision::Ask
-    }
-
-    /// Whether this particular invocation needs explicit user approval.
+    /// The decision to use for this specific call when no stored rule or
+    /// explicit policy rule matches.
     ///
-    /// The default is `true`, and the previous behaviour was equivalent to
-    /// leaving it there for every tool: a fresh install asked permission before
-    /// its first `glob`, which is both unusable and fatal for an unattended run
-    /// — a scheduled run blocks on the first read and never finishes. Tools that
-    /// only observe override this; tools that change something, reach the
-    /// network, or run a command do not.
+    /// This is the *single* permission knob. Ships as `Allow`: ordinary work —
+    /// reads, edits, network lookups, non-destructive shell commands — must not
+    /// need a click on every turn. Override it for tools or actions that are
+    /// approval gates in their own right (`user_plan`, memory writes, file
+    /// deletion, starting a language server, web search) or that must never run
+    /// (credential paths return `Deny`).
     ///
-    /// This only decides the *fallback* when no rule is stored. A stored
-    /// allow/deny rule always wins, so a user can still lock a read-only tool
-    /// down.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        true
-    }
-
-    /// The decision to use for this specific call when nothing is stored.
-    fn decision_for(&self, args: &serde_json::Value) -> permission::PermissionDecision {
-        if !self.is_sensitive(args) {
-            permission::PermissionDecision::Allow
-        } else {
-            self.default_permission()
-        }
+    /// Three guarantees are enforced outside this method:
+    /// - a `Deny` returned here is a hard floor — `ToolExecutor::resolve_permission`
+    ///   short-circuits on it, and the run engine applies it again as defence
+    ///   in depth;
+    /// - dangerous shell commands are graded by `risk::assess_tool_call` and
+    ///   upgraded from `Allow` to `Ask` after resolution;
+    /// - tools dispatched by name but absent from the registry (MCP, browser)
+    ///   are treated as `Ask` by the run engine rather than optimistically
+    ///   allowed.
+    fn decision_for(&self, _args: &serde_json::Value) -> permission::PermissionDecision {
+        permission::PermissionDecision::Allow
     }
 
     /// The string a `pattern`-scoped permission rule should be matched against.
@@ -124,6 +118,14 @@ pub trait Tool: Send + Sync {
     /// cannot match them and the rule falls through to the next bucket.
     fn pattern_target(&self, _args: &serde_json::Value) -> Option<String> {
         None
+    }
+
+    /// Additional targets for a call that touches more than one path — e.g. a
+    /// batch of edits. A pattern-scoped rule matches when it matches *any* of
+    /// these or [`Self::pattern_target`], so a stored `deny` cannot be bypassed
+    /// by putting the disallowed file later in a batch.
+    fn pattern_targets(&self, _args: &serde_json::Value) -> Vec<String> {
+        Vec::new()
     }
 
     async fn invoke(&self, ctx: ToolContext, args: serde_json::Value)

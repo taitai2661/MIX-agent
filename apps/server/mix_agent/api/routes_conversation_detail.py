@@ -6,7 +6,6 @@ fetching the whole page just to find one title was the old workaround.
 """
 
 from fastapi import APIRouter, Depends
-
 from mix_agent.api.common import context, own, public
 from mix_agent.api.schemas import RecordView
 from mix_agent.db.models import Conversation

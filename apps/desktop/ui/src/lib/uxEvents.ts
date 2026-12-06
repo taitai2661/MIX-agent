@@ -1,9 +1,9 @@
 /** Local, privacy-preserving UX event counters.
  *
- * Phase 0 of `docs/desktop/ux-improvement-plan.md` needs a baseline for the
- * journeys users actually take (first message, approvals, settings, search).
- * Sending that data anywhere would contradict the app's local-first promise,
- * so this module keeps a small aggregate in WebStorage instead:
+ * A baseline for the journeys users actually take (first message, approvals,
+ * settings, search) needs counters that stay on this device. Sending that data
+ * anywhere would contradict the app's local-first promise, so this module keeps
+ * a small aggregate in WebStorage instead:
  *
  * - one counter per event name, with first/last timestamps
  * - the *last* detail object for that event (surface/mode/location only)

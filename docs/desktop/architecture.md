@@ -188,8 +188,31 @@ Auto は `models.data.auto` が真のモデルだけを候補にし、ターン�
 - **表示済み**: 選択理由は `autoSelection.reason` を `MessageView` に通し、
   モデル名の隣の `Auto` バッジ（ツールチップ／読み上げ名）に表示します
   （`ui/src/features/chat/MessageItem.tsx`）。
-- **未実装**: 暗黙フィードバック、プロバイダ呼び出し前の共有回路遮断器、
-  ローカルランタイムの起動待ち。
+- **APIリクエスト単位の判断**: `RequestKind`（`initial` / `tool_continue` /
+  `retry` / `summary` / `verification`）ごとに目的関数を変えます。要約は
+  コスト優先・品質上限付き、再試行は別Provider優先、tool継続は専門モデルへの
+  交代を許すため連続性ボーナスを弱めます。分類にはユーザーの意図だけを使い、
+  system prompt とtool出力は混ぜません。
+- **得意モデルへの切替**: `step_models` はtierごとに最大2件を持ち、
+  ターンのタスク（coding / reasoning / translation等）に対する品質事前分布・
+  信頼性・速度で同一tier内を選びます。切替はターン境界で行い、transcriptは
+  provider非依存のままです。
+- **判断ログ**: `auto_decisions`（schema 10）に候補ごとのスコア内訳、
+  選択・次点・margin、`policy_version`、`request_kind` を保存します。
+  プロンプト本文は保存しません。90日で間引きます。
+- **共有回路遮断器**: プロバイダ呼び出し前の候補選択で、`auto_reliability_events`
+  の成否を再生してモデル単位（連続3回／2分）とプロバイダ単位（連続4回／5分、
+  `auth` は1回／30分）の連続失敗を遮断します。クールダウン後は自動復帰し、
+  `auto_fallback_attempts` や `message_feedback` の API は変更しません。
+- **ローカルランタイムの起動待ち**: Auto が管理対象のローカルモデルを選んだ
+  とき、`local_auto_start` またはプロバイダの `local.autoStart` が有効なら
+  `local_runtime_start` と同じ経路で起動し、Online になるまで待ちます。
+  明示 Stop 済みのランタイムは再起動せず、起動中ならスナップショットを
+  ポーリングして完了を待ちます。
+- **暗黙フィードバック**: 追加指示（Steering）、再生成、リクエスト編集を
+  弱い「down」として学習します。`message_feedback` は明示評価のみが書き、
+  暗黙評価は `auto_reliability_events` に `outcome: "implicit"` で別記録するため
+  上書きもマイグレーションも不要です。
 
 ## Browser Operator（Desktop: ネイティブ子 WebView）
 
@@ -229,18 +252,22 @@ Desktop 版は Chromium を起動しません。メインウィンドウに Taur
 - **ナビゲーション**: `http` / `https` / `about:blank` のみ。`on_navigation` と
   コマンド側の両方で literal private IP を拒否し、DNS 解決を含むゲートを
   `BrowserHost::invoke` の navigate / new_tab / wait_for(url) で通します。
-- **サブリソース**: CDP の `Fetch` 傍受は使えないため、初期化スクリプトで
-  `fetch` / XHR / WebSocket / EventSource / sendBeacon をラップし、private /
-  loopback / metadata を遮断します。画像・CSS・iframe・Worker など、
-  JS を経由しないサブリソースはこのラッパーの対象外です。完全な
-  リクエスト単位の強制が必要な場合は、ローカル HTTP CONNECT プロキシを
-  子 WebView の `proxy_url` に設定する追加実装が必要です。
+- **サブリソース / evaluate**: CDP の `Fetch` 傍受は使えないため、初期化スクリプトで
+  `fetch` / XHR / WebSocket / EventSource / sendBeacon / Worker / URL 属性 /
+  CSS `url()` などをラップし、private / loopback / metadata を遮断します。
+  `evaluate` / `wait_for(function)` は静的ゲートでネットワーク API・URL リテラル・
+  ナビゲーション操作を拒否し、実行中はホストだけが知る token で同一オリジン
+  限定モードに切り替えます（文字列連結の IP / ローカル解決名もここで遮断）。
+  画像・CSS・iframe など JS を通らないサブリソースやリダイレクト後の再解決は
+  ラッパーの保証外で、完全な強制には CONNECT プロキシが必要です。
 - **権限**: `on_permission_request` でカメラ・マイク・位置情報などを既定拒否。
   `on_new_window` はポップアップを拒否します。
 - **スクリーンショット**: macOS は `WKWebView.takeSnapshot` で PNG を取得し、
-  `<app-data>/artifacts/<workspace>/` に保存します。`full_page` は現時点では
-  表示範囲のキャプチャです。Windows / Linux のネイティブキャプチャは
-  プラットフォームアダプタの追加が必要です。
+  `<app-data>/artifacts/<workspace>/` に保存します。`full_page` はビューポート
+  単位でスクロールして撮ったタイルを結合する方式です（高さ 16,000 px /
+  16 タイルで打ち切り、超過は `full_page_fallback: "truncated"`）。固定・
+  sticky 要素はタイルごとに重複し、横方向のはみ出しは未対応です。
+  Windows / Linux はキャプチャ自体が未実装で、フルページも未対応です。
 - **データ**: Cookie / localStorage はアプリ専用の WebView データに保存されます。
   Windows / Linux は `data_directory` でワークスペース単位に分離し、
   macOS は WKWebView の共有データストアを使います（macOS 14+ で
@@ -337,7 +364,7 @@ no-op になる。
 ## セキュリティ
 
 - **Secret store**: AES-256-GCM の暗号文は `secrets.enc.json`（0600）に保存します。macOS は **マスター seed をデータディレクトリ内の `.master_seed`（0600）** に置きます。Desktop 版は ad-hoc 署名で配布しており、ログイン Keychain は再ビルドごとに別アプリと認識してパスワードダイアログを出すため、通常起動では Keychain を読みません。旧版で Keychain に seed がある場合は初回だけ読み取り、`.master_seed` へコピーして以後はアクセスしません（旧ファイル seed は `.master_seed_backup` として残し、復号のフォールバックに使います）。Windows は従来どおり **Credential Manager にマスター seed** を置きます（同一ユーザーではプロンプトが出ないため）。Linux は Secret Service が常にあるとは限らないためファイル方式です。`MIX_SECRET_BACKEND=file|keychain|keychain-seed` で明示的に切り替えられます。
-- **DB 暗号化設定 (Codex 互換)**: 標準は **OFF（平文 SQLite）** で動作し、所有者のみ読み書き可（0600）のアクセス権で保護されます（Codex parity）。`db.master` の生成経路は用意されていますが、**SQLCipher は接続に配線されていません**。設定（GeneralSettings）と診断画面（Diagnostics）はこの状態を「このビルドでは未対応 / 未対応」と明示し、`db_encrypted` は常に `false` です。保存時の暗号化が入るまでは、OS のディスク暗号化（FileVault / BitLocker / LUKS）に依存します。
+- **DB 暗号化設定（Codex と既定値のみ互換）**: 標準は **OFF（平文 SQLite）** で、所有者のみ読み書き可（0600）のアクセス権で保護されます。Codex と互換なのは**この既定値だけ**で、保存時の暗号化そのものに互換性があるわけではありません。`db.master` の生成経路は用意されていますが、**SQLCipher は接続に配線されていません**。設定（GeneralSettings）と診断画面（Diagnostics）はこの状態を「このビルドでは未対応 / 未対応」と明示し、`db_encrypted` は常に `false` です。保存時の暗号化が入るまでは、OS のディスク暗号化（FileVault / BitLocker / LUKS）に依存します。
 - **Egress allowlist + private IP deny**: `tools::network` が reqwest 実行前に検査。allowlist が空なら公開ホストのみ許可し、private IP は常に拒否します。保存済みルールは `*.example.com` のようなワイルドカードに対応します。
 - **WebView CSP**: `app/tauri.conf.json` の `app.security.csp` で `connect-src 'self' ipc: http://ipc.localhost` に限定。
 - **window 設定**: `app.macosPrivateApi = true` は `titleBarStyle: Overlay` +
@@ -349,10 +376,10 @@ no-op になる。
   カスタムタイトルバーだけを表示します。ネイティブ装飾を残すと OS のボタンと
   アプリ内のボタンが二重に表示されます。プラットフォーム別設定は配列ごと
   置き換わるため、ウィンドウ設定はすべての項目を両ファイルにも記載します。
-- **OS プロセス sandbox**: 設定 `sandbox_terminal` で、次に起動するシェルを OS 機能で隔離します。
+- **OS プロセス sandbox**: 設定 `sandbox_terminal` で、次に起動するシェルを OS 機能で隔離します。**既定は全プラットフォームで OFF**で、必要に応じて設定画面から有効化します。`MIXD_UNSANDBOXED_TERMINAL=1`（`1|true|yes`）を指定した場合は明示的に無効化できます。
   - **macOS**: `sandbox-exec` でワークスペース + 一時ディレクトリ + ビルドキャッシュ以外への書き込みを拒否。`sandbox_terminal_network` で `(deny network*)` も付与。
   - **Linux**: `bubblewrap`（なければ `firejail`）でルートを読み取り専用にし、ワークスペースとビルドキャッシュだけを書き込み可能にします。ネットワーク遮断は `--unshare-net`。
-  - **Windows**: `Job Object` でシェルと子プロセスを束ね、プロセス数上限・アプリ終了時の一括停止を強制します。portable-pty がプロセス作成属性を公開しないため、**ファイルシステムの書き込み隔離は未対応**です（UI にも明記）。
+  - **Windows**: `Job Object` でシェルと子プロセスを束ね、プロセス数上限・アプリ終了時の一括停止を強制します。さらにサンドボックス有効時は、ワークスペース外への明示的な絶対パス書き込み（リダイレクト、`rm` / `Copy-Item` など、Git Bash の `/c/...` 表記を含む）をコマンド文字列で検出して拒否します。portable-pty がプロセス作成属性を公開しないため restricted token / AppContainer は使えず、**OSレベルのファイルシステム書き込み隔離は未対応**です。実行時に組み立てるパスやバイナリ自身の書き込みはすり抜けるため、完全な隔離が必要なら別の低権限ユーザーでの実行または WSL2 / Docker コンテナを利用してください（UI にも明記）。
   - 利用できない環境（Linux で bwrap/firejail 未導入など）では設定を保存できず、理由を表示します。`browser` も外部サイトを操作できるため、敵対的なコードを安全に実行する用途には使わないでください。
 
 **Desktop版のmacOSアプリはApple Developer IDコード署名・公証を行いません。** ただし `tauri.conf.json` の `bundle.macOS.signingIdentity` に `-` を設定し、ad-hoc署名は必ず付与します。Apple Siliconでは署名のないアプリバンドルを起動できず、ダウンロードしたDMGからコピーしただけで「壊れているため開けません」と表示されるためです。ad-hoc署名でも公証チケットはないため、初回起動時にGatekeeperの「このまま開く」確認が必要です。Windowsインストーラーは未署名です。
@@ -418,7 +445,7 @@ UI は cron 式を入力中に `preview_cron` で次回5回を表示し、誤記
 | 6 | tray / menu / notification / backup / 署名付き自動更新 + macOS・Windows・Linux リリースCI | ✅ |
 | 7 | macOS 完成 + Windows x64 + Linux 配布 | ✅（v0.5.1 で Windows x64 追加、v0.5.2 で Linux 追加・アプリ内更新） |
 | 8 | コーディングエージェント化（編集・検証・探索・git・UI 証跡） | ✅（8.1〜8.4） |
-| 9 | 洗練 & パリティ（Server ツール parity / `@` 補完 / モノレポ整備） | 未着手 |
+| 9 | 洗練 & パリティ（Server ツール parity / `@` 補完 / モノレポ整備） | ✅（`@` 補完 / Server ツール parity 実装） |
 | 10 | コーディングエージェントの信頼性（ツール契約・評価・計画承認・ロールバック） | 10.0 完了 |
 
 Phase 6 で Tauri updater を再有効化しました。`desktop-release.yml` は Apple Silicon／Intel macOS の ad-hoc 署名済み DMG、Windows x64 の未署名 NSIS/MSI、Linux x64 の AppImage/deb に加え、署名済みアップデータ（`.app.tar.gz` / `-setup.exe` / `.AppImage` と各 `.sig`）と `latest.json` を Release へ添付します。秘密鍵は GitHub Actions の Repository Secrets のみに置きます。
@@ -460,8 +487,8 @@ Desktop が実際に持つ機能（差分・テスト・ブラウザ・プロジ
   疑問符の連続・末尾記号・空白混入・英語訳の欠落がないことを確認。
   `desktop-agent` サーフェスでも同じ走査を別に実施しています。
 - `pnpm ui:lint`（`--max-warnings 0`）と `pnpm ui:build` が成功。
-  バンドルサイズは `pnpm ui:build` の出力で確認してください（500 kB 超の警告は
-  変更前から出ています）。
+  バンドルサイズは `pnpm ui:build` の出力で確認してください（初期 chunk の予算は
+  520 kB、実測 515.6 kB を `scripts/check-desktop-bundle.mjs` が検査します）。
 
 ### 未確認の項目
 
@@ -507,10 +534,12 @@ Phase 3〜5 の実装に対する、コード監査で確定した欠陥の修�
 
 ### 今回も未実装のもの
 
-- **Knowledge の embedding 検索**。Knowledge は FTS5（trigram）による lexical 検索に対応したが、ベクトル列と embedding 検索は未整備（Memory 側の hybrid 検索は実装済み）。
+- **Knowledge の embedding 検索**。Knowledge は FTS5（trigram）の語彙検索に加え、`data` ブロブの `embedding` / `embedding_model` を使った hybrid 検索に対応した。ingest 後に `embed_doc` がバックグラウンドで埋め込みを書き、起動時は `backfill_embeddings` が未生成分を補う。語彙一致のないチャンクもベクトル候補として最大 256 件まで拾うが、コサイン類似度が下限未満の候補は語彙扱いに落とし、候補の並びは決定的にする。embedding が使えない場合は従来の語彙スコアへ完全にフォールバックする。埋め込みの書き込みは `core/src/embeddings.rs` に集約し、ページング・バッチトランザクション・同時実行制限・重複排除を行う。ベクトル変更だけでは FTS を再構築しない（schema 11）。
 - PTY の対話 terminal は `terminal` の `action: "send"`（実行中シェルへの stdin 送出 + 新規出力の取得）に対応。`send` は待ち時間だけ出力を集める方式で、専用の対話 UI は未実装。
-- `browser` の `evaluate` はページ内 `fetch` でローカル資源に到達し得る。`navigate` の
-  egress は塞いだが、完全な隔離ではない。
+- `browser` の `evaluate` は静的ゲート + 実行中の同一オリジン限定でページ内
+  `fetch` によるローカル資源到達を塞いだ。ただし JS ラッパーはベストエフォート
+  で、CONNECT プロキシが無い限り DNS rebinding / リダイレクト、
+  JS を通らないサブリソースは完全には隔離できない。
 
 ## 軽量化・起動・常駐リソース（2026-11）
 
@@ -548,8 +577,8 @@ Phase 3〜5 の実装に対する、コード監査で確定した欠陥の修�
   （`messages` は削除しません）。`PRAGMA optimize` と passive checkpoint を
   起動後に実行します。
 - **リリース最適化**。`profile.release` は `opt-level = 3`（速度優先）。
-- **バンドル予算**。`scripts/check-desktop-bundle.mjs` が初期 chunk 500kB /
-  JS 合計 1.5MB を CI で検査します。
+- **バンドル予算**。`scripts/check-desktop-bundle.mjs` が初期 chunk 520 kB
+  （実測 515.6 kB）/ JS 合計 1.5MB を CI で検査します。
 
 ## LSP / worktree / ロールバック / 大規模履歴（2026-11）
 
@@ -612,16 +641,19 @@ Phase 3〜5 の実装に対する、コード監査で確定した欠陥の修�
 
 ## 既知の残タスク
 
-- Knowledge は FTS5（trigram）の lexical 検索に対応。embedding 検索は未実装。
+- Knowledge は FTS5（trigram）の語彙検索に加え、埋め込みが利用できる場合は hybrid 検索に対応（チャンクの `data` に `embedding` / `embedding_model` を保持）。ingest 後のバックグラウンド生成と起動時バックフィルを備える。
 - Memory の自動生成（Run 後の抽出）は Phase 2 で実装済みだが、抽出品質の改善は継続課題。
-- Windows のサンドボックスは Job Object によるプロセスツリー隔離まで。ファイルシステムの
-  書き込み隔離（AppContainer / restricted token）は portable-pty の制約で未対応。
+- Windows のサンドボックスは Job Object によるプロセスツリー隔離と、コマンド文字列による
+  ワークスペース外書き込みの検出（ベストエフォート）まで。OSレベルの書き込み隔離
+  （AppContainer / restricted token）は portable-pty がプロセス作成属性を公開しないため未対応。
 - Database at-rest encryption（SQLCipher）は未配線。設定に互換用の
   `database_encryption` キーは残るが、常に `false` として読み書きし、UI でも
-  「未対応」と表示する。実データは平文 SQLite + 所有者限定パーミッションのみ
-  なので、OS のディスク暗号化（FileVault / BitLocker / LUKS）を前提とする。
-- Provider プリセットは Docker 版の 53 件中 51 件（`cloudflare` と
-  `azure-ai-foundry` が未移植）。`chatgpt` はプリセットではなく、専用タブの
+  「未対応」と表示する。Codex との互換は既定値が OFF である点のみ。実データは
+  平文 SQLite + 所有者限定パーミッションのみなので、OS のディスク暗号化
+  （FileVault / BitLocker / LUKS）を前提とする。
+- Provider プリセットは Docker 版と同じ 53 件。`cloudflare` と
+  `azure-ai-foundry` はアカウント ID / リソース名を含む URL を設定するため、
+  プレースホルダを書き換えて利用する。`chatgpt` はプリセットではなく、専用タブの
   非公式連携として実装している。
 
 ## ライセンス

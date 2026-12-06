@@ -1,9 +1,12 @@
 import type { Row } from "@/app/api";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 
 import { ChatMessage, type ChatMessageProps } from "./ChatMessage";
 import type { ConversationRun } from "./types";
+
+beforeEach(() => setLanguage("ja"));
 
 const noop = () => {};
 

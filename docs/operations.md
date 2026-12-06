@@ -43,6 +43,10 @@ Browser Toolは専用RunnerのPlaywright Chromiumを使います。依存関係�
 
 アプリDBはCompose内のPostgreSQL専用です。DBポートはホストへ公開せず、アプリはDBのhealthcheckとAlembic migration完了後に起動します。テストは `docker compose --profile test run --rm test`、画面確認は `docker compose --profile preview up --build preview` を使い、それぞれ使い捨てPostgreSQLを使用します。
 
+### 外部イメージのセキュリティ更新
+
+`compose.yaml` で直接pullする `db` / `db-backup` / `init` / `docker-socket-proxy` は、メジャーだけ固定したフローティングタグ（`postgres:17-bookworm`、`python:3.12-slim-bookworm`、`tecnativa/docker-socket-proxy:0.3`）を使っています。`docker compose pull` でPostgreSQLやDebianのセキュリティ修正をMIX-agentのリリース待ちなしに取り込めます。メジャー更新（PostgreSQL 18、Python 3.13など）はデータ移行や互換性確認が必要なため、レビュー済みの変更として手動で行います。ビルドしてGHCRから配布する `app` 系イメージは `deploy/docker/Dockerfile` でdigest固定のまま再現性を優先し、Dependabotの週次更新で追従します。
+
 ## 通信許可（Egress）
 
 `policy.json` は許可ドメインの一覧だけでなく `mode` を持ちます。`public_web` は公開ホストへの接続を許可し、`restricted` は `allowed_domains` との完全一致のみ、`none` は全拒否です。初期状態は `public_web`（`allowed_domains: []`）で、設定画面で許可ドメインを1件以上登録すると `restricted` に切り替わります。`allowed_domains` が空の `restricted` は「全拒否」であり、意図的に許可を外した状態と壊れたポリシーを取り違えません。古い `mode` の無いファイルは従来どおり（空 = `public_web`、非空 = `restricted`）解釈されますが、起動ログに推測した mode が警告として出ます。

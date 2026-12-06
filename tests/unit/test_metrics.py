@@ -1,7 +1,6 @@
 from types import SimpleNamespace
 
 from fastapi.routing import APIRoute
-
 from mix_agent import metrics
 
 

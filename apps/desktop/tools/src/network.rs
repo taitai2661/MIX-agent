@@ -302,9 +302,6 @@ impl Tool for NetworkTool {
 }
 
 pub struct WebSearchTool {
-    // Gated through the egress policy by the registry refactor; the `invoke`
-    // path starts honouring it in that same change.
-    #[allow(dead_code)]
     egress: EgressPolicy,
 }
 
@@ -319,16 +316,12 @@ impl Tool for WebSearchTool {
     fn id(&self) -> &str {
         "web_search"
     }
-    /// A query against a fixed search engine. Note this is deliberately *not*
-    /// shared with `web_fetch`: a model-chosen URL can exfiltrate whatever is
-    /// in the prompt, and that one is gated.
-    ///
-    /// Sensitive because the free-form `query` string can carry prompt content
-    /// (secrets, PII, proprietary text) to the external search engine, so the
-    /// permission/approval surface must treat it like any other exfiltration
-    /// channel rather than a side-effect-free lookup.
-    fn is_sensitive(&self, _args: &serde_json::Value) -> bool {
-        true
+    /// A search query can carry prompt text (including secrets or PII) to an
+    /// external engine, so it stays approval-gated. The egress allowlist is
+    /// additionally enforced in `invoke`; a stored rule can still lock it down
+    /// further per workspace.
+    fn decision_for(&self, _args: &serde_json::Value) -> super::permission::PermissionDecision {
+        super::permission::PermissionDecision::Ask
     }
     fn name(&self) -> &str {
         "Web search"
@@ -360,6 +353,12 @@ impl Tool for WebSearchTool {
             .and_then(|v| v.as_u64())
             .unwrap_or(6)
             .clamp(1, 20);
+        // `ddgs` owns its HTTP client, so unlike `web_fetch` we cannot pin its
+        // DNS to vetted addresses. Still enforce the configured allowlist for
+        // the engine endpoint before the query leaves the process.
+        self.egress
+            .enforce("https://html.duckduckgo.com/html/")
+            .map_err(|e| anyhow::anyhow!("web search blocked by egress policy: {e}"))?;
         let ddgs = ddgs::Ddgs::new().map_err(|e| anyhow::anyhow!("ddgs init: {}", e))?;
         let results = ddgs
             .text(query)

@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from mix_agent import config, egress_policy
 from mix_agent.api.error_codes import APIError
 

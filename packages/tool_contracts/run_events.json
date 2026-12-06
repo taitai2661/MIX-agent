@@ -1,6 +1,39 @@
 {
   "version": 1,
   "description": "Canonical Run event vocabulary shared by the Docker (FastAPI) and Desktop (Rust) editions. Every kind in `shared` must be emitted with the same spelling by both engines. A kind that exists in only one edition is listed explicitly with the reason, so adding one forces a deliberate decision instead of silent drift. Checked by scripts/check-run-event-parity.py.",
+  "statuses": {
+    "description": "Run status vocabulary. `active` is every non-terminal status (the Run still has a row in flight); `busy` is the subset that is doing or awaiting work, so a user-paused Run is active but not busy. Generated into both UIs and the server by scripts/sync-run-status.py.",
+    "all": [
+      "queued",
+      "running",
+      "waiting_approval",
+      "paused",
+      "budget_extension_pending",
+      "completed",
+      "failed",
+      "cancelled",
+      "interrupted"
+    ],
+    "terminal": [
+      "completed",
+      "failed",
+      "cancelled",
+      "interrupted"
+    ],
+    "active": [
+      "queued",
+      "running",
+      "waiting_approval",
+      "paused",
+      "budget_extension_pending"
+    ],
+    "busy": [
+      "queued",
+      "running",
+      "waiting_approval",
+      "budget_extension_pending"
+    ]
+  },
   "shared": [
     "budget_extension_requested",
     "budget_extension_resolved",
@@ -32,6 +65,7 @@
     "format_applied": "Desktop records the post-edit formatter result. Docker's formatting runs as an ordinary tool call and is folded into tool_result.",
     "memory_recall_degraded": "Desktop reports a memory recall that fell back to a weaker path. Docker has no separate degraded-recall event; recall results stay inside the context payload.",
     "model_switched": "Desktop reports the model it switched to for a step. Docker reports a live Auto reroute as model_rerouted instead.",
+    "provider_retry": "Desktop emits a bounded retry of a transient provider failure before any content is emitted. Docker retries inside the adapter without streaming an intermediate event.",
     "question_requested": "Desktop's ask_user tool streams the question it is waiting on. Docker returns the question through the approval event instead.",
     "question_resolved": "Desktop's ask_user tool streams the accepted/rejected answer. Docker carries the decision in its single approval event.",
     "replay_truncated": "Desktop's replay window marker (MAX_REPLAY_EVENTS). The Docker SSE stream resumes from Last-Event-ID instead of truncating.",

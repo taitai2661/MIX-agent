@@ -1,5 +1,4 @@
 from alembic import context
-
 from mix_agent.db.models import Base
 from mix_agent.db.session import engine
 

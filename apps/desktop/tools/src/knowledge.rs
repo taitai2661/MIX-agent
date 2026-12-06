@@ -94,10 +94,9 @@ impl Tool for KnowledgeTool {
     fn description(&self) -> &str {
         "Save text into the searchable knowledge store (add), search it (search), delete a document (delete), or fetch a public web page and save it in one step (clip). Never include credentials."
     }
-    /// Only `search` is free; everything else writes or reaches the network.
-    fn is_sensitive(&self, args: &serde_json::Value) -> bool {
-        !matches!(args.get("action").and_then(|v| v.as_str()), Some("search"))
-    }
+    // All actions inherit the permissive tool default (including writes and
+    // `clip`); `pattern_target` still exposes the target so a user can add a
+    // stored rule for a specific document or URL when needed.
     fn pattern_target(&self, args: &serde_json::Value) -> Option<String> {
         args.get("doc_id")
             .or_else(|| args.get("id"))
@@ -307,12 +306,15 @@ mod tests {
     }
 
     #[test]
-    fn only_search_is_free() {
+    fn every_action_uses_the_permissive_default() {
         let t = tool();
-        assert!(!t.is_sensitive(&serde_json::json!({"action": "search"})));
-        assert!(t.is_sensitive(&serde_json::json!({"action": "add"})));
-        assert!(t.is_sensitive(&serde_json::json!({"action": "delete"})));
-        assert!(t.is_sensitive(&serde_json::json!({"action": "clip"})));
+        for action in ["search", "add", "delete", "clip"] {
+            assert_eq!(
+                t.decision_for(&serde_json::json!({ "action": action })),
+                crate::permission::PermissionDecision::Allow,
+                "{action}"
+            );
+        }
     }
 
     #[tokio::test]

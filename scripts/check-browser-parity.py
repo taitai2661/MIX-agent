@@ -29,10 +29,10 @@ from __future__ import annotations
 import ast
 import json
 import re
-import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _contract import ROOT, checker
+
+fail, _read = checker("browser-parity")
 CONTRACT = ROOT / "packages/tool_contracts/browser.json"
 DESKTOP_ENUM = ROOT / "apps/desktop/browser/src/interface.rs"
 DOCKER_REGISTRY = ROOT / "apps/server/mix_agent/tools/registry.py"
@@ -43,11 +43,6 @@ CAMEL = re.compile(r"(?<!^)(?=[A-Z])")
 
 def camel_to_snake(name: str) -> str:
     return CAMEL.sub("_", name).lower()
-
-
-def fail(message: str) -> None:
-    print(f"browser-parity: {message}", file=sys.stderr)
-    raise SystemExit(1)
 
 
 def load_contract() -> dict:

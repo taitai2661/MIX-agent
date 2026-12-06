@@ -51,6 +51,25 @@ pub struct MultiEditOutcome {
 }
 
 impl EditTool {
+    /// All paths this call actually touches.
+    ///
+    /// `invoke` ignores the top-level `path` when `edits` is present, so the
+    /// permission check must ignore it too — otherwise a stale field on a
+    /// batch call causes a false denial.
+    fn target_paths(args: &serde_json::Value) -> Vec<&str> {
+        if let Some(batch) = args.get("edits").and_then(|v| v.as_array()) {
+            batch
+                .iter()
+                .filter_map(|entry| entry.get("path").and_then(|v| v.as_str()))
+                .collect()
+        } else {
+            args.get("path")
+                .and_then(|v| v.as_str())
+                .into_iter()
+                .collect()
+        }
+    }
+
     /// Replace every occurrence of `old` with `new`.
     ///
     /// When `replace_all` is false the anchor must occur exactly once. Matching
@@ -320,10 +339,30 @@ impl Tool for EditTool {
             "required": ["path", "new_string"]
         })
     }
+    /// Edits inherit the permissive tool default, except when any target is a
+    /// credential path (including inside a batch). Those are denied outright.
+    fn decision_for(&self, args: &serde_json::Value) -> super::permission::PermissionDecision {
+        if EditTool::target_paths(args)
+            .into_iter()
+            .any(|path| super::permission::is_secret_path_resolved(path, None))
+        {
+            return super::permission::PermissionDecision::Deny;
+        }
+        super::permission::PermissionDecision::Allow
+    }
+
     fn pattern_target(&self, args: &serde_json::Value) -> Option<String> {
-        args.get("path")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
+        EditTool::target_paths(args)
+            .first()
+            .map(|s| (*s).to_string())
+    }
+
+    fn pattern_targets(&self, args: &serde_json::Value) -> Vec<String> {
+        EditTool::target_paths(args)
+            .into_iter()
+            .skip(1)
+            .map(str::to_string)
+            .collect()
     }
 
     async fn invoke(
@@ -411,6 +450,11 @@ impl EditTool {
         if !writable {
             return Ok(failure(&format!("追加フォルダは読み取り専用です: {path}")));
         }
+        // The permission gate checked the raw argument before the symlink was
+        // resolved. Reject a path that resolution turned into a credential file.
+        if super::permission::is_secret_path(&resolved.to_string_lossy()) {
+            return Ok(failure(&format!("credential path is denied: {path}")));
+        }
         let before = read_existing(&resolved, &action)?;
 
         let (after, replacements, created) = match action.as_str() {
@@ -452,6 +496,11 @@ impl EditTool {
             return Ok(failure("new_string is empty; nothing would be written"));
         }
 
+        // Re-check at the point of write: a symlink swapped in since the read
+        // above must not redirect the edit to a credential file.
+        if super::permission::is_secret_path(&resolved.to_string_lossy()) {
+            return Ok(failure(&format!("credential path is denied: {path}")));
+        }
         atomic_write(&resolved, &after)?;
         let outcome = EditOutcome {
             path: path.clone(),
@@ -518,6 +567,9 @@ impl EditTool {
                     "追加フォルダは読み取り専用です: {entry_path}"
                 )));
             }
+            if super::permission::is_secret_path(&resolved.to_string_lossy()) {
+                return Ok(failure(&format!("credential path is denied: {entry_path}")));
+            }
             let before = read_existing(&resolved, "replace")?;
             before_map.insert(entry_path.to_string(), before);
             resolved_map.insert(entry_path.to_string(), resolved);
@@ -583,6 +635,9 @@ impl EditTool {
             let resolved = resolved_map.get(entry_path).ok_or_else(|| {
                 anyhow::anyhow!("internal error: missing resolved path for {entry_path}")
             })?;
+            if super::permission::is_secret_path(&resolved.to_string_lossy()) {
+                return Err(anyhow::anyhow!("credential path is denied: {entry_path}"));
+            }
             if let Err(err) = atomic_write(resolved, after) {
                 // Rollback previously written files in reverse order
                 for (prev_path, prev_resolved) in written_paths.iter().rev() {
@@ -608,8 +663,14 @@ fn read_existing(path: &Path, action: &str) -> anyhow::Result<String> {
     if action == "create" {
         return Ok(String::new());
     }
-    let meta = std::fs::metadata(path)
+    // No-follow open: a symlink swapped in after resolution must be rejected
+    // rather than reading through it.
+    use std::io::Read;
+    let mut file = super::files::open_no_follow(path)
         .map_err(|e| anyhow::anyhow!("cannot read {}: {}", path.display(), e))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| anyhow::anyhow!("cannot stat {}: {}", path.display(), e))?;
     if meta.is_dir() {
         anyhow::bail!("{} is a directory", path.display());
     }
@@ -620,7 +681,9 @@ fn read_existing(path: &Path, action: &str) -> anyhow::Result<String> {
             meta.len()
         );
     }
-    Ok(std::fs::read_to_string(path)?)
+    let mut content = String::new();
+    file.read_to_string(&mut content)?;
+    Ok(content)
 }
 
 /// Edit failures are reported to the model as `ok: false` rather than as a
@@ -637,6 +700,30 @@ fn failure(message: &str) -> ToolResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_targets_are_denied_including_batches() {
+        let tool = EditTool;
+        let single = serde_json::json!({ "action": "replace", "path": ".env" });
+        assert_eq!(
+            tool.decision_for(&single),
+            crate::permission::PermissionDecision::Deny
+        );
+
+        let batch = serde_json::json!({
+            "edits": [{ "path": "src/main.rs" }, { "path": ".ssh/config" }]
+        });
+        assert_eq!(
+            tool.decision_for(&batch),
+            crate::permission::PermissionDecision::Deny
+        );
+
+        let ordinary = serde_json::json!({ "edits": [{ "path": "src/main.rs" }] });
+        assert_eq!(
+            tool.decision_for(&ordinary),
+            crate::permission::PermissionDecision::Allow
+        );
+    }
 
     #[test]
     fn replaces_a_unique_anchor() {

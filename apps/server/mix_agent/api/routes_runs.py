@@ -6,10 +6,6 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from starlette.concurrency import run_in_threadpool
-
 from mix_agent import config
 from mix_agent.api.common import (
     LOGGER,
@@ -21,6 +17,7 @@ from mix_agent.api.common import (
 from mix_agent.api.schemas import (
     BudgetExtensionDecisionInput,
     DecisionInput,
+    Input,
     ResumeInput,
     RunView,
 )
@@ -37,10 +34,31 @@ from mix_agent.db.models import (
 from mix_agent.db.session import SessionLocal
 from mix_agent.runs.engine import TASKS, finish, launch
 from mix_agent.runs.state import transition_run
+from mix_agent.runs.steering import (
+    list_items as steering_items,
+)
+from mix_agent.runs.steering import (
+    queue as queue_steering,
+)
+from mix_agent.runs.steering import (
+    remove as remove_steering,
+)
+from mix_agent.runs.steering import (
+    update as update_steering,
+)
 from mix_agent.tools.execute import runner_request, save_artifact
 from mix_agent.tools.registry import fingerprint, registry
+from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 
 router = APIRouter(prefix="/api/v1")
+
+
+class SteeringInput(Input):
+    content: str = Field(min_length=1, max_length=8_000)
+
 
 # Backward-compatible re-exports for external callers (engine.py, scheduler, etc.)
 
@@ -195,6 +213,58 @@ async def cancel(key: str, ctx=Depends(context)):
             await runner_request("browser", "/browser-close", {"run_id": key}, timeout=5)
         except Exception:  # noqa: BLE001 - the browser may already be closed
             LOGGER.debug("browser close failed for run %s", key, exc_info=True)
+    return {"ok": True}
+
+
+# --- Mid-run guidance (steering) ---------------------------------------------
+# The Desktop app exposes steer_run/list_steering/update_steering/remove_steering
+# as Tauri commands. These are their REST equivalents for the web composer:
+# the queue is drained by the engine at the next turn boundary.
+
+
+@router.get("/runs/{key}/steering")
+def get_steering(key: str, ctx=Depends(context)):
+    db, s = ctx
+    run = own(db, Run, key, s.owner_id)
+    return steering_items(run)
+
+
+@router.post("/runs/{key}/steer")
+def steer_run(key: str, body: SteeringInput, ctx=Depends(context)):
+    db, s = ctx
+    run = own(db, Run, key, s.owner_id)
+    # Pydantic's min_length rejects empty content; a finished Run simply keeps
+    # the instruction until it is consumed (the UI only steers active Runs).
+    content = body.content.strip()
+    seq = queue_steering(run, content)
+    from mix_agent.runs.engine_support import emit
+
+    emit(db, run.id, "steering_queued", {"seq": seq})
+    audit(db, s.owner_id, "run.steer", key)
+    db.commit()
+    return {"ok": True, "seq": seq}
+
+
+@router.post("/runs/{key}/steering/{seq}/update")
+def edit_steering(key: str, seq: int, body: SteeringInput, ctx=Depends(context)):
+    db, s = ctx
+    run = own(db, Run, key, s.owner_id)
+    content = body.content.strip()
+    if not update_steering(run, seq, content):
+        raise HTTPException(404, "見つかりません")
+    audit(db, s.owner_id, "run.steering.update", key)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/runs/{key}/steering/{seq}/remove")
+def delete_steering(key: str, seq: int, ctx=Depends(context)):
+    db, s = ctx
+    run = own(db, Run, key, s.owner_id)
+    if not remove_steering(run, seq):
+        raise HTTPException(404, "見つかりません")
+    audit(db, s.owner_id, "run.steering.remove", key)
+    db.commit()
     return {"ok": True}
 
 

@@ -22,15 +22,15 @@ mixd-storage = { workspace = true }
 sqlx.workspace = true
 reqwest = { workspace = true, features = ["stream", "gzip"] }
 portable-pty = "0.8"
-url = "2.5"
+url.workspace = true
 ipnetwork = "0.20"
-regex = "1.10"
+regex.workspace = true
 ddgs = "0.1"
 base64.workspace = true
-futures-util = "0.3"
+futures-util.workspace = true
 mixd-browser = { workspace = true }
 ignore = "0.4.30"
-glob = "0.3"
+glob.workspace = true
 pdf-extract = "0.12"
 lopdf = "0.47"
 

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from sqlalchemy import func, select
 
@@ -67,7 +68,7 @@ def recall(
     debug=False,
     query_vector=None,
     **kwargs,
-):
+) -> Any:
     query = _query_text(task)
     n = max(
         1,

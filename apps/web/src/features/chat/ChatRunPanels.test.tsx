@@ -1,8 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguage } from "@/app/i18n";
 
 import { ChatRunPanels, type ChatRunPanelsProps } from "./ChatRunPanels";
 import type { Run } from "./types";
+
+beforeEach(() => setLanguage("ja"));
 
 const noop = () => {};
 

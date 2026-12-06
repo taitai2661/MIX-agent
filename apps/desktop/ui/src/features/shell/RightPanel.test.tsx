@@ -93,6 +93,32 @@ function renderPanel(
   );
 }
 
+/** Panel plus a stand-in for the composer/editor that had focus on open. */
+function renderPanelWithOpener() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <button type="button">composer</button>
+      <RightPanel />
+    </QueryClientProvider>,
+  );
+}
+
+/** Panel beside the app's main region, as on a restored-open startup. */
+function renderPanelWithMainArea() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <div id="main-content" tabIndex={-1} />
+      <RightPanel />
+    </QueryClientProvider>,
+  );
+}
+
 beforeAll(() => setLanguage("ja"));
 
 afterEach(() => {
@@ -123,7 +149,7 @@ afterEach(() => {
 });
 
 describe("RightPanel on the chat surface", () => {
-  it("offers usage and activity but keeps agent-only tabs out", async () => {
+  it("renders the panel body without a second tab strip", async () => {
     useUi.setState({
       surface: "chat",
       rightPanel: "usage",
@@ -148,41 +174,11 @@ describe("RightPanel on the chat surface", () => {
 
     renderPanel();
 
-    expect(screen.getByRole("tab", { name: "使用状況" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("tab", { name: "アクティビティ" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "変更" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "ブラウザ" })).toBeNull();
+    // Destinations live in the global PanelTabStrip; the panel itself must not
+    // render a second tablist (two would split focus and ARIA state).
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
     expect((await screen.findAllByText("gpt-4o")).length).toBeGreaterThan(0);
-  });
-
-  it("keeps the browser in the same tab strip as the other panels", () => {
-    useUi.setState({
-      surface: "desktop-agent",
-      rightPanel: "browser",
-      conversationId: null,
-      sidePanelMode: "split",
-    });
-
-    renderPanel();
-
-    const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
-      "アクティビティ",
-      "使用状況",
-      "変更",
-      "問題",
-      "ブラウザ",
-      "ターミナル",
-    ]);
-    expect(screen.getByRole("tab", { name: "ブラウザ" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-
-    fireEvent.click(screen.getByRole("tab", { name: "使用状況" }));
-    expect(useUi.getState().rightPanel).toBe("usage");
   });
 
   it("morphs the panel into full view from the shared header", () => {
@@ -201,21 +197,6 @@ describe("RightPanel on the chat surface", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps full view when switching tabs", () => {
-    useUi.setState({
-      surface: "desktop-agent",
-      rightPanel: "usage",
-      sidePanelMode: "full",
-    });
-
-    renderPanel();
-
-    fireEvent.click(screen.getByRole("tab", { name: "アクティビティ" }));
-
-    expect(useUi.getState().rightPanel).toBe("activity");
-    expect(useUi.getState().sidePanelMode).toBe("full");
-  });
-
   it("takes the centre column without a width or resize handle in full view", () => {
     useUi.setState({
       surface: "desktop-agent",
@@ -232,47 +213,6 @@ describe("RightPanel on the chat surface", () => {
     expect(aside).toHaveAttribute("data-side-panel-mode", "full");
     expect(aside?.style.width).toBe("");
     expect(screen.queryByRole("separator")).toBeNull();
-  });
-
-  it("moves between tabs with the arrow keys", () => {
-    useUi.setState({
-      surface: "chat",
-      rightPanel: "usage",
-      sidePanelMode: "split",
-    });
-
-    renderPanel();
-
-    const usage = screen.getByRole("tab", { name: "使用状況" });
-    usage.focus();
-    // Usage is the last visible tab on the chat surface, so ArrowRight wraps
-    // to Activity.
-    fireEvent.keyDown(usage, { key: "ArrowRight" });
-
-    expect(useUi.getState().rightPanel).toBe("activity");
-    expect(document.activeElement).toBe(
-      screen.getByRole("tab", { name: "アクティビティ" }),
-    );
-
-    fireEvent.keyDown(document.activeElement as Element, { key: "End" });
-    expect(useUi.getState().rightPanel).toBe("usage");
-  });
-
-  it("collapses unselected tab labels in a narrow panel", () => {
-    useUi.setState({
-      surface: "desktop-agent",
-      rightPanel: "usage",
-      rightPanelDocked: true,
-      rightPanelWidth: 380,
-    });
-
-    renderPanel({ rightMax: 900, rowWidth: 1000 });
-
-    expect(screen.getByRole("tab", { name: "使用状況" })).toHaveTextContent(
-      "使用状況",
-    );
-    expect(screen.queryByText("アクティビティ")).toBeNull();
-    expect(screen.queryByText("ブラウザ")).toBeNull();
   });
 
   it("closes the browser through the shared header and records the dismissal", () => {
@@ -363,6 +303,200 @@ describe("RightPanel on the chat surface", () => {
       expect(useUi.getState().rightPanelRatio).toBeCloseTo(0.58, 5);
     } finally {
       delete (HTMLElement.prototype as Partial<HTMLElement>).setPointerCapture;
+    }
+  });
+
+  it("keeps the pane mounted while it animates closed", () => {
+    vi.useFakeTimers();
+    try {
+      useUi.setState({
+        surface: "chat",
+        rightPanel: "usage",
+        conversationId: "conv-1",
+        rightPanelDocked: true,
+        rightPanelWidth: 380,
+      });
+      const { container } = renderPanel();
+      const aside = () =>
+        container.querySelector<HTMLElement>('[data-side-panel="right"]');
+
+      act(() => {
+        useUi.getState().closeRightPanel();
+      });
+
+      expect(aside()).toHaveAttribute("data-state", "closed");
+      expect(aside()).toHaveClass("opacity-0");
+      expect(aside()).toHaveStyle({ width: "0px" });
+
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(aside()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("makes a closing pane inert and hands focus back to the opener", () => {
+    vi.useFakeTimers();
+    try {
+      useUi.setState({
+        surface: "chat",
+        rightPanel: "none",
+        conversationId: "conv-1",
+        rightPanelDocked: true,
+      });
+      renderPanelWithOpener();
+      const opener = screen.getByRole("button", { name: "composer" });
+      opener.focus();
+      act(() => useUi.setState({ rightPanel: "usage" }));
+      const aside = () =>
+        document.querySelector<HTMLElement>('[data-side-panel="right"]');
+      expect(aside()).toHaveAttribute("data-state", "open");
+      expect(aside()).not.toHaveAttribute("inert");
+
+      const close = screen.getByRole("button", { name: "閉じる" });
+      close.focus();
+      act(() => fireEvent.click(close));
+
+      expect(aside()).toHaveAttribute("data-state", "closed");
+      expect(aside()).toHaveAttribute("inert");
+      expect(aside()).toHaveAttribute("aria-hidden", "true");
+      expect(document.activeElement).toBe(opener);
+
+      act(() => vi.advanceTimersByTime(200));
+      expect(aside()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hands focus to the main area when a restored panel has no opener", () => {
+    vi.useFakeTimers();
+    try {
+      // The panel was already open at mount, so no opener was captured — the
+      // same state as restoring an open panel from localStorage on startup.
+      useUi.setState({
+        surface: "chat",
+        rightPanel: "usage",
+        conversationId: "conv-1",
+        rightPanelDocked: true,
+      });
+      const { container } = renderPanelWithMainArea();
+      const main = container.querySelector<HTMLElement>("#main-content");
+      expect(main).not.toBeNull();
+
+      act(() => useUi.getState().closeRightPanel());
+
+      expect(document.activeElement).toBe(main);
+      act(() => vi.advanceTimersByTime(200));
+      expect(container.querySelector('[data-side-panel="right"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("slides an overlay drawer out behind its inert curtain", () => {
+    vi.useFakeTimers();
+    try {
+      useUi.setState({
+        surface: "chat",
+        rightPanel: "usage",
+        conversationId: "conv-1",
+        rightPanelDocked: false,
+        sidePanelMode: "split",
+      });
+      const { container } = renderPanel();
+      const aside = () =>
+        container.querySelector<HTMLElement>('[data-side-panel="right"]');
+      expect(aside()).toHaveAttribute("data-panel-placement", "overlay");
+
+      act(() => useUi.getState().closeRightPanel());
+      expect(aside()).toHaveAttribute("data-state", "closed");
+      expect(aside()).toHaveStyle({ transform: "translateX(24px)" });
+      expect(aside()).toHaveAttribute("inert");
+      expect(aside()).toHaveAttribute("aria-hidden", "true");
+
+      act(() => vi.advanceTimersByTime(200));
+      expect(aside()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fades the centre column in full view while closing", () => {
+    vi.useFakeTimers();
+    try {
+      useUi.setState({
+        surface: "chat",
+        rightPanel: "usage",
+        conversationId: "conv-1",
+        sidePanelMode: "full",
+      });
+      const { container } = renderPanel();
+      const aside = () =>
+        container.querySelector<HTMLElement>('[data-side-panel="right"]');
+      expect(aside()).toHaveAttribute("data-side-panel-mode", "full");
+
+      act(() => useUi.getState().closeRightPanel());
+      expect(aside()).toHaveAttribute("data-state", "closed");
+      expect(aside()).toHaveClass("opacity-0");
+      expect(aside()).toHaveAttribute("inert");
+
+      act(() => vi.advanceTimersByTime(200));
+      expect(aside()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels the close timer and becomes interactive when reopened", () => {
+    vi.useFakeTimers();
+    try {
+      useUi.setState({
+        surface: "chat",
+        rightPanel: "usage",
+        conversationId: "conv-1",
+        rightPanelDocked: true,
+      });
+      const { container } = renderPanel();
+      const aside = () =>
+        container.querySelector<HTMLElement>('[data-side-panel="right"]');
+      act(() => useUi.getState().closeRightPanel());
+      expect(aside()).toHaveAttribute("data-state", "closed");
+
+      act(() => useUi.setState({ rightPanel: "usage" }));
+      expect(aside()).toHaveAttribute("data-state", "open");
+      expect(aside()).not.toHaveAttribute("inert");
+      expect(aside()).not.toHaveAttribute("aria-hidden");
+
+      act(() => vi.advanceTimersByTime(200));
+      expect(aside()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("unmounts immediately on close when reduced motion is on", () => {
+    vi.useFakeTimers();
+    const previous = useUi.getState().reduceMotion;
+    try {
+      act(() => {
+        useUi.setState({ reduceMotion: true });
+        useUi.setState({
+          surface: "chat",
+          rightPanel: "usage",
+          conversationId: "conv-1",
+          rightPanelDocked: true,
+        });
+      });
+      const { container } = renderPanel();
+      act(() => useUi.getState().closeRightPanel());
+      act(() => vi.advanceTimersByTime(0));
+      expect(container.querySelector('[data-side-panel="right"]')).toBeNull();
+    } finally {
+      act(() => useUi.setState({ reduceMotion: previous }));
+      vi.useRealTimers();
     }
   });
 });

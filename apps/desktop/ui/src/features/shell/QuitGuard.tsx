@@ -75,7 +75,7 @@ export function QuitGuard() {
           <span className="grid size-8 place-items-center rounded-lg bg-warning-soft text-warning">
             <AlertTriangle size={15} aria-hidden="true" />
           </span>
-          <DialogTitle>{t("実行中のタスクがあります")}</DialogTitle>
+          <DialogTitle>{t("実行中のRunがあります")}</DialogTitle>
         </div>
         <DialogDescription>
           {tf(

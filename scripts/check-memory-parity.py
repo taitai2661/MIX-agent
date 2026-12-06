@@ -2,16 +2,15 @@
 """Cross-edition consistency check for the Memory contract.
 
 ``desktop/`` and ``docker/`` deliberately share no code (see the root README),
-so the Memory spec is duplicated by hand in each edition, and each edition
-keeps its own copy of the vocabulary (roles / scopes / lifecycle states /
-relation kinds). That duplication drifts silently: a state added on one side
-is forgotten on the other, and the two editions then disagree about what a
-stored Memory row means.
+so the shared contract lives in one document (``docs/memory-spec.md``) while
+each edition keeps its own vocabulary constants (roles / scopes / lifecycle
+states / relation kinds) and ranking numbers. That duplication drifts
+silently: a state added on one side is forgotten on the other, and the two
+editions then disagree about what a stored Memory row means.
 
 This script fails (exit status 1) when:
 
-  * the two ``memory-spec.md`` files differ in any byte
-  * either spec is missing a required section heading
+  * the shared spec is missing a required section heading
   * the machine-readable ``json vocabulary`` block is absent or not valid JSON
   * a vocabulary list in the spec does not match the constants the edition
     actually defines (Python: ``memory/types.py``, Rust: ``core/src/memory.rs``)
@@ -46,22 +45,19 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _contract import ROOT
 
 # The editions' sources use Python 3.12 syntax and `zip(strict=...)`, so an
 # older interpreter dies with a confusing TypeError. CI pins 3.12; point a
 # developer at the project's own interpreter instead.
-if sys.version_info < (3, 12):
+if sys.version_info < (3, 12):  # noqa: UP036 - guard for system python <3.12
     sys.exit(
         "check-memory-parity.py needs Python 3.12+ "
         f"(got {sys.version.split()[0]}). Try: "
         "apps/server/.venv/bin/python scripts/check-memory-parity.py"
     )
 
-SPEC_PATHS = {
-    "docker": ROOT / "docs/memory-spec.md",
-    "desktop": ROOT / "docs/desktop/memory-spec.md",
-}
+SPEC_PATH = ROOT / "docs/memory-spec.md"
 
 IMPL_PATHS = {
     "docker": ROOT / "apps/server/mix_agent/memory/types.py",
@@ -164,23 +160,22 @@ def fail(message: str) -> None:
     print(f"FAIL: {message}")
 
 
-def read_spec(edition: str) -> str:
-    path = SPEC_PATHS[edition]
-    if not path.is_file():
-        raise SystemExit(f"FAIL: missing spec for {edition}: {path}")
-    return path.read_text(encoding="utf-8")
+def read_spec() -> str:
+    if not SPEC_PATH.is_file():
+        raise SystemExit(f"FAIL: missing shared spec: {SPEC_PATH}")
+    return SPEC_PATH.read_text(encoding="utf-8")
 
 
-def vocabulary_of(text: str, edition: str) -> dict:
+def vocabulary_of(text: str) -> dict:
     match = VOCAB_BLOCK.search(text)
     if not match:
-        raise SystemExit(f"FAIL: {edition} spec has no ```json vocabulary block")
+        raise SystemExit("FAIL: spec has no ```json vocabulary block")
     try:
         payload = json.loads(match.group(1))
     except json.JSONDecodeError as exc:
-        raise SystemExit(f"FAIL: {edition} vocabulary block is not valid JSON: {exc}") from exc
+        raise SystemExit(f"FAIL: vocabulary block is not valid JSON: {exc}") from exc
     if not isinstance(payload, dict):
-        raise SystemExit(f"FAIL: {edition} vocabulary block is not a JSON object")
+        raise SystemExit("FAIL: vocabulary block is not a JSON object")
     return payload
 
 
@@ -366,10 +361,10 @@ def check_ranking(spec: dict, actual: dict[str, float], edition: str, errors: li
             errors.append(f"{edition} ranking {key}: implemented but not declared in the spec")
 
 
-def check_headings(edition: str, text: str, errors: list[str]) -> None:
+def check_headings(text: str, errors: list[str]) -> None:
     for heading in REQUIRED_HEADINGS:
         if heading not in text:
-            errors.append(f"{edition} spec is missing the section: {heading}")
+            errors.append(f"spec is missing the section: {heading}")
 
 
 def check_vocabulary(edition: str, spec: dict, actual: dict[str, ConstantList], errors: list[str]) -> None:
@@ -401,27 +396,13 @@ def check_vocabulary(edition: str, spec: dict, actual: dict[str, ConstantList], 
 def main() -> int:
     errors: list[str] = []
 
-    texts = {edition: read_spec(edition) for edition in SPEC_PATHS}
-    if texts["docker"] != texts["desktop"]:
-        docker_lines = texts["docker"].splitlines()
-        desktop_lines = texts["desktop"].splitlines()
-        for index, (left, right) in enumerate(zip(docker_lines, desktop_lines, strict=False), start=1):
-            if left != right:
-                errors.append(f"specs diverge at line {index}: {left!r} != {right!r}")
-                break
-        else:
-            errors.append(
-                f"specs diverge in length: docker has {len(docker_lines)} lines, "
-                f"desktop has {len(desktop_lines)} lines"
-            )
+    spec = read_spec()
+    check_headings(spec, errors)
 
-    vocabulary = vocabulary_of(texts["docker"], "docker")
+    vocabulary = vocabulary_of(spec)
     for key in UNCHECKED_KEYS:
         if key not in vocabulary:
             errors.append(f"vocabulary block has no {key!r}")
-
-    for edition, text in texts.items():
-        check_headings(edition, text, errors)
 
     readers = {
         "docker": lambda: python_constants(IMPL_PATHS["docker"], PYTHON_CONSTANTS),
@@ -448,7 +429,7 @@ def main() -> int:
         check_ranking(vocabulary, numbers, edition, errors)
 
     try:
-        prompt = spec_extraction_prompt(texts["docker"])
+        prompt = spec_extraction_prompt(spec)
     except SystemExit as exc:
         errors.append(str(exc).removeprefix("FAIL: "))
         prompt = None

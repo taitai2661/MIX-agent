@@ -20,10 +20,10 @@ from __future__ import annotations
 
 import ast
 import re
-import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from _contract import ROOT, checker
+
+fail, read = checker("skill-parity")
 RUST = ROOT / "apps/desktop/core/src/skills/discovery.rs"
 PYTHON = ROOT / "apps/server/mix_agent/skills/package.py"
 
@@ -31,18 +31,6 @@ INT_CONSTS = ("FILE_MAX", "FILES_TOTAL_MAX", "FILES_COUNT_MAX")
 RUST_INT = re.compile(r"pub\s+const\s+([A-Z0-9_]+)\s*:\s*usize\s*=\s*([^;]+);")
 RUST_NAMES = re.compile(r"pub\s+const\s+IGNORED_NAMES\s*:\s*\[&str;\s*\d+\]\s*=\s*\[(.*?)\];", re.S)
 PY_NAMES = re.compile(r"^IGNORED_NAMES\s*=\s*frozenset\(\s*\{(.*?)\}\s*\)", re.S | re.M)
-
-
-def fail(message: str) -> None:
-    print(f"skill-parity: {message}", file=sys.stderr)
-    raise SystemExit(1)
-
-
-def read(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError as exc:
-        fail(f"cannot read {path.relative_to(ROOT)}: {exc}")
 
 
 def arithmetic_int(expression: str) -> int:

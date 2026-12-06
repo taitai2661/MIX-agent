@@ -1,0 +1,33 @@
+# `cargo-deny` supply-chain policy. Run with `pnpm rust:deny`
+# (`cargo deny --manifest-path ./Cargo.toml check`).
+#
+# The advisory DB is fetched from the network on first run; when offline,
+# point `cargo deny` at a local checkout (see the cargo-deny book
+# `db-path`/`db-urls` options) instead of skipping the audit. No audit runs
+# as part of `cargo check` / `cargo test` / Clippy.
+
+[advisories]
+version = 2
+# Fail the audit on yanked crates; unmaintained crates only warn because the
+# tree intentionally pins a few (see below) until their upgrades land.
+yanked = "deny"
+unmaintained = "warn"
+ignore = [
+    # Keep in sync with `.cargo/audit.toml`: the workspace enables only the
+    # SQLite runtime of `sqlx`, so the optional MySQL driver that pulls in
+    # `rsa 0.9.10` is never compiled and its timing side channel unreachable.
+    "RUSTSEC-2023-0071",
+    # `sqlx 0.8.x` pins `libsqlite3-sys ^0.30.1`; the patched 0.39+ line is
+    # only reachable via `sqlx 0.9`, which needs Rust 1.94. Track the upgrade
+    # separately instead of forcing a toolchain bump here.
+    "RUSTSEC-2026-0459",
+]
+
+[licenses]
+version = 2
+# Copyleft is rejected for the shipped desktop binary; dual-licensed crates
+# satisfy this as long as one of their licenses is listed here. Extend the
+# list only when `cargo deny check` names the crate that needs it.
+allow = ["Apache-2.0", "MIT", "ISC"]
+confidence-threshold = 0.8
+exceptions = []

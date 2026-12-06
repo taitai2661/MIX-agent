@@ -1,3 +1,10 @@
+/// Canonical greeting calendar shared by both UI editions.
+///
+/// This file lives in packages/greeting-core and is copied into
+/// `apps/web/src/features/chat/greeting/calendar.ts` and
+/// `apps/desktop/ui/src/features/chat/greeting/calendar.ts` by
+/// `scripts/sync-greeting.py`. Edit it here, not in the editions.
+
 const MS_DAY = 86_400_000;
 const RAD = Math.PI / 180;
 const J1970 = 2_440_587.5;
@@ -204,16 +211,19 @@ const EVENTS: readonly (readonly [number, number, string])[] = [
 const eventSet = new Map<string, string>();
 for (const [month, day, name] of EVENTS) eventSet.set(`${month}-${day}`, name);
 
+function lookup<T>(
+  number: number,
+  previousYear: Map<number, T>,
+  currentYear: Map<number, T>,
+): T | null {
+  return currentYear.get(number) ?? previousYear.get(number) ?? null;
+}
+
 /** その日の祝日・振替休日・国民の休日。 */
 export function holidayOf(date: Date): Entry | null {
   const { year, month, day } = calendarDate(date);
   const number = dayNumber(year, month, day);
-  // 振替休日が年をまたぐことがあるので、前の年の地図を参照します。
-  return (
-    holidaysOfYear(year).get(number) ??
-    holidaysOfYear(year - 1).get(number) ??
-    null
-  );
+  return lookup(number, holidaysOfYear(year - 1), holidaysOfYear(year));
 }
 
 /** その日の季節の行事（祝日と重ならない日のみ）。 */

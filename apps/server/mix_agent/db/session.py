@@ -1,7 +1,6 @@
+from mix_agent import config
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
-
-from mix_agent import config
 
 config.initialize()
 engine = create_engine(

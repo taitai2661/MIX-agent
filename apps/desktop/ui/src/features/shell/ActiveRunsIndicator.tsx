@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Square } from "lucide-react";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { t, tf } from "@/lib/i18n";
+import { useToasts } from "@/lib/toast";
 import { surfaceForMode, useUi } from "@/lib/ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,6 +58,8 @@ export function ActiveRunsIndicator() {
   const stopRun = async (run: ActiveRunView) => {
     try {
       await api.cancelRun(run.run_id);
+    } catch (err) {
+      useToasts.getState().push({ message: errorMessage(err) });
     } finally {
       void queryClient.invalidateQueries({ queryKey: ["active-runs"] });
     }
@@ -98,21 +102,21 @@ export function ActiveRunsIndicator() {
                 {tf("ステップ {step}", { step: run.step_count })}
               </span>
             </DropdownMenuItem>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="text-faint hover:text-danger"
-              title={t("実行を停止")}
+            {/* A plain Button inside a Radix menu is skipped by arrow-key
+                navigation: only `Item`s are in the menu's roving tab order.
+                Making stop an item keeps the destructive action reachable. */}
+            <DropdownMenuItem
+              className="justify-center px-2 text-faint hover:text-danger"
+              onSelect={() => void stopRun(run)}
               aria-label={t("実行を停止")}
-              onClick={() => void stopRun(run)}
             >
               <Square size={10} aria-hidden="true" />
-            </Button>
+            </DropdownMenuItem>
           </div>
         ))}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => setView("chat")}>
-          {t("チャットに戻る")}
+          {t("スレッドに戻る")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

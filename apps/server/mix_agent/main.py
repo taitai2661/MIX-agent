@@ -17,7 +17,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mix_agent import config, metrics
 from mix_agent.api.error_codes import APIError, code_for_detail
-from mix_agent.logging_setup import configure_logging
 from mix_agent.api.routes import router
 from mix_agent.api.routes_artifacts import router as artifacts_router
 from mix_agent.api.routes_auth import router as auth_router
@@ -34,6 +33,7 @@ from mix_agent.api.routes_schedules import router as schedules_router
 from mix_agent.api.routes_settings import router as settings_router
 from mix_agent.api.routes_skills import router as skills_router
 from mix_agent.api.routes_statistics import router as statistics_router
+from mix_agent.logging_setup import configure_logging
 from mix_agent.runs.engine import TASKS, scheduler
 
 
@@ -91,7 +91,7 @@ async def lifespan(app):
 # formatter when MIX_LOG_FORMAT=json is set.
 configure_logging()
 
-app = FastAPI(title="MIX agent", version="0.5.8", lifespan=lifespan)
+app = FastAPI(title="MIX agent", version="0.5.9", lifespan=lifespan)
 LOGGER = logging.getLogger("mix_agent.http")
 
 

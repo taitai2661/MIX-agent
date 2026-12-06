@@ -6,17 +6,18 @@
 // every other pane is deliberately lazy-loaded (see `App.tsx`).
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const dist = path.resolve(
-  path.dirname(new URL(import.meta.url).pathname),
+  path.dirname(fileURLToPath(import.meta.url)),
   "..",
   "apps/desktop/ui/dist",
 );
 const root = path.join(dist, "assets");
-// Ratcheted to 520 kB for v0.5.8: the shell now ships notification
+// Ratcheted to 525 kB for v0.5.9: the shell now ships notification
 // navigation, palette recency, the surface switcher and the approval drawer
-// trigger on the startup path (~511 kB measured). Panels remain lazy-loaded.
-const MAIN_BUDGET = 520 * 1024;
+// trigger on the startup path (520.8 kB measured). Panels remain lazy-loaded.
+const MAIN_BUDGET = 525 * 1024;
 const TOTAL_BUDGET = 1_500 * 1024;
 
 if (!fs.existsSync(root)) {

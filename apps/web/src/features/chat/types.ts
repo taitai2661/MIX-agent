@@ -2,6 +2,12 @@ import type { Row } from "@/app/api";
 import type { components } from "@/generated/api";
 import { isSafeHttpUrl } from "@/lib/safeLinks";
 import type { ActivitySummary } from "./ToolActivity";
+import {
+  ACTIVE_RUN_STATUSES as GENERATED_ACTIVE_RUN_STATUSES,
+  BUSY_RUN_STATUSES as GENERATED_BUSY_RUN_STATUSES,
+  RUN_STATUSES as GENERATED_RUN_STATUSES,
+  TERMINAL_RUN_STATUSES as GENERATED_TERMINAL_RUN_STATUSES,
+} from "./runStatus.generated";
 
 export type ChatMode = components["schemas"]["MessageInput"]["mode"];
 export type RunStatus = components["schemas"]["RunView"]["status"];
@@ -73,37 +79,31 @@ export type ChatAgent = Row & {
     max_seconds?: number;
     max_steps?: number;
     max_tool_calls?: number;
+    model_settings?: {
+      reasoning_effort?: string;
+      max_output_tokens?: number;
+    };
   };
 };
 
-/** Runs that still own a live stream or a polling fallback. */
-export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = [
-  "queued",
-  "running",
-  "waiting_approval",
-  "paused",
-  "budget_extension_pending",
-];
+/**
+ * Status vocabulary generated from `packages/tool_contracts/run_events.json`.
+ *
+ * The web list used to be typed by hand and had already drifted from the
+ * desktop `BUSY_STATUSES` (`paused` was counted as active here but not busy
+ * there). The generated module is the shared contract; these annotations keep
+ * each entry checked against the OpenAPI `RunStatus` union.
+ */
+export const ACTIVE_RUN_STATUSES: readonly RunStatus[] =
+  GENERATED_ACTIVE_RUN_STATUSES;
+export const BUSY_RUN_STATUSES: readonly RunStatus[] =
+  GENERATED_BUSY_RUN_STATUSES;
 /** Runs that will never emit another event. */
-export const TERMINAL_RUN_STATUSES: readonly RunStatus[] = [
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-];
+export const TERMINAL_RUN_STATUSES: readonly RunStatus[] =
+  GENERATED_TERMINAL_RUN_STATUSES;
 
 type JsonRecord = Record<string, unknown>;
-const runStatuses = new Set<RunStatus>([
-  "queued",
-  "running",
-  "waiting_approval",
-  "paused",
-  "budget_extension_pending",
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-]);
+const runStatuses = new Set<RunStatus>(GENERATED_RUN_STATUSES);
 const eventKinds = new Set([
   "text",
   "reasoning",

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Wrench } from "lucide-react";
 import { api } from "@/lib/api";
-import { t } from "@/lib/i18n";
+import { tKey } from "@/lib/i18n";
 import { DataTable, Section, td, tdStrong } from "@/components/layout";
 import {
   EmptyState,
@@ -56,13 +56,13 @@ export function ToolsPane() {
       ) : list.length === 0 ? (
         <EmptyState
           icon={<Wrench size={22} />}
-          title={t("ツール")}
-          sub={t("まだ登録されていません。")}
+          title={tKey("ツール")}
+          sub={tKey("まだ登録されていません。")}
         />
       ) : (
         <>
           <DataTable
-            columns={["ID", t("説明"), t("既定権限"), t("権限ルール")]}
+            columns={["ID", tKey("説明"), tKey("既定権限"), tKey("権限ルール")]}
             rows={list}
             rowKey={(tool: ToolView) => tool.id}
           >
@@ -89,7 +89,7 @@ export function ToolsPane() {
                     {tool.mixed && (
                       <span
                         className="text-xs text-faint"
-                        title={t("読み取りは許可、書き込み・削除は承認")}
+                        title={tKey("読み取りは許可、書き込み・削除は承認")}
                       >
                         read / write
                       </span>
@@ -124,7 +124,7 @@ export function ToolsPane() {
           {rules.isError && <ErrorBox error={rules.error} />}
           {allRules.length > 0 && (
             <div className="flex flex-col gap-1">
-              <SectionHeading>{t("スコープ付きルール")}</SectionHeading>
+              <SectionHeading>{tKey("スコープ付きルール")}</SectionHeading>
               <ul className="flex flex-col divide-y divide-line rounded-xl border border-line bg-surface shadow-xs">
                 {allRules.map((rule) => (
                   <li

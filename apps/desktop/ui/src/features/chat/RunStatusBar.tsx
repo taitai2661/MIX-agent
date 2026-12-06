@@ -1,7 +1,9 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Activity, ShieldAlert, Square } from "lucide-react";
 import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
 import { t, tf } from "@/lib/i18n";
+import { useToasts } from "@/lib/toast";
 import { isBusy, type ToolActivity } from "@/lib/runEvents";
 import { useRunEvents } from "@/lib/runStore";
 import { useUi } from "@/lib/ui";
@@ -157,7 +159,7 @@ export const RunStatusBar = memo(function RunStatusBar({
           onClick={() => setApprovalsOpen(true)}
         >
           <ShieldAlert size={11} aria-hidden="true" />
-          {t("承認")}
+          {t("承認一覧を開く")}
         </Button>
       )}
       <Button
@@ -170,6 +172,8 @@ export const RunStatusBar = memo(function RunStatusBar({
           setStopping(true);
           try {
             await api.cancelRun(runId);
+          } catch (err) {
+            useToasts.getState().push({ message: errorMessage(err) });
           } finally {
             setStopping(false);
           }

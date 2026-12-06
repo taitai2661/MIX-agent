@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "description": "Canonical contract for the unofficial ChatGPT / Codex subscription backend. Desktop (Rust) and Docker (Python) implement this independently; scripts/check-chatgpt-parity.py validates both editions against this file. This is data, not a runtime dependency.",
+  "constants": {
+    "AUTH_ISSUER": "https://auth.openai.com",
+    "CLIENT_ID": "app_EMoamEEZ73f0CkXaXp7hrann",
+    "BASE_URL": "https://chatgpt.com/backend-api/codex",
+    "USAGE_URL": "https://chatgpt.com/backend-api/wham/usage",
+    "DEVICE_VERIFICATION_URL": "https://auth.openai.com/codex/device",
+    "DEVICE_REDIRECT_URI": "https://auth.openai.com/deviceauth/callback",
+    "CODEX_CLIENT_VERSION": "0.166.0",
+    "ORIGINATOR": "mix_agent",
+    "ORIGINATOR_ENV": "MIX_CODEX_ORIGINATOR",
+    "REFRESH_SKEW_SECONDS": 300,
+    "QUOTA_TTL_SECONDS": 60,
+    "DEVICE_TTL_SECONDS": 900,
+    "LOGIN_POLL_FLOOR_SECONDS": 2
+  },
+  "quota_window": {
+    "short": { "operator": "<", "multiplier": 6, "divisor": 3600, "id": "5h" },
+    "long": { "operator": ">=", "multiplier": 6, "divisor": 86400, "id": "week" },
+    "rounding_offset_seconds": 1800,
+    "rounding_divisor_seconds": 3600,
+    "note": "Rust: ((seconds + 1800) / 3600).max(1); Python: max(1, (seconds + 1800) // 3600). Python's round() is banker's rounding and must not be used (2.5h would disagree)."
+  },
+  "refresh": {
+    "codes": [
+      "invalid_grant",
+      "refresh_token_expired",
+      "refresh_token_reused",
+      "refresh_token_invalidated"
+    ],
+    "permanent_statuses": [401, 403],
+    "body_markers": ["invalid_grant", "refresh_token_invalidated"],
+    "note": "A listed code or body marker is permanent regardless of HTTP status; 401/403 are always permanent. Python-only SCOPES is not part of the contract."
+  },
+  "sse_event": "codex.rate_limits"
+}

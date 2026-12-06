@@ -2,12 +2,11 @@ import io
 import zipfile
 
 import pytest
-from sqlalchemy import select
-
 from mix_agent import config
 from mix_agent.db.models import User
 from mix_agent.db.session import SessionLocal
 from mix_agent.skills import service as skill_service
+from sqlalchemy import select
 
 SKILL_MD = """---
 name: release-runbook

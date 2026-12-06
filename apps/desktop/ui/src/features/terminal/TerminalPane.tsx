@@ -32,6 +32,24 @@ interface Live {
 }
 
 const POLL_MS = 150;
+const MAX_HISTORY_ENTRIES = 200;
+
+interface History {
+  entries: Entry[];
+  /** Completed commands dropped from the front of the bounded history. */
+  omitted: number;
+}
+
+/** Keep the newest commands and count what fell off the front. Exported so the
+ *  bound can be tested without driving 200 polls through the component. */
+export function appendHistory(history: History, finished: Entry): History {
+  const entries = [...history.entries, finished];
+  const overflow = Math.max(0, entries.length - MAX_HISTORY_ENTRIES);
+  return {
+    entries: overflow > 0 ? entries.slice(overflow) : entries,
+    omitted: history.omitted + overflow,
+  };
+}
 
 /**
  * Run commands in the workspace using the same persistent shell as the agent.
@@ -45,7 +63,10 @@ const POLL_MS = 150;
  */
 export function TerminalPane() {
   const root = useActiveRoot();
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [{ entries, omitted }, setHistory] = useState<History>({
+    entries: [],
+    omitted: 0,
+  });
   const [live, setLive] = useState<Live | null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -85,7 +106,7 @@ export function TerminalPane() {
             at: new Date().toISOString(),
             ...(result.error ? { error: result.error } : {}),
           };
-          setEntries((previous) => [...previous, finished]);
+          setHistory((previous) => appendHistory(previous, finished));
           setLive(null);
           stop = true;
           return;
@@ -192,7 +213,7 @@ export function TerminalPane() {
           size="xs"
           className="gap-1"
           disabled={entries.length === 0 || busy}
-          onClick={() => setEntries([])}
+          onClick={() => setHistory({ entries: [], omitted: 0 })}
           title={t("表示をクリア")}
         >
           <Eraser size={12} aria-hidden="true" />
@@ -201,6 +222,11 @@ export function TerminalPane() {
       </div>
 
       <div className="stable-scroll min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-xs">
+        {omitted > 0 && (
+          <p className="mb-2 text-2xs text-faint">
+            {tf("{count}件の古い出力を省略しました", { count: omitted })}
+          </p>
+        )}
         {entries.length === 0 && !live && (
           <p className="m-0 text-faint">
             {t(

@@ -10,10 +10,14 @@ static PTY_INTEGRATION_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::c
 
 /// A platform without a usable sandbox/PTY must not turn a security test into
 /// a silent pass. Print the skip, and fail loudly when CI sets
-/// `MIXD_REQUIRE_SANDBOX=1` (the release jobs do).
+/// `MIXD_REQUIRE_SANDBOX=1` (the macOS and Windows Rust test jobs in ci.yml).
+/// Only a truthy value counts so a CI matrix can set the variable to an empty
+/// string on platforms where the sandbox is not available.
 fn skip_sandbox(reason: &str) {
     eprintln!("SKIP sandbox test: {reason}");
-    if std::env::var_os("MIXD_REQUIRE_SANDBOX").is_some() {
+    let required = matches!(std::env::var("MIXD_REQUIRE_SANDBOX"), Ok(value)
+        if matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    if required {
         panic!("sandbox test skipped but MIXD_REQUIRE_SANDBOX is set: {reason}");
     }
 }
@@ -61,6 +65,25 @@ fn ctx_for(name: &str) -> (ToolContext, PathBuf) {
         approval_token: None,
     };
     (context, dir)
+}
+
+#[test]
+fn sandbox_default_is_off_until_the_user_opts_in() {
+    let tool = TerminalTool::default();
+    assert_eq!(tool.sandbox_enabled(), sandbox_default_enabled());
+    assert!(
+        !sandbox_default_enabled_with(true),
+        "MIXD_UNSANDBOXED_TERMINAL must force the default off on every platform"
+    );
+    assert!(
+        !sandbox_default_enabled_with(false),
+        "OS sandbox availability must never enable the terminal sandbox implicitly"
+    );
+    assert!(!sandbox_default_enabled());
+    // A capable OS is not an implicit opt-in: the stored setting decides.
+    if cfg!(any(target_os = "macos", target_os = "linux")) && os_sandbox_available() {
+        assert!(!sandbox_default_enabled());
+    }
 }
 
 #[test]

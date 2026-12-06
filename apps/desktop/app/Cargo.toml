@@ -47,7 +47,7 @@ mixd-storage = { workspace = true }
 futures = "0.3"
 sqlx.workspace = true
 base64.workspace = true
-url = "2.5"
+url.workspace = true
 reqwest.workspace = true
 ignore = "0.4.30"
 # GUI-only local runtimes (Jan, GPT4All) are opened through the OS handler.
@@ -55,6 +55,9 @@ open = "5"
 # Stable content hash for the Spotlight index queue. The browser and MCP
 # crates already pin this version.
 sha2 = "0.10"
+# Request-head parser (replaces the hand-rolled header split below). Pinned to
+# the version already in Cargo.lock (via hyper 1.x) so no new vendoring.
+httparse = "1.10"
 
 tauri = { version = "2.1", features = ["macos-private-api", "tray-icon", "unstable"] }
 tauri-plugin-dialog = "2.0"

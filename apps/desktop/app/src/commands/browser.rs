@@ -230,13 +230,16 @@ pub async fn browser_clear_data(
 }
 
 #[tauri::command]
-pub async fn browser_stop(workspace_id: String, state: State<'_, AppState>) -> Result<(), String> {
-    let id = uuid::Uuid::parse_str(&workspace_id).map_err(crate::error::cmd_err)?;
+pub async fn browser_stop(
+    workspace_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), crate::error::CmdError> {
+    let id = uuid::Uuid::parse_str(&workspace_id).map_err(crate::error::cmd_err_typed)?;
     state
         .browser
         .stop_loading(id)
         .await
-        .map_err(crate::error::cmd_err)
+        .map_err(crate::error::cmd_err_typed)
 }
 
 /// Read a screenshot captured by the agent as a data URL.

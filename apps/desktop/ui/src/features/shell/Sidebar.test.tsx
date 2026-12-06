@@ -92,21 +92,25 @@ describe("Sidebar", () => {
   it("labels the history for the active surface and shows the empty state", () => {
     renderSidebar();
 
-    expect(screen.getByText("チャットの履歴")).toBeInTheDocument();
-    expect(screen.getByText("新しい会話を始めましょう")).toBeInTheDocument();
+    expect(screen.getByText("スレッド履歴")).toBeInTheDocument();
     expect(
-      screen.getByPlaceholderText("チャットの履歴を検索"),
+      screen.getByText("新しいスレッドを始めましょう"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText("スレッド履歴を検索"),
     ).toBeInTheDocument();
   });
 
-  it("switches the history label with the coding surface", () => {
+  it("shows the same thread history on the agent surface with a switch back", () => {
     useUi.setState({ surface: "desktop-agent", view: "chat" });
     renderSidebar();
 
-    expect(screen.getByText("コーディングの履歴")).toBeInTheDocument();
+    expect(screen.getByText("スレッド履歴")).toBeInTheDocument();
     expect(
-      screen.getByText("新しいコーディングを始めましょう"),
+      screen.getByText("新しいスレッドを始めましょう"),
     ).toBeInTheDocument();
+    // The switcher offers the other surface by its display name.
+    expect(screen.getByTitle("チャットの履歴を見る")).toBeInTheDocument();
   });
 
   it("filters the history by run state", () => {

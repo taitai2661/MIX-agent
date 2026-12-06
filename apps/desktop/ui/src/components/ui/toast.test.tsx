@@ -143,4 +143,23 @@ describe("Toaster", () => {
       vi.useRealTimers();
     }
   });
+
+  it("caps the queue at three and settles the oldest toast it drops", () => {
+    const onDismiss = vi.fn();
+    render(<Toaster />);
+    act(() => {
+      for (let i = 1; i <= 5; i += 1) {
+        useToasts.getState().push({
+          message: `toast ${i}`,
+          timeoutMs: 7000,
+          ...(i === 1 ? { onDismiss } : {}),
+        });
+      }
+    });
+
+    expect(screen.getAllByRole("status")).toHaveLength(3);
+    expect(screen.getByText("toast 5")).toBeInTheDocument();
+    expect(screen.queryByText("toast 1")).not.toBeInTheDocument();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
 });
