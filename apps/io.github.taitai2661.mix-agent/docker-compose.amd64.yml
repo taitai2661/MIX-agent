@@ -2,7 +2,7 @@
 name: mix-agent
 services:
   init:
-    image: ghcr.io/taitai2661/mix-agent-init:v0.6.0@sha256:24d6ee72303a5ec7e61ffb3b2b1549e0abaac8067f22e43052ca6ec27a5e672f
+    image: ghcr.io/taitai2661/mix-agent-init:v0.6.0@sha256:6457569953ab37f6a83234e2931c6fbd2aff4654df8d1c25128bfb94ab0fc9e0
     entrypoint:
       - python
       - /bootstrap.py
@@ -225,7 +225,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-execution:v0.6.0@sha256:ba7d515543f4acd308affc42b360e5cf085ce94cc3db83b1bded3853accfc8f7
+    image: ghcr.io/taitai2661/mix-agent-execution:v0.6.0@sha256:887795decc1eb8055b33b6f47b6d24d7c8fc45bb82bca8f01935adf74a809b40
   browser-runner:
     restart: unless-stopped
     read_only: true
@@ -328,7 +328,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-mcp:v0.6.0@sha256:cc4bdb2e7c188f01fd8814d71d8759125f16f4c55f880a3a0b3c615f67563e15
+    image: ghcr.io/taitai2661/mix-agent-mcp:v0.6.0@sha256:48f9e5e9462dd724451087590bdf2b837144fecb34a1d7d40d28471cd57f0957
   docker-socket-proxy:
     image: tecnativa/docker-socket-proxy:0.3@sha256:2f92c6e85a1199b3403c99d7439695898a162c69689b11130450ffadb352f0a0
     restart: unless-stopped
@@ -377,7 +377,7 @@ services:
     pids_limit: 128
     logging: *id003
     tmpfs: *id004
-    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.0@sha256:cdfd8c2cbe593e25e17e608727e24abf8ee43ee6065a471d7a8a190c51e2a7dd
+    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.0@sha256:f20ee14bc4042ab03528a488443ac516547791971df68383556bc791ca53f42a
     user: 1000:1000
     environment:
       TOKEN_FILE: /tokens/manager.token
@@ -453,7 +453,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-egress:v0.6.0@sha256:acd806cc0e6a032676d98a5b593fa70cc472c0d16776c4c1eed80f6e4c8dac2c
+    image: ghcr.io/taitai2661/mix-agent-egress:v0.6.0@sha256:d733d7abe8a5115dc8e267a9f37f7ede832cb76f2d658e07449edb8b0d0c5c69
     container_name: mix-agent-egress-proxy-1
 networks:
   database:
