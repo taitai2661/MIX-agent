@@ -322,6 +322,14 @@ jobs:
                   fh.write("DEVELOPER_DIR={0}\n".format(chosen_dir))
           PY
 
+      # rust-cache restores the whole target/ tree, including bundles from
+      # earlier releases. Stale AppImages made the staging step see three
+      # installers instead of one; start each release from an empty bundle dir.
+      - name: Clear cached bundles
+        working-directory: apps/desktop
+        shell: bash
+        run: rm -rf "target/${{ matrix.target }}/release/bundle"
+
       # `tauri build` runs beforeBuildCommand (the Vite UI build) exactly once;
       # there is no browser runtime fetch step any more.
       # The updater signature below is a separate, mandatory layer that
@@ -534,7 +542,9 @@ jobs:
             appimages=()
             while IFS= read -r -d '' appimage; do
               appimages+=("$appimage")
-            done < <(find "target/${{ matrix.target }}/release/bundle/appimage" -type f -name '*.AppImage' -print0)
+            # Tauri drops its downloaded linuxdeploy helper AppImages in the
+            # same directory; only the app bundle matches this name.
+            done < <(find "target/${{ matrix.target }}/release/bundle/appimage" -type f -name 'MIX-agent Desktop_*.AppImage' -print0)
             if [ "${#appimages[@]}" -ne 1 ]; then
               echo "::error::Expected one AppImage, found ${#appimages[@]}."
               exit 1
