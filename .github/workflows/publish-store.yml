@@ -288,7 +288,7 @@ jobs:
     if: needs.publish.result == 'success' && needs.publish.outputs.ready == 'true'
     continue-on-error: true
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
@@ -311,19 +311,21 @@ jobs:
             fi
           done
 
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          # No checkout in this job, so gh cannot infer the repo from a git
+          # remote; pass it explicitly on every call.
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $RELEASE_TAG not found yet; waiting for desktop-release.yml to create it."
-            for attempt in $(seq 1 40); do
+            for attempt in $(seq 1 90); do
               sleep 30
-              if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
                 break
               fi
-              echo "Still waiting for release $RELEASE_TAG ($attempt/40)."
+              echo "Still waiting for release $RELEASE_TAG ($attempt/90)."
             done
           fi
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "::warning::Release $RELEASE_TAG does not exist after 20m. Store is published; attach manually with: gh release upload $RELEASE_TAG $(basename "$bundle") $(basename "$legacy") --clobber"
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::warning::Release $RELEASE_TAG does not exist after 45m. Store is published; attach manually with: gh release upload $RELEASE_TAG $(basename "$bundle") $(basename "$legacy") --repo $GITHUB_REPOSITORY --clobber"
             exit 0
           fi
 
-          gh release upload "$RELEASE_TAG" "$bundle" "$legacy" --clobber
+          gh release upload "$RELEASE_TAG" "$bundle" "$legacy" --repo "$GITHUB_REPOSITORY" --clobber
