@@ -22,7 +22,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY LICENSE NOTICE /app/
 COPY apps/server/pyproject.toml apps/server/uv.lock /app/
-RUN pip install --no-cache-dir uv==0.12.7 && uv sync --frozen --no-dev --no-install-project
+RUN pip install --no-cache-dir uv==0.13.4 && uv sync --frozen --no-dev --no-install-project
 ENV PATH="/app/.venv/bin:$PATH"
 RUN useradd -u 1000 -m mix
 
