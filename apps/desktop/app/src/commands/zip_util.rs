@@ -763,11 +763,21 @@ mod tests {
         let bytes = write_zip(&entries).expect("write");
         let path = std::env::temp_dir().join(format!("mix-skill-{}.zip", std::process::id()));
         std::fs::write(&path, &bytes).expect("write temp");
-        let out = std::process::Command::new("unzip")
+        let out = match std::process::Command::new("unzip")
             .arg("-l")
             .arg(&path)
             .output()
-            .expect("run unzip");
+        {
+            Ok(out) => out,
+            // Windows runners (and bare Windows installs) have no `unzip`;
+            // the layout guard only applies where the tool exists.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let _ = std::fs::remove_file(&path);
+                eprintln!("skipping system-unzip check: unzip not available");
+                return;
+            }
+            Err(err) => panic!("run unzip: {err}"),
+        };
         let _ = std::fs::remove_file(&path);
         assert!(
             out.status.success(),
