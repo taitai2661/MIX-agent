@@ -2,7 +2,7 @@
 name: mix-agent
 services:
   init:
-    image: ghcr.io/taitai2661/mix-agent-init:v0.5.9
+    image: ghcr.io/taitai2661/mix-agent-init:v0.6.0
     entrypoint:
       - python
       - /bootstrap.py
@@ -128,7 +128,7 @@ services:
         condition: service_healthy
       db-backup:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.5.9
+    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0
   app:
     restart: unless-stopped
     read_only: true
@@ -146,6 +146,7 @@ services:
       RUNNER_KEYS: /runner-keys
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
       MIX_LOG_FORMAT: ${MIX_LOG_FORMAT:-text}
+      MIX_RUN_PERF_LOG: ${MIX_RUN_PERF_LOG:-}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       MIX_METRICS_PUBLIC: ${MIX_METRICS_PUBLIC:-}
       MIX_TRUSTED_PROXIES: ${MIX_TRUSTED_PROXIES:-}
@@ -189,7 +190,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.5.9
+    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0
   execution-runner:
     restart: unless-stopped
     read_only: true
@@ -224,7 +225,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-execution:v0.5.9
+    image: ghcr.io/taitai2661/mix-agent-execution:v0.6.0
   browser-runner:
     restart: unless-stopped
     read_only: true
@@ -258,7 +259,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.5.9
+    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.6.0
   browser-provisioner:
     restart: unless-stopped
     read_only: true
@@ -291,7 +292,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.5.9
+    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.6.0
   mcp-runner:
     restart: unless-stopped
     read_only: true
@@ -327,7 +328,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-mcp:v0.5.9
+    image: ghcr.io/taitai2661/mix-agent-mcp:v0.6.0
   docker-socket-proxy:
     image: tecnativa/docker-socket-proxy:0.3
     restart: unless-stopped
@@ -376,7 +377,7 @@ services:
     pids_limit: 128
     logging: *id003
     tmpfs: *id004
-    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.5.9
+    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.0
     user: 1000:1000
     environment:
       TOKEN_FILE: /tokens/manager.token
@@ -384,7 +385,7 @@ services:
       MCP_WORKLOAD_TOKEN_VOLUME: mix-agent_mcp-workload-token
       POLICY_FILE: /policy/mcp-policy.json
       DOCKER_HOST: http://docker-socket-proxy:2375
-      MCP_RUNTIME_IMAGE: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.5.9
+      MCP_RUNTIME_IMAGE: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.0
       MCP_EGRESS_CONTAINER: mix-agent-egress-proxy-1
     volumes:
       - manager-token:/tokens:ro
@@ -429,6 +430,7 @@ services:
     tmpfs: *id004
     environment:
       MCP_POLICY_FILE: /policy/mcp-policy.json
+      MIX_DNS_POLICY_FILE: /policy/policy.json
       LOG_LEVEL: INFO
     volumes:
       - policy:/policy:ro
@@ -451,7 +453,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-egress:v0.5.9
+    image: ghcr.io/taitai2661/mix-agent-egress:v0.6.0
     container_name: mix-agent-egress-proxy-1
 networks:
   database:
@@ -489,5 +491,5 @@ x-casaos:
   title:
     en_US: MIX-agent
     ja_JP: MIX-agent
-  version: 0.5.9
+  version: 0.6.0
   icon: https://cdn.jsdelivr.net/gh/taitai2661/MIX-agent@gh-pages/apps/io.github.taitai2661.mix-agent/assets/icon.png
