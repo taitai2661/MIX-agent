@@ -1,37 +1,38 @@
 //! OS notifications.
 //!
 //! The point of these is not decoration: agent runs can take many minutes, so
-//! the notification is how the user learns a run finished or needs an approval
+//! the notification is how the user learns a run finished or needs an answer
 //! while they are in another app.
+//!
+//! Notifications are owned by the Rust side and driven by the same status
+//! event stream as the tray (`agent_status`), so the two surfaces cannot
+//! disagree and the WebView no longer fires a second, duplicate notification.
+//! Clicking a notification focuses the app; the pending navigation target is
+//! consumed on the next window focus (the desktop notification plugin exposes
+//! no click callback).
 
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_notification::NotificationExt;
-
-/// Events the backend emits that are worth interrupting for.
-///
-/// The engine publishes exactly one terminal `status` event per run, whose
-/// `data.status` is `completed` / `failed` / `cancelled`. There is no
-/// `run_completed` / `run_failed` kind — matching on those names is why no run
-/// ever produced a notification.
-pub const EVT_STATUS: &str = "status";
-pub const EVT_APPROVAL_REQUESTED: &str = "tool_approval_requested";
 
 /// Ask the OS to show a notification. Failures are logged, never fatal: a
 /// missing notification must not take down a finished run.
-pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
-    // Interrupting a user who is already looking at the app is noise; the
-    // in-app header/approval card already carries the same information.
-    use tauri::Manager;
+///
+/// Returns `true` only when a notification was actually shown. False means
+/// the user is already looking at the app (any of its windows, including the
+/// tray panel) or the platform rejected the notification.
+pub fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) -> bool {
     let focused = app
-        .get_webview_window("main")
-        .and_then(|window| window.is_focused().ok())
-        .unwrap_or(false);
+        .webview_windows()
+        .values()
+        .any(|window| window.is_focused().unwrap_or(false));
     if focused {
-        return;
+        return false;
     }
     if let Err(err) = app.notification().builder().title(title).body(body).show() {
         tracing::warn!(%err, title, "could not show a notification");
+        return false;
     }
+    true
 }
 
 /// Ask the OS for permission. Safe to call more than once.
@@ -48,88 +49,86 @@ pub fn request_permission<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// Watch Run Engine events and surface the two that matter.
+/// Install notification support. The watcher itself lives in
+/// `crate::agent_status` so tray updates and notifications share one loop.
 pub fn install<R: Runtime>(app: &AppHandle<R>) {
-    use tauri::Manager;
     request_permission(app);
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let engine = handle.state::<crate::AppState>().engine.clone();
-        let mut receiver = engine.subscribe();
-        loop {
-            let event = match receiver.recv().await {
-                Ok(event) => event,
-                // A receiver that falls behind must not lose notifications for
-                // the rest of the session: the engine's buffer is finite, so a
-                // burst of token events can lag this watcher. The WebView bridge
-                // already treats `Lagged` as "skip and keep going"; this watcher
-                // used to exit its loop instead.
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                    tracing::warn!(skipped, "notification watcher lagged; continuing");
-                    continue;
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            };
-            if event.kind == EVT_APPROVAL_REQUESTED {
-                let tool = event
-                    .data
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("a tool");
-                notify(
-                    &handle,
-                    "MIX-agent — approval needed",
-                    &format!("Allow the agent to run `{tool}`?"),
-                );
-                let pending = handle
-                    .state::<crate::AppState>()
-                    .engine
-                    .pending_approval_count()
-                    .await;
-                crate::tray::update_status(&handle, pending);
-                continue;
-            }
-            if event.kind == "tool_approval_resolved" {
-                let pending = handle
-                    .state::<crate::AppState>()
-                    .engine
-                    .pending_approval_count()
-                    .await;
-                crate::tray::update_status(&handle, pending);
-                continue;
-            }
-            if event.kind != EVT_STATUS {
-                continue;
-            }
-            match event.data.get("status").and_then(|v| v.as_str()) {
-                Some("completed") => {
-                    let summary = event
-                        .data
-                        .get("summary")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Run finished");
-                    notify(
-                        &handle,
-                        "MIX-agent — run finished",
-                        &mixd_core::redact::truncate(summary, 160),
-                    );
-                }
-                Some("failed") => {
-                    let err = event
-                        .data
-                        .get("error")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("Run failed");
-                    notify(
-                        &handle,
-                        "MIX-agent — run failed",
-                        &mixd_core::redact::truncate(err, 160),
-                    );
-                }
-                _ => {}
-            }
+}
+
+fn one_line(text: &str, max: usize) -> String {
+    mixd_core::redact::truncate(text, max)
+}
+
+fn brand_headline(language: &str, suffix_ja: &str, suffix_en: &str) -> String {
+    if language == "ja" {
+        format!("MIX-agent — {suffix_ja}")
+    } else {
+        format!("MIX-agent — {suffix_en}")
+    }
+}
+
+pub fn approval_requested(language: &str, thread: &str, tool: &str) -> (String, String) {
+    let title = brand_headline(language, "承認待ち", "Approval needed");
+    let body = if language == "ja" {
+        format!("「{thread}」が `{tool}` の実行許可を求めています")
+    } else {
+        format!("“{thread}” is asking to run `{tool}`")
+    };
+    (title, one_line(&body, 180))
+}
+
+pub fn question_requested(language: &str, thread: &str, question: &str) -> (String, String) {
+    let title = brand_headline(language, "質問があります", "Question from the agent");
+    let body = if language == "ja" {
+        format!("「{thread}」: {question}")
+    } else {
+        format!("“{thread}”: {question}")
+    };
+    (title, one_line(&body, 180))
+}
+
+pub fn budget_requested(language: &str, thread: &str) -> (String, String) {
+    let title = brand_headline(language, "予算延長待ち", "Budget extension needed");
+    let body = if language == "ja" {
+        format!("「{thread}」が実行を続けるために予算の延長を求めています")
+    } else {
+        format!("“{thread}” needs a budget extension to keep going")
+    };
+    (title, body)
+}
+
+pub fn run_completed(language: &str, thread: &str, summary: &str) -> (String, String) {
+    let title = brand_headline(language, "実行が完了しました", "Run completed");
+    let summary = summary.trim();
+    let body = if language == "ja" {
+        if summary.is_empty() {
+            format!("「{thread}」が完了しました")
+        } else {
+            format!("「{thread}」: {summary}")
         }
-    });
+    } else if summary.is_empty() {
+        format!("“{thread}” finished")
+    } else {
+        format!("“{thread}”: {summary}")
+    };
+    (title, one_line(&body, 180))
+}
+
+pub fn run_failed(language: &str, thread: &str, error: &str) -> (String, String) {
+    let title = brand_headline(language, "実行が失敗しました", "Run failed");
+    let error = error.trim();
+    let body = if error.is_empty() {
+        if language == "ja" {
+            format!("「{thread}」が失敗しました")
+        } else {
+            format!("“{thread}” failed")
+        }
+    } else if language == "ja" {
+        format!("「{thread}」: {error}")
+    } else {
+        format!("“{thread}”: {error}")
+    };
+    (title, one_line(&body, 180))
 }
 
 /// Keep notifications to one readable line.
@@ -143,7 +142,7 @@ fn truncate(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::truncate;
+    use super::*;
 
     #[test]
     fn collapses_whitespace() {
@@ -168,5 +167,30 @@ mod tests {
         assert!(out.ends_with('…'));
         // Valid UTF-8 with no replacement character.
         assert!(!out.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn formats_notifications_in_both_languages() {
+        let (title, body) = approval_requested("ja", "テスト修正", "terminal");
+        assert_eq!(title, "MIX-agent — 承認待ち");
+        assert!(body.contains("テスト修正"));
+        assert!(body.contains("`terminal`"));
+
+        let (title, body) = approval_requested("en", "Fix tests", "terminal");
+        assert_eq!(title, "MIX-agent — Approval needed");
+        assert!(body.contains("Fix tests"));
+        assert!(body.contains("`terminal`"));
+
+        let (_, body) = run_completed("en", "Fix tests", "All green");
+        assert_eq!(body, "“Fix tests”: All green");
+
+        let (_, body) = run_failed("ja", "修正", "timeout");
+        assert_eq!(body, "「修正」: timeout");
+    }
+
+    #[test]
+    fn notification_bodies_stay_on_one_line() {
+        let (_, body) = run_completed("en", "Thread", "line one\nline two");
+        assert!(!body.contains('\n'));
     }
 }

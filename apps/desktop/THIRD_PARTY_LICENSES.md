@@ -6,7 +6,7 @@ This document lists third-party software components and dependencies used by MIX
 
 - **Rust Dependencies**: 741 crates
 - **Python Dependencies**: 82 packages
-- **Node.js / Web Dependencies**: 50 packages
+- **Node.js / Web Dependencies**: 63 packages
 
 ## 2. Special Notices & Disclosures
 
@@ -116,6 +116,16 @@ Where a package resolves to different versions in different workspaces, all are 
 
 | Package | Version | Ecosystem |
 | :--- | :--- | :--- |
+| `@codemirror/commands` | `6.11.2` | npm |
+| `@codemirror/lang-css` | `6.3.1` | npm |
+| `@codemirror/lang-html` | `6.4.12` | npm |
+| `@codemirror/lang-javascript` | `6.2.5` | npm |
+| `@codemirror/lang-json` | `6.0.2` | npm |
+| `@codemirror/lang-markdown` | `6.5.3` | npm |
+| `@codemirror/lang-python` | `6.2.1` | npm |
+| `@codemirror/lang-rust` | `6.0.2` | npm |
+| `@codemirror/state` | `6.7.6` | npm |
+| `@codemirror/view` | `6.44.3` | npm |
 | `@eslint/js` | `9.39.5` | npm |
 | `@playwright/test` | `1.65.2` | npm |
 | `@radix-ui/react-dialog` | `1.3.1` | npm |
@@ -143,9 +153,12 @@ Where a package resolves to different versions in different workspaces, all are 
 | `@types/react-dom` | `19.3.0` | npm |
 | `@vitejs/plugin-react` | `4.7.0` | npm |
 | `@vitest/coverage-v8` | `4.1.12` | npm |
+| `@xterm/addon-fit` | `0.11.0` | npm |
+| `@xterm/xterm` | `6.0.0` | npm |
 | `axe-core` | `4.14.0` | npm |
 | `class-variance-authority` | `0.7.1` | npm |
 | `clsx` | `2.1.1` | npm |
+| `codemirror` | `6.0.2` | npm |
 | `eslint` | `9.39.5` | npm |
 | `eslint-plugin-jsx-a11y` | `6.10.2` | npm |
 | `eslint-plugin-react-hooks` | `5.2.0` | npm |
@@ -641,7 +654,7 @@ Total: 741 crates compiled into Desktop binaries.
 | `serde_core` | `1.0.229` | Rust |
 | `serde_derive` | `1.0.229` | Rust |
 | `serde_derive_internals` | `0.29.1` | Rust |
-| `serde_json` | `1.0.151` | Rust |
+| `serde_json` | `1.0.157` | Rust |
 | `serde_repr` | `0.1.21` | Rust |
 | `serde_spanned` | `0.6.9` | Rust |
 | `serde_spanned` | `1.1.1` | Rust |

@@ -37,12 +37,7 @@ export const en: Record<string, string> = {
   "スケジュール": "Schedules",
   "診断": "Diagnostics",
   "問題": "Problems",
-  "承認待ちの操作があります": "An action is waiting for approval",
-  "実行が完了しました": "Run completed",
-  "実行が失敗しました": "Run failed",
   "診断はまだありません": "No diagnostics yet",
-  "エージェントが lsp ツールで診断を実行すると、ここに結果が表示されます。":
-    "Run diagnostics through the lsp tool and the results will appear here.",
   "{count}件の問題": "{count} problem(s)",
   "{count}ファイル": "{count} file(s)",
   "削除する": "Delete",
@@ -93,6 +88,7 @@ export const en: Record<string, string> = {
   "設定を開く": "Open settings",
 
   // Transcript
+  "何を手伝いましょうか？": "What can I help with?",
   "何でも質問してください。/ でコマンド、{shortcut} で検索。":
     "Ask anything. / for commands, {shortcut} to search.",
   "思考プロセス": "Reasoning",
@@ -235,7 +231,6 @@ export const en: Record<string, string> = {
   "{count}件のイベントを省略しました": "{count} events omitted",
   // Bounded views (git diff file list, terminal history)
   "{count}件を省略しました": "{count} omitted",
-  "{count}件の古い出力を省略しました": "{count} older output entries omitted",
   "送信中…": "Sending…",
   "エラー": "Error",
   "初期設定": "Initial setup",
@@ -493,6 +488,10 @@ export const en: Record<string, string> = {
   "スレッドを開始するとブラウザを使えます。":
     "Start a thread to use the browser.",
   "新しいタブ": "New tab",
+  "タブを追加": "Add tab",
+  "ターミナル1": "Terminal 1",
+  "レビュー": "Review",
+  "ファイルを検索するか、URL を入力": "Search files or enter a URL",
   "タブを閉じる": "Close tab",
   "ブラウザ（パネル表示時）": "Browser (while panel is open)",
   "アドレスバーに移動": "Focus address bar",
@@ -594,7 +593,6 @@ export const en: Record<string, string> = {
   "サイドバー": "Sidebar",
   "サイドパネル": "Side panel",
   "パネル切り替え": "Switch panel",
-  "表示パネル": "View panels",
   "基本": "Basics",
   "モデルと接続": "Models & connections",
   "データと検索": "Data & search",
@@ -688,8 +686,8 @@ export const en: Record<string, string> = {
   "スレッド・ファイル・設定はこの端末の中に保存されます。":
     "Threads, files, and settings are stored on this device.",
   "現在": "Current",
-  "3 つのステップで、すぐに使い始められます。":
-    "Three quick steps and you're ready to go.",
+  "3 つの設定で、すぐに使い始められます。":
+    "Three quick settings and you're ready to go.",
   "ファイルの読み書きやシェル実行は、実行のたびに確認が出ます。":
     "Reading or writing files and running shell commands asks for confirmation every time.",
   "選択したフォルダ": "Selected folder",
@@ -1185,8 +1183,12 @@ export const en: Record<string, string> = {
   "入力欄で矢印キーを押したときに出る、過去の入力履歴を削除します。スレッドそのものは削除されません。":
     "Removes the past prompts shown with the arrow keys in the composer. Threads themselves are not deleted.",
   "下書きを消去しますか？": "Clear drafts?",
-  "まだ送信していない入力内容を、すべてのスレッドから削除します。元に戻せません。":
-    "Removes unsent text from every thread. This cannot be undone.",
+  "まだ送信していない入力内容や、保存していないエディタの変更をすべて削除します。元に戻せません。":
+    "Delete all unsent input and unsaved editor changes. This cannot be undone.",
+  "このファイルは大きすぎるため下書きを保存できませんでした。":
+    "This file is too large to keep a saved draft.",
+  "下書きを保存できませんでした。ストレージの空き容量を確認してください。":
+    "Could not save the draft. Check available storage space.",
   "消去": "Clear",
 
   // Health
@@ -1220,6 +1222,10 @@ export const en: Record<string, string> = {
   "シェルをサンドボックス内で実行": "Run the shell in a sandbox",
   "シェルからのネットワーク通信も拒否":
     "Also deny network access from the shell",
+  "厳格サンドボックス（資格情報の読み取りも拒否）":
+    "Strict sandbox (also deny credential reads)",
+  "macOS では .ssh / .aws / .env などの読み取りとネットワークを追加で拒否します。信頼できないコードを動かすときに使ってください。":
+    "On macOS this additionally denies reads of .ssh / .aws / .env and network access. Use it when running untrusted code.",
   "このセッションで許可": "Allow for this session",
   "実行の取り消し": "Revert this run",
   "このRunが edit / files で変更したファイルを、実行前の内容に戻します。ターミナル経由の変更は対象外です。":
@@ -1254,7 +1260,6 @@ export const en: Record<string, string> = {
   "無題のスレッド": "Untitled thread",
   "ステップ {step}": "Step {step}",
   "再開中…": "Resuming…",
-  "ほか {count} 件": "{count} more",
   "再開できるチェックポイントがありません":
     "No checkpoint is available to resume from",
   "プロジェクトを選ばない場合、アプリ専用の一時領域で実行されます。":
@@ -1370,24 +1375,9 @@ export const en: Record<string, string> = {
   "ターミナル": "Terminal",
   "ターミナルを使うにはプロジェクトを開いてください":
     "Open a project to use the terminal",
-  "ワークスペースのフォルダを開くと、その場所でコマンドを実行できます。":
-    "Open a workspace folder to run commands in it.",
   "表示をクリア": "Clear the view",
-  "エージェントと同じ永続シェルでコマンドを実行します。cd と環境変数は次のコマンドにも引き継がれます。":
-    "Commands run in the same persistent shell as the agent. `cd` and environment variables carry over to the next command.",
-  "コマンドを入力（例: git status）": "Type a command (e.g. git status)",
-  "実行するコマンド": "Command to run",
   "実行": "Run",
-  "最大 {seconds} 秒で打ち切ります。": "Stops after {seconds} seconds.",
-  "承認なしで実行されます。内容を確認してから送信してください。":
-    "Runs without an approval prompt. Review the command before sending it.",
   "Ctrl-C を送信": "Send Ctrl-C",
-  "実行中のコマンドへ入力（Enter で送信）":
-    "Type into the running command (Enter to send)",
-  "実行中のコマンドへの入力": "Input for the running command",
-  "入力を送信": "Send input",
-  "入力は実行中のプロセスへそのまま送られます。停止は Ctrl-C（停止ボタン）です。":
-    "Input is sent directly to the running process. Use Ctrl-C (the stop button) to interrupt it.",
   "このファイルの変更を取り消しますか？": "Revert this file?",
   "選択したファイルだけを実行前の内容に戻します。Run終了後にこのファイルへ手で加えた変更も失われます。":
     "Only the selected file is restored to its pre-Run content. Manual changes made to it after the Run finished are lost too.",
@@ -1400,4 +1390,214 @@ export const en: Record<string, string> = {
   "ターミナルのサンドボックスが無効です": "The terminal sandbox is off",
   "MIXD_UNSANDBOXED_TERMINAL が設定されています。新しく起動するシェルは OS の書き込み隔離なしで実行されます。":
     "MIXD_UNSANDBOXED_TERMINAL is set. Newly started shells run without OS write isolation.",
+
+  // Shell / cross-feature labels. The last three were previously unregistered:
+  // features that pass these through `t()` would show Japanese in `en` mode.
+  "ローカルファースト": "Local-first",
+  "ベース URL": "Base URL",
+  "ブラウザを新しいタブで開く": "Open browser in a new tab",
+
+  // DSH/Codex-inspired shell: compact recovery inbox and docked panel surfaces.
+  "一覧": "List",
+  "中断された実行": "Interrupted runs",
+  "中断された実行を表示": "Show interrupted runs",
+  "パネルを開く": "Open panel",
+  "パネルを切り替え": "Switch panel",
+
+  // Transcript turn outline and exact, persisted turn statistics.
+  "トークン使用量": "Tokens used",
+  "実行時間": "Duration",
+  "ツール {count}": "{count} tool calls",
+  "ターン一覧": "Turn outline",
+  "ターン {n} へ移動": "Go to turn {n}",
+  // Tray popover / agent progress panel.
+  "MIX-agent を開く": "Open MIX-agent",
+  "Todo {done}/{total}": "Todo {done}/{total}",
+  "Todo の進捗": "Todo progress",
+  "{count} 件があなたの対応を待っています": "{count} waiting for your response",
+  "{count} 件のエージェントが実行中です": "{count} agent(s) running",
+  "{tool} を実行中": "Running {tool}",
+  "このプロジェクトでこのツールを常に許可します":
+    "Always allow this tool in this project",
+  "すべての実行が完了しました": "All runs are complete",
+  "エージェントは待機中です": "Agents are standing by",
+  "スレッドでエージェントを実行すると、ここに進捗・承認待ち・質問が表示されます。":
+    "Start an agent in a thread and its progress, approvals and questions appear here.",
+  "ツールを実行中": "Running a tool",
+  "中断されました": "Interrupted",
+  "危険性を理解しました": "I understand the risk",
+  "失敗しました": "The run failed",
+  "完了しました": "Completed",
+  "実行が中断されました": "The run was interrupted",
+  "実行が終了したため回答は届きませんでした。もう一度送信してください。":
+    "The run ended before your answer arrived. Please send it again from the thread.",
+  "実行を停止しました": "Run stopped",
+  "実行中 {count}": "{count} running",
+  "実行中のエージェントはありません": "No agents are running",
+  "延長するかどうかは詳細画面で判断できます。":
+    "Open the thread to decide whether to extend the budget.",
+  "応答を生成中": "Writing reply",
+  "最近の実行": "Recent runs",
+  "期限が切れたため、この操作は拒否されました。":
+    "The deadline passed, so this action was denied.",
+  "期限切れ": "Expired",
+  "経過時間": "Elapsed",
+  "考え中": "Thinking",
+  "要対応 {count}": "{count} need attention",
+  "開いて判断": "Open to decide",
+  "開いて確認": "Open to review",
+
+  // Rollback / review
+  "このメッセージまで巻き戻す": "Roll back to this message",
+  "このメッセージまで巻き戻しますか？": "Roll back to this message?",
+  "このメッセージ以降の会話とRunを削除し、ワークスペースを作業前の状態に戻します。このRun以降に行ったファイル変更も失われます。":
+    "This removes every message and Run after it and restores the workspace to its pre-Run state. File changes made after that Run are lost too.",
+  "巻き戻す": "Roll back",
+  "実行中は巻き戻せません": "Cannot roll back while a Run is active",
+  "サブエージェントの変更を取り込みました": "Applied the sub-agent's changes",
+  "サブエージェントの変更（worktree）": "Sub-agent changes (worktree)",
+  "競合の可能性": "May conflict",
+  "変更を取り込む": "Apply changes",
+  "適用中…": "Applying…",
+  "（未保存）": "(unsaved)",
+  "変更を破棄して再読み込み": "Discard changes and reload",
+  "保存 (⌘S / Ctrl+S)": "Save (⌘S / Ctrl+S)",
+  "コードエディタ": "Code editor",
+  "ファイル内容を検索": "Search file contents",
+  "検索モード": "Search mode",
+  "内容": "Content",
+  "一致する内容がありません": "No matching content",
+  "ブランチと履歴": "Branches and history",
+  "ブランチ": "Branch",
+  "新しいブランチを作成": "Create a new branch",
+  "現在のHEADから新しいブランチを作成して切り替えます。":
+    "Create a new branch from the current HEAD and switch to it.",
+  "ブランチ名": "Branch name",
+  "ブランチを切り替えました: {branch}": "Switched to branch: {branch}",
+  "ブランチを作成しました: {branch}": "Created branch: {branch}",
+  "最近のコミット": "Recent commits",
+  "現在のブランチの直近20件です。":
+    "The latest 20 commits on the current branch.",
+  "コミットはまだありません": "No commits yet",
+  "プッシュ": "Push",
+  "プッシュ中…": "Pushing…",
+  "プッシュしました": "Pushed",
+  "プルリクエストを作成": "Create a pull request",
+  "GitHub CLI (gh) で現在のブランチのPRを作成します。先にプッシュしてください。":
+    "Create a pull request for the current branch with the GitHub CLI (gh). Push first.",
+  "PR を作成しました": "Pull request created",
+  "PR を作成しました: {url}": "Pull request created: {url}",
+  "本文": "Body",
+  "変更内容の説明…": "Describe the change…",
+  "作成中…": "Creating…",
+  "対応する言語サーバー（rust-analyzer / typescript-language-server / pyright・pylsp / gopls）が見つかると、保存済みファイルの診断がここに表示されます。":
+    "Diagnostics for saved files appear here when the matching language server (rust-analyzer / typescript-language-server / pyright or pylsp / gopls) is available.",
+  "編集を適用前に承認する（差分レビュー）":
+    "Review edits before applying (diff approval)",
+  "ONにすると、エージェントのファイル編集（edit / files の書き込み・削除）とターミナル実行は毎回承認を求めてから実行されます。OFFでは即時適用され、Run単位でロールバックできます（MCP ツールは各接続の承認ルールに従います）。":
+    "When on, every agent file edit (edit / files write or delete) and terminal command waits for approval before running. When off, edits apply immediately and can be rolled back per Run. MCP tools follow their own connection approval rules.",
+  "エージェントと同じワークスペースで対話シェルを開きます。":
+    "Open an interactive shell in the same workspace as the agent.",
+  "シェルが終了しました": "The shell exited",
+  "シェルを起動しています…": "Starting the shell…",
+  "対話シェル": "Interactive shell",
+  "再接続": "Reconnect",
+
+  // Editor draft protection / conflict handling
+  "未保存の変更があります": "You have unsaved changes",
+  "変更を保存せずに閉じますか？破棄した内容は元に戻せません。":
+    "Close without saving? Discarded changes cannot be recovered.",
+  "破棄して閉じる": "Discard and close",
+
+  // Terminal streaming / tabs
+  "出力が多すぎるため {bytes} バイトを省略しました":
+    "Output was too fast; omitted {bytes} bytes",
+  "ターミナル{count}": "Terminal {count}",
+  "新しいターミナル": "New terminal",
+
+  // Live Problems panel
+  "言語サーバーが見つかりません": "No language server found",
+  "対応する言語サーバー（rust-analyzer / typescript-language-server / pyright・pylsp / gopls）をインストールすると、保存済みファイルの診断がここに表示されます。":
+    "Install a matching language server (rust-analyzer / typescript-language-server / pyright or pylsp / gopls) to see diagnostics for saved files here.",
+  "問題はありません": "No problems",
+  "保存済みファイルの診断は最新です。":
+    "Diagnostics for saved files are up to date.",
+
+  // Git menu additions
+  "リモートブランチ": "Remote branches",
+  "リモートブランチをチェックアウトしました: {branch}":
+    "Checked out remote branch: {branch}",
+  "フェッチ": "Fetch",
+  "フェッチ中…": "Fetching…",
+  "フェッチしました": "Fetched",
+  "プル（fast-forward のみ）": "Pull (fast-forward only)",
+  "プル中…": "Pulling…",
+  "プルしました": "Pulled",
+  "変更を退避 (stash)": "Stash changes",
+  "退避中…": "Stashing…",
+  "変更を退避しました": "Changes stashed",
+  "退避を戻す (stash pop)": "Pop stash",
+  "復元中…": "Restoring…",
+  "退避した変更を戻しました": "Stashed changes restored",
+  "ベースブランチ": "Base branch",
+  "リポジトリの既定": "Repository default",
+  "PR を開く": "Open PR",
+
+  // Worktree patch review
+  "変更を取り込みますか？": "Apply these changes?",
+  "サブエージェントの変更をワークスペースに適用します: {files}":
+    "Apply the sub-agent's changes to the workspace: {files}",
+  "取り込む": "Import",
+  "取り込みを取り消す": "Undo apply",
+  "取り込みを取り消しました": "Undid applied changes",
+  "差分を表示": "Show diff",
+
+  // Provider usage quotas (API-key presets)
+  "使用量の取得にはAPIキーの再設定が必要です。":
+    "Update the API key to read usage for this provider.",
+  "使用量の取得がレート制限されました。しばらくしてから再試行してください。":
+    "The usage request was rate limited. Please try again shortly.",
+  "このProviderの使用量は取得できませんでした。":
+    "Usage is not available for this provider.",
+  "使用量を取得できませんでした。": "Could not read the usage data.",
+
+  // Local usage summary card
+  "ローカル利用統計（30日）": "Local usage (30 days)",
+  "{n} リクエスト": "{n} requests",
+  "まだ保存された使用履歴がありません。": "No saved usage history yet.",
+  "価格未設定": "No price",
+
+  // macOS Live Activities
+  "Live Activities": "Live Activities",
+  "Live Activitiesを表示": "Show Live Activities",
+  "実行中のエージェントの状況をmacOSのメニューバーとDynamic Islandに表示します。":
+    "Show the status of active agent runs in the macOS menu bar and Dynamic Island.",
+  "実行中のタスクがないときは表示されません。Live Activityを閉じた場合は、実行中のタスクが切り替わるまで再表示されません。":
+    "Hidden while no task is running. If you dismiss a Live Activity, it stays hidden until the active task set changes.",
+  "タイトルと詳細を表示": "Show titles and details",
+  "オフの場合は進行状況のみ表示し、スレッド名・質問・エラー内容などは表示しません。":
+    "When off, only the phase and progress are shown; thread titles, questions, errors and other free text stay hidden.",
+  "このMacではLive Activitiesを利用できません":
+    "Live Activities are not available on this Mac",
+  "macOS 27.3以降が必要です。": "Requires macOS 27.3 or later.",
+  "この起動方法（開発ビルドなど）ではLive Activitiesを利用できません。バンドル版アプリをインストールして起動してください。":
+    "Live Activities are unavailable in this launch mode (for example a development build). Install and open the bundled app.",
+  "セーフモード中はLive Activitiesを無効にしています。":
+    "Live Activities are disabled while safe mode is active.",
+  "システム設定でLive Activitiesが無効になっています。「システム設定 > 通知 > MIX-agent Desktop」で許可してください。":
+    "Live Activities are disabled in System Settings. Allow them in System Settings > Notifications > MIX-agent Desktop.",
+  "設定で無効にしています。": "Disabled in Settings.",
+  "このMacではLive Activitiesを利用できません。":
+    "Live Activities are not available on this Mac.",
+  "システム設定でLive Activitiesが無効になっています":
+    "Live Activities are disabled in System Settings",
+  "「システム設定 > 通知 > MIX-agent Desktop」でLive Activitiesを許可してください。":
+    "Allow Live Activities in System Settings > Notifications > MIX-agent Desktop.",
+  "表示状態": "Status",
+  "システム許可": "System permission",
+  "メニューバー": "Menu bar",
+  "表示中": "Visible",
+  "非表示": "Hidden",
+  "対応OS": "Supported OS",
+  "許可済み": "Allowed",
 };

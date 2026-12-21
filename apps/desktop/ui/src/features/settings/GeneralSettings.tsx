@@ -30,6 +30,7 @@ import { useModels, useProviders } from "@/lib/queries";
 import { useSettingsForm } from "@/lib/settings";
 import { clearPromptHistory, promptHistoryCount } from "@/lib/promptHistory";
 import { clearComposerDrafts, countComposerDrafts } from "@/lib/drafts";
+import { clearFileDrafts, countFileDrafts } from "@/lib/fileDrafts";
 import { NetworkSettings } from "./NetworkSettings";
 
 // New, id-keyed copy for the memory-pack controls. `t()` keys are Japanese
@@ -97,7 +98,9 @@ export function GeneralSettings() {
     refetchInterval: 60_000,
   });
   const [historyCount, setHistoryCount] = useState(() => promptHistoryCount());
-  const [draftCount, setDraftCount] = useState(() => countComposerDrafts());
+  const [draftCount, setDraftCount] = useState(
+    () => countComposerDrafts() + countFileDrafts(),
+  );
   const queryClient = useQueryClient();
   // The OS is the source of truth for autostart (a user may have deleted the
   // launch agent by hand), so read it back instead of storing a second copy in
@@ -215,13 +218,14 @@ export function GeneralSettings() {
       await confirm({
         title: t("下書きを消去しますか？"),
         description: t(
-          "まだ送信していない入力内容を、すべてのスレッドから削除します。元に戻せません。",
+          "まだ送信していない入力内容や、保存していないエディタの変更をすべて削除します。元に戻せません。",
         ),
         confirmLabel: t("消去"),
         tone: "danger",
       })
     ) {
       clearComposerDrafts();
+      clearFileDrafts();
       setDraftCount(0);
     }
   };
@@ -363,10 +367,23 @@ export function GeneralSettings() {
               sandbox_terminal: next,
               // The network profile only means anything with the sandbox on;
               // turning the parent off clears it in the same save.
-              ...(next ? {} : { sandbox_terminal_network: false }),
+              ...(next
+                ? {}
+                : {
+                    sandbox_terminal_network: false,
+                    sandbox_terminal_strict: false,
+                  }),
             })
           }
           disabled={!sandbox.data?.available}
+        />
+        <ToggleRow
+          label={t("編集を適用前に承認する（差分レビュー）")}
+          hint={t(
+            "ONにすると、エージェントのファイル編集（edit / files の書き込み・削除）とターミナル実行は毎回承認を求めてから実行されます。OFFでは即時適用され、Run単位でロールバックできます（MCP ツールは各接続の承認ルールに従います）。",
+          )}
+          checked={data.review_edits}
+          onChange={(next) => patch({ review_edits: next })}
         />
         <ToggleRow
           label={t("シェルからのネットワーク通信も拒否")}
@@ -380,6 +397,15 @@ export function GeneralSettings() {
             !sandbox.data?.network_supported ||
             !data.sandbox_terminal
           }
+        />
+        <ToggleRow
+          label={t("厳格サンドボックス（資格情報の読み取りも拒否）")}
+          hint={t(
+            "macOS では .ssh / .aws / .env などの読み取りとネットワークを追加で拒否します。信頼できないコードを動かすときに使ってください。",
+          )}
+          checked={data.sandbox_terminal_strict}
+          onChange={(next) => patch({ sandbox_terminal_strict: next })}
+          disabled={!sandbox.data?.available || !data.sandbox_terminal}
         />
         {sandbox.data && !sandbox.data.available && (
           <p className="m-0 text-xs text-danger">

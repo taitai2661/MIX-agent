@@ -271,6 +271,7 @@ class UsageSummaryView(BaseModel):
     priced_requests: int
     unpriced_requests: int
     estimated_requests: int
+    subscription_requests: int = 0
 
 
 class UsageDayView(BaseModel):
@@ -296,6 +297,7 @@ class UsageGroupView(BaseModel):
     cost_usd: float | None = None
     pricing_source: str
     unpriced: bool
+    subscription: bool = False
     provider_name: str | None = None
 
 
@@ -309,6 +311,7 @@ class UsageProviderView(BaseModel):
     total_tokens: int
     cost_usd: float | None = None
     unpriced: bool
+    subscription: bool = False
 
 
 class UsageView(BaseModel):
@@ -439,6 +442,9 @@ class QuotaWindowView(BaseModel):
     window_minutes: int = 0
     window_seconds: int = 0
     resets_at: int
+    used_amount: float | None = None
+    limit_amount: float | None = None
+    currency: str | None = None
 
     model_config = ConfigDict(extra="allow")
 
@@ -744,6 +750,10 @@ class SettingsInput(Input):
     # (empty allow-list = public_web, any entry = restricted). ``none`` denies
     # every egress request, matching the proxy's policy modes.
     network_mode: Literal["public_web", "restricted", "none"] | None = None
+    # Opt-in DNS filtering for agent-originated resolution. The values map to
+    # Cloudflare 1.1.1.2 (malware/phishing) and 1.1.1.3 (also adult content);
+    # ``off`` keeps the host/system resolver.
+    dns_filter: Literal["off", "cloudflare_malware", "cloudflare_family"] = "off"
     browser_enabled: bool = True
     browser_install_requested: bool = False
     browser_install_status: Literal["not_installed", "installing", "ready", "failed"] = "not_installed"

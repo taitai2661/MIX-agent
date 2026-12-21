@@ -413,11 +413,16 @@ pub(crate) fn temp_sibling(target: &Path) -> PathBuf {
 /// The staging file is created with `create_new` and mode 0600, fsynced, then
 /// renamed over the target. `rename` replaces a symlink rather than writing
 /// through it, and the random name makes pre-planting the staging path
-/// impractical.
-pub(crate) fn atomic_write_bytes(target: &Path, content: &[u8]) -> std::io::Result<()> {
+/// impractical. An existing regular file's permissions are carried over to the
+/// replacement (new files stay private at 0600).
+pub fn atomic_write_bytes(target: &Path, content: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let existing_permissions = std::fs::symlink_metadata(target)
+        .ok()
+        .filter(|meta| meta.file_type().is_file())
+        .map(|meta| meta.permissions());
     let tmp = temp_sibling(target);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -427,6 +432,13 @@ pub(crate) fn atomic_write_bytes(target: &Path, content: &[u8]) -> std::io::Resu
         options.mode(0o600);
     }
     let mut file = options.open(&tmp)?;
+    if let Some(permissions) = existing_permissions {
+        if let Err(err) = file.set_permissions(permissions) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err);
+        }
+    }
     let written = (|| -> std::io::Result<()> {
         file.write_all(content)?;
         file.sync_all()
@@ -964,6 +976,22 @@ mod tests {
         assert_eq!(page.content, "");
         assert_eq!(page.total_lines, 0);
         assert_eq!(page.start_line, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_keeps_existing_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_root("atomic-perms");
+        let target = root.join("script.sh");
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        atomic_write_bytes(&target, b"new").unwrap();
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
     }
 
     #[cfg(unix)]

@@ -20,6 +20,7 @@ const sourceLabels: Record<string, string> = {
   manual: "手動設定",
   models_dev: "models.dev",
   model_info: "models.dev (旧)",
+  subscription: "サブスクリプション",
   unknown: "不明",
 };
 const sortLabels: Record<string, string> = {
@@ -173,12 +174,22 @@ export function Usage() {
                 <b>{total.requests}</b>
               </div>
             </section>
-            {(total.unpriced_requests > 0 || total.estimated_requests > 0) && (
+            {(total.unpriced_requests > 0 ||
+              (total.subscription_requests ?? 0) > 0 ||
+              total.estimated_requests > 0) && (
               <p className="usage-note">
                 {total.unpriced_requests > 0 && (
                   <span>
                     {t("価格未設定でコスト集計外のリクエスト:")}{" "}
                     {total.unpriced_requests}
+                    {t("件")}
+                    {"\u3000"}
+                  </span>
+                )}
+                {(total.subscription_requests ?? 0) > 0 && (
+                  <span>
+                    {t("サブスクリプション（従量課金なし）:")}{" "}
+                    {total.subscription_requests}
                     {t("件")}
                     {"\u3000"}
                   </span>
@@ -262,9 +273,11 @@ export function Usage() {
                             item.unpriced ? "usage-unpriced" : undefined
                           }
                         >
-                          {item.unpriced
-                            ? t("価格未設定")
-                            : money(item.cost_usd)}
+                          {item.subscription
+                            ? t("サブスク（従量課金なし）")
+                            : item.unpriced
+                              ? t("価格未設定")
+                              : money(item.cost_usd)}
                         </strong>
                       </header>
                       <p>
@@ -322,7 +335,11 @@ export function Usage() {
                       <strong
                         className={item.unpriced ? "usage-unpriced" : undefined}
                       >
-                        {item.unpriced ? t("価格未設定") : money(item.cost_usd)}
+                        {item.subscription
+                          ? t("サブスク（従量課金なし）")
+                          : item.unpriced
+                            ? t("価格未設定")
+                            : money(item.cost_usd)}
                       </strong>
                     </header>
                     <p>

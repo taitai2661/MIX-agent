@@ -390,7 +390,7 @@ export function ModelPicker({
           </span>
           {isAutoSelected && (
             <span
-              className="flex shrink-0 items-center text-brand"
+              className="flex shrink-0 items-center text-muted"
               title={t("リクエストごとに最適なモデルを選択")}
             >
               <Sparkles size={12} aria-hidden="true" />

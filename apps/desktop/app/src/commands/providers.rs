@@ -319,6 +319,7 @@ pub async fn insert_provider(
             _ => false,
         }
     };
+    mixd_providers::quota::clear_cache(Some(&id));
     // The Run Engine only knows about adapters in the live registry, so a
     // provider that is merely in the table is unusable until the next launch.
     // Registering here is what makes "add a provider, fetch its models, send a
@@ -369,7 +370,13 @@ fn validate_provider_input(kind: &str, label: &str, base_url: &str) -> Result<()
             .parse()
             .map_err(|_| format!("invalid base_url: {base_url}"))?;
         match parsed.scheme() {
-            "http" | "https" => {}
+            "https" => {}
+            "http" if mixd_providers::discovery::is_local_base_url(base_url) => {}
+            "http" => {
+                return Err(format!(
+                    "base_url must use https unless it targets a local host: {base_url}"
+                ));
+            }
             _ => return Err(format!("invalid base_url scheme: {base_url}")),
         }
         if parsed.host_str().is_none() {
@@ -470,6 +477,9 @@ pub async fn update_provider(
             }
         }
     }
+    // Any edit (key, base URL, enabled flag) must not leave a snapshot from
+    // the previous credentials visible in the quota poller.
+    mixd_providers::quota::clear_cache(Some(&input.id));
     let kind = data
         .get("kind")
         .and_then(|v| v.as_str())
@@ -582,6 +592,7 @@ pub async fn delete_provider(state: State<'_, AppState>, id: String) -> Result<(
     // registry, not against the table, so a deleted provider kept accepting
     // turns and failing them at the network layer.
     state.engine.providers.unregister(&id).await;
+    mixd_providers::quota::clear_cache(Some(&id));
     if let Err(err) = state
         .secrets
         .delete(&format!("provider/{}", id), "api_key")
@@ -698,6 +709,9 @@ pub async fn connect_provider(
     let (kind, base_url, enabled, preset) = row.ok_or("provider not found")?;
     let enabled = enabled.unwrap_or(1) != 0;
     let base_url = base_url.ok_or("provider has no base url")?;
+    // Re-connecting or re-discovering refreshes credentials/models; drop any
+    // stale quota snapshot for this provider before it can be served again.
+    mixd_providers::quota::clear_cache(Some(&input.id));
     let api_key = state
         .secrets
         .get_string(&format!("provider/{}", input.id), "api_key")
@@ -870,9 +884,61 @@ pub async fn connect_provider(
     Ok(written.len())
 }
 
+/// Latest usage snapshot for any provider whose preset supports it.
+///
+/// ChatGPT/Codex and the API-key presets (OpenCode Go/Zen, OpenRouter) share
+/// the same command so the UI has one quota poller.
+#[tauri::command]
+pub async fn provider_quota(
+    state: State<'_, AppState>,
+    provider_id: String,
+    force: Option<bool>,
+) -> Result<Option<mixd_providers::QuotaSnapshot>, String> {
+    let provider = if let Some(found) = state.engine.providers.get(&provider_id).await {
+        found
+    } else {
+        let (kind, preset, base_url, enabled) =
+            crate::providers::provider_row(&state.storage, &provider_id)
+                .await
+                .map_err(crate::error::cmd_err)?
+                .ok_or_else(|| "provider not found".to_string())?;
+        crate::register_adapter(
+            &state.engine.providers,
+            state.secrets.as_ref(),
+            &provider_id,
+            &kind,
+            preset.as_deref(),
+            &base_url,
+            enabled,
+        )
+        .await;
+        state
+            .engine
+            .providers
+            .get(&provider_id)
+            .await
+            .ok_or_else(|| "provider is not registered".to_string())?
+    };
+    let result = if force.unwrap_or(false) {
+        provider.refresh_quota().await
+    } else {
+        provider.quota().await
+    };
+    result.map_err(|err| format!("{err:#}"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_local_provider, is_managed_provider};
+    use super::{is_local_provider, is_managed_provider, validate_provider_input};
+
+    #[test]
+    fn provider_base_url_requires_https_for_public_hosts() {
+        assert!(validate_provider_input("openai", "Acme", "https://api.example.com/v1").is_ok());
+        assert!(validate_provider_input("openai", "Acme", "http://api.example.com/v1").is_err());
+        assert!(validate_provider_input("openai", "Acme", "http://127.0.0.1:8080/v1").is_ok());
+        assert!(validate_provider_input("ollama", "Local", "http://localhost:11434/v1").is_ok());
+        assert!(validate_provider_input("openai", "Acme", "http://192.168.1.19:8000/v1").is_ok());
+    }
 
     #[test]
     fn only_loopback_runtimes_are_managed() {

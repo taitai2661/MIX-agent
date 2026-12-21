@@ -1,353 +1,359 @@
+/// Interactive terminal pane backed by a real PTY and xterm.js.
+///
+/// Each tab owns one PTY session (`sessionId`); switching tabs reattaches to
+/// that session's retained output. xterm.js and its fit addon are loaded
+/// dynamically so the terminal code stays out of the initial bundle.
+
 import { useEffect, useRef, useState } from "react";
-import {
-  CornerDownLeft,
-  Eraser,
-  Play,
-  Square,
-  SquareTerminal,
-} from "lucide-react";
+import { Eraser, RefreshCw, SquareTerminal, X } from "lucide-react";
+import type { Terminal as XTerm } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { t, tf } from "@/lib/i18n";
 import { useActiveRoot } from "@/lib/queries";
 import { EmptyState } from "@/components/shared";
-import { AnsiText } from "@/components/AnsiText";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
-interface Entry {
-  command: string;
-  output: string;
-  exitCode: number | null;
-  cwd: string | null;
-  at: string;
-  error?: string;
+const POLL_MS = 30;
+const RETRY_BASE_MS = 250;
+const RETRY_MAX_MS = 3000;
+const DEFAULT_SESSION = "terminal:default";
+
+function isSessionGone(err: unknown): boolean {
+  const message = errorMessage(err).toLowerCase();
+  return (
+    message.includes("session not found") ||
+    message.includes("no such session") ||
+    message.includes("セッションが見つかりません")
+  );
 }
 
-interface Live {
-  command: string;
-  output: string;
-  at: string;
-  cwd: string | null;
+function decodeBase64(data: string): Uint8Array {
+  if (!data) return new Uint8Array();
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
-const POLL_MS = 150;
-const MAX_HISTORY_ENTRIES = 200;
-
-interface History {
-  entries: Entry[];
-  /** Completed commands dropped from the front of the bounded history. */
-  omitted: number;
+function cssVar(name: string, fallback: string): string {
+  if (typeof window === "undefined") return fallback;
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue(name)
+    .trim();
+  return value || fallback;
 }
 
-/** Keep the newest commands and count what fell off the front. Exported so the
- *  bound can be tested without driving 200 polls through the component. */
-export function appendHistory(history: History, finished: Entry): History {
-  const entries = [...history.entries, finished];
-  const overflow = Math.max(0, entries.length - MAX_HISTORY_ENTRIES);
+function terminalTheme() {
+  const bg = cssVar("--color-bg", "#f7f6f4");
+  const fg = cssVar("--color-fg", "#232529");
   return {
-    entries: overflow > 0 ? entries.slice(overflow) : entries,
-    omitted: history.omitted + overflow,
+    background: bg,
+    foreground: fg,
+    cursor: fg,
+    selectionBackground: cssVar("--color-focus", "rgba(58,108,235,0.35)"),
   };
 }
 
-/**
- * Run commands in the workspace using the same persistent shell as the agent.
- *
- * The command starts without waiting (`start_shell_command`) and the pane polls
- * `poll_shell_command` for the output between the shell's protocol markers.
- * That is what makes a long build visible while it runs, and it also means the
- * pane can re-attach after a tab switch: the backend keeps the in-flight state,
- * not the component. Ctrl-C writes `\x03` to the PTY, which is the same SIGINT
- * a real terminal sends.
- */
-export function TerminalPane() {
+export function TerminalPane({ sessionId }: { sessionId?: string | null }) {
   const root = useActiveRoot();
-  const [{ entries, omitted }, setHistory] = useState<History>({
-    entries: [],
-    omitted: 0,
-  });
-  const [live, setLive] = useState<Live | null>(null);
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const effectiveSession = sessionId || DEFAULT_SESSION;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const readingRef = useRef(false);
+  const [status, setStatus] = useState<
+    "idle" | "starting" | "ready" | "exited" | "error"
+  >("idle");
   const [error, setError] = useState<string | null>(null);
-  const [pollEpoch, setPollEpoch] = useState(0);
-  const endRef = useRef<HTMLDivElement | null>(null);
-  const liveRef = useRef<Live | null>(null);
-  liveRef.current = live;
+  const [warning, setWarning] = useState<string | null>(null);
+  const [generation, setGeneration] = useState(0);
 
+  // The PTY session belongs to the tab, not to this React mount: switching
+  // right-panel tabs or leaving the terminal pane keeps the shell (and its
+  // scrollback) alive so returning reattaches. Closing the tab itself releases
+  // it through the tab store.
   useEffect(() => {
     if (!root) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // The first poll re-attaches to a command started before a tab switch.
-    let command = liveRef.current?.command ?? null;
+    const container = containerRef.current;
+    if (!container) return;
+    let disposed = false;
+    let timer: number | null = null;
+    let observer: ResizeObserver | null = null;
+    let term: XTerm | null = null;
+    let fit: FitAddon | null = null;
+    let dataDisposable: { dispose: () => void } | null = null;
+    let resizeDisposable: { dispose: () => void } | null = null;
+    let opened = false;
+    let readFailures = 0;
+    let offset: number | null = null;
 
-    const tick = async () => {
-      let stop = false;
+    const fail = (err: unknown) => {
+      if (disposed) return;
+      setStatus("error");
+      setError(errorMessage(err));
+    };
+
+    (async () => {
+      setStatus("starting");
+      setError(null);
+      setWarning(null);
+      readingRef.current = false;
       try {
-        const result = await api.pollShellCommand(root);
-        if (cancelled) return;
-        if (result.idle) {
-          // A command finished elsewhere (or the shell was reset).
-          setLive((previous) => (previous ? null : previous));
-          stop = true;
-          return;
+        const [{ Terminal }, { FitAddon: FitAddonCtor }] = await Promise.all([
+          import("@xterm/xterm"),
+          import("@xterm/addon-fit"),
+        ]);
+        if (disposed) return;
+        term = new Terminal({
+          cursorBlink: true,
+          fontFamily:
+            'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+          fontSize: 12.5,
+          lineHeight: 1.25,
+          scrollback: 5000,
+          theme: terminalTheme(),
+          allowProposedApi: false,
+        });
+        fit = new FitAddonCtor();
+        term.loadAddon(fit);
+        term.open(container);
+        termRef.current = term;
+        fitRef.current = fit;
+        // Register before the first fit so a size change during fitting is
+        // not lost once the session is open.
+        resizeDisposable = term.onResize(({ cols: c, rows: r }) => {
+          if (!opened) return;
+          void api.ptyResize(effectiveSession, c, r).catch(() => undefined);
+        });
+        try {
+          fit.fit();
+        } catch {
+          /* jsdom / zero-size container */
         }
-        const nextCommand =
-          result.command ?? command ?? liveRef.current?.command ?? "";
-        command = nextCommand;
-        if (result.done) {
-          const finished: Entry = {
-            command: nextCommand,
-            output: result.output,
-            exitCode: result.exit_code,
-            cwd: result.cwd,
-            at: new Date().toISOString(),
-            ...(result.error ? { error: result.error } : {}),
-          };
-          setHistory((previous) => appendHistory(previous, finished));
-          setLive(null);
-          stop = true;
-          return;
-        }
-        setLive((previous) => ({
-          command: nextCommand,
-          output: result.output,
-          at: previous?.at ?? new Date().toISOString(),
-          cwd: result.cwd ?? previous?.cwd ?? null,
-        }));
-      } catch (err) {
-        if (cancelled) return;
-        setError(errorMessage(err) || t("エラー"));
-        // A single transient IPC failure used to kill live output permanently;
-        // the next tick recovers it (starting a new command also resets the
-        // epoch and restarts this effect).
-      } finally {
-        if (!cancelled && !stop) timer = setTimeout(tick, POLL_MS);
-      }
-    };
-    timer = setTimeout(tick, 50);
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [root, pollEpoch]);
+        const cols = term.cols || 80;
+        const rows = term.rows || 24;
+        await api.ptyOpen({
+          root,
+          sessionId: effectiveSession,
+          cols,
+          rows,
+        });
+        if (disposed) return;
+        opened = true;
+        // Reattach may hit an existing session whose PTY still has the old
+        // size; apply the fitted dimensions explicitly after pty_open.
+        void api
+          .ptyResize(effectiveSession, term.cols || cols, term.rows || rows)
+          .catch(() => undefined);
+        dataDisposable = term.onData((data) => {
+          // A transient write failure must not tear down the session or stop
+          // polling; keep the warning visible until a read succeeds.
+          void api.ptyWrite(effectiveSession, data).catch((err) => {
+            if (!disposed) setWarning(errorMessage(err));
+          });
+        });
+        setStatus("ready");
+        term.focus();
 
-  useEffect(() => {
-    // jsdom (and some embedded WebViews) do not implement scrollIntoView.
-    endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [entries, live?.output]);
+        const poll = async (): Promise<void> => {
+          if (disposed || readingRef.current) return;
+          readingRef.current = true;
+          let hasMore = false;
+          let delay = POLL_MS;
+          try {
+            // Drain the buffered backlog instead of taking one 64 KiB chunk per
+            // tick; a burst of build output used to overflow the ring before
+            // the next 30 ms poll could consume it.
+            for (let round = 0; round < 16; round += 1) {
+              // Omit the offset on the first read so a wrapped ring starts at
+              // its oldest retained byte instead of reporting those bytes as
+              // dropped against offset 0.
+              const view =
+                offset === null
+                  ? await api.ptyRead(effectiveSession)
+                  : await api.ptyRead(effectiveSession, offset);
+              if (disposed) return;
+              if (view.dropped && view.dropped > 0) {
+                term?.write(
+                  `\r\n\x1b[33m${tf(
+                    "出力が多すぎるため {bytes} バイトを省略しました",
+                    {
+                      bytes: view.dropped,
+                    },
+                  )}\x1b[0m\r\n`,
+                );
+              }
+              offset = view.next_offset;
+              if (view.data) {
+                term?.write(decodeBase64(view.data));
+              }
+              if (!view.alive) {
+                setStatus("exited");
+                return;
+              }
+              hasMore = Boolean(view.has_more);
+              readFailures = 0;
+              setWarning(null);
+              if (!hasMore) break;
+            }
+          } catch (err) {
+            if (disposed) return;
+            if (isSessionGone(err)) {
+              fail(err);
+              return;
+            }
+            // Transient read failure: keep the session alive, surface a
+            // warning and retry with a bounded exponential backoff.
+            readFailures += 1;
+            delay = Math.min(
+              RETRY_MAX_MS,
+              RETRY_BASE_MS * 2 ** Math.min(readFailures - 1, 6),
+            );
+            setWarning(errorMessage(err));
+          } finally {
+            readingRef.current = false;
+          }
+          if (!disposed) {
+            timer = window.setTimeout(() => void poll(), hasMore ? 0 : delay);
+          }
+        };
+        void poll();
+
+        const refit = () => {
+          if (disposed) return;
+          try {
+            fit?.fit();
+          } catch {
+            /* container hidden or zero-size */
+          }
+        };
+        if (typeof ResizeObserver !== "undefined") {
+          observer = new ResizeObserver(() => requestAnimationFrame(refit));
+          observer.observe(container);
+        }
+      } catch (err) {
+        fail(err);
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      if (timer !== null) window.clearTimeout(timer);
+      observer?.disconnect();
+      dataDisposable?.dispose();
+      resizeDisposable?.dispose();
+      try {
+        term?.dispose();
+      } catch {
+        /* already disposed */
+      }
+      termRef.current = null;
+      fitRef.current = null;
+    };
+  }, [root, effectiveSession, generation]);
+
+  const reconnect = () => {
+    void api
+      .ptyClose(effectiveSession)
+      .catch(() => undefined)
+      .finally(() => setGeneration((n) => n + 1));
+  };
+
+  const clear = () => {
+    termRef.current?.clear();
+  };
+
+  const interrupt = () => {
+    void api.ptyWrite(effectiveSession, "\x03").catch(() => undefined);
+  };
 
   if (!root) {
     return (
       <EmptyState
-        icon={<SquareTerminal size={22} />}
         title={t("ターミナルを使うにはプロジェクトを開いてください")}
-        sub={t(
-          "ワークスペースのフォルダを開くと、その場所でコマンドを実行できます。",
-        )}
+        sub={t("エージェントと同じワークスペースで対話シェルを開きます。")}
+        action={
+          <Button size="sm" onClick={() => openProjectsView()}>
+            {t("プロジェクト")}
+          </Button>
+        }
       />
     );
   }
 
-  const start = async () => {
-    const value = draft.trim();
-    if (!value || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const started = await api.startShellCommand({
-        root,
-        command: value,
-        max_wall_clock_ms: 600_000,
-      });
-      setLive({
-        command: value,
-        output: "",
-        at: new Date().toISOString(),
-        cwd: started.cwd,
-      });
-      setDraft("");
-      setPollEpoch((epoch) => epoch + 1);
-    } catch (err) {
-      setError(errorMessage(err) || t("エラー"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const send = async () => {
-    if (!liveRef.current) return;
-    const value = draft;
-    setDraft("");
-    setError(null);
-    try {
-      // The response is ignored: the next poll sees the echo and the output.
-      await api.sendShellInput({ root, input: value, wait_ms: 0 });
-    } catch (err) {
-      setError(errorMessage(err) || t("エラー"));
-    }
-  };
-
-  const interrupt = async () => {
-    setError(null);
-    try {
-      await api.interruptShellCommand(root);
-    } catch (err) {
-      setError(errorMessage(err) || t("エラー"));
-    }
-  };
-
-  const running = live !== null;
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-1.5 text-2xs text-muted">
-        <SquareTerminal size={13} className="shrink-0 text-brand" />
-        <code className="min-w-0 flex-1 truncate" title={root}>
-          {root}
-        </code>
+      <div className="flex items-center gap-1 border-b border-line px-2 py-1">
+        <SquareTerminal
+          size={12}
+          className="shrink-0 text-muted"
+          aria-hidden="true"
+        />
+        <span className="min-w-0 flex-1 truncate text-2xs text-muted">
+          {status === "error"
+            ? (error ?? t("エラー"))
+            : status === "exited"
+              ? t("シェルが終了しました")
+              : status === "starting"
+                ? t("シェルを起動しています…")
+                : t("対話シェル")}
+        </span>
         <Button
           variant="ghost"
-          size="xs"
-          className="gap-1"
-          disabled={entries.length === 0 || busy}
-          onClick={() => setHistory({ entries: [], omitted: 0 })}
-          title={t("表示をクリア")}
+          size="icon-xs"
+          onClick={interrupt}
+          title={t("Ctrl-C を送信")}
+          aria-label={t("Ctrl-C を送信")}
         >
-          <Eraser size={12} aria-hidden="true" />
-          {t("クリア")}
+          <X size={12} />
         </Button>
-      </div>
-
-      <div className="stable-scroll min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-xs">
-        {omitted > 0 && (
-          <p className="mb-2 text-2xs text-faint">
-            {tf("{count}件の古い出力を省略しました", { count: omitted })}
-          </p>
-        )}
-        {entries.length === 0 && !live && (
-          <p className="m-0 text-faint">
-            {t(
-              "エージェントと同じ永続シェルでコマンドを実行します。cd と環境変数は次のコマンドにも引き継がれます。",
-            )}
-          </p>
-        )}
-        {entries.map((entry, index) => (
-          <div key={`${entry.at}-${index}`} className="mb-3 last:mb-0">
-            <div className="flex items-start gap-1.5 text-fg">
-              <span className="select-none text-brand">$</span>
-              <code className="min-w-0 flex-1 break-all">{entry.command}</code>
-              {entry.exitCode !== null && (
-                <Badge
-                  tone={entry.exitCode === 0 ? "success" : "danger"}
-                  size="sm"
-                  className="shrink-0 font-mono"
-                >
-                  {entry.exitCode}
-                </Badge>
-              )}
-            </div>
-            {entry.output.trim() !== "" && (
-              <pre className="mt-1 mb-0 whitespace-pre-wrap break-words text-muted">
-                <AnsiText text={entry.output} />
-              </pre>
-            )}
-            {entry.error && (
-              <p className="mt-1 mb-0 text-2xs text-danger">{entry.error}</p>
-            )}
-          </div>
-        ))}
-
-        {live && (
-          <div className="mb-3">
-            <div className="flex items-center gap-1.5 text-fg">
-              <span className="select-none text-brand">$</span>
-              <code className="min-w-0 flex-1 break-all">{live.command}</code>
-              <Button
-                variant="ghost-danger"
-                size="xs"
-                className="shrink-0 gap-1 px-1.5 text-2xs"
-                onClick={() => void interrupt()}
-                title={t("Ctrl-C を送信")}
-              >
-                <Square size={10} aria-hidden="true" />
-                {t("停止")}
-              </Button>
-            </div>
-            {live.output.trim() !== "" && (
-              <pre className="mt-1 mb-0 whitespace-pre-wrap break-words text-muted">
-                <AnsiText text={live.output} />
-              </pre>
-            )}
-            <p className="mt-1 mb-0 flex items-center gap-1.5 text-faint">
-              <span className="animate-mix-pulse" aria-hidden="true">
-                ●
-              </span>
-              {t("実行中…")}
-            </p>
-          </div>
-        )}
-        <div ref={endRef} />
-      </div>
-
-      {error && (
-        <p
-          role="alert"
-          className="mx-3 mb-1 rounded-md bg-danger-soft px-2 py-1 text-xs text-danger"
-        >
-          {error}
-        </p>
-      )}
-
-      <form
-        className="flex shrink-0 items-center gap-1.5 border-t border-line px-3 py-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (running) void send();
-          else void start();
-        }}
-      >
-        <span className="font-mono text-sm text-brand" aria-hidden="true">
-          $
-        </span>
-        <input
-          className="min-w-0 flex-1 bg-transparent font-mono text-xs text-fg outline-none placeholder:text-faint"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder={
-            running
-              ? t("実行中のコマンドへ入力（Enter で送信）")
-              : t("コマンドを入力（例: git status）")
-          }
-          aria-label={
-            running ? t("実行中のコマンドへの入力") : t("実行するコマンド")
-          }
-          spellCheck={false}
-          autoComplete="off"
-          disabled={busy}
-        />
         <Button
-          type="submit"
-          variant="primary"
-          size="icon-sm"
-          disabled={busy || (!running && draft.trim() === "")}
-          title={running ? t("入力を送信") : t("実行")}
-          aria-label={running ? t("入力を送信") : t("実行")}
+          variant="ghost"
+          size="icon-xs"
+          onClick={clear}
+          title={t("表示をクリア")}
+          aria-label={t("表示をクリア")}
         >
-          {running ? <CornerDownLeft size={13} /> : <Play size={12} />}
+          <Eraser size={12} />
         </Button>
-      </form>
-      <p className="mx-3 mb-2 text-2xs text-faint">
-        {running
-          ? t(
-              "入力は実行中のプロセスへそのまま送られます。停止は Ctrl-C（停止ボタン）です。",
-            )
-          : `${tf("最大 {seconds} 秒で打ち切ります。", { seconds: 600 })} ${t(
-              "承認なしで実行されます。内容を確認してから送信してください。",
-            )}`}
-      </p>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          onClick={reconnect}
+          title={t("再接続")}
+          aria-label={t("再接続")}
+        >
+          <RefreshCw size={12} />
+        </Button>
+      </div>
+      {status === "error" && (
+        <div className="border-b border-line px-2 py-1 text-2xs text-danger">
+          {error}
+        </div>
+      )}
+      {status !== "error" && warning && (
+        <div
+          role="status"
+          className="border-b border-line bg-warning-soft px-2 py-1 text-2xs text-warning"
+        >
+          {warning}
+        </div>
+      )}
+      <div
+        ref={containerRef}
+        className="min-h-0 flex-1 overflow-hidden bg-bg px-1 py-1 [&_.xterm]:h-full"
+        data-testid="pty-terminal"
+      />
     </div>
   );
+}
+
+/** Lazy import avoids a circular dependency on the UI store at module load. */
+function openProjectsView(): void {
+  void import("@/lib/ui").then(({ useUi }) => {
+    useUi.getState().setView("projects");
+  });
 }

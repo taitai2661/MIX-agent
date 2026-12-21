@@ -59,6 +59,14 @@ pub struct RunEngine {
     pub checkpoints: Arc<CheckpointStore>,
     pub policy: AgentModePolicy,
     pub events: Arc<broadcast::Sender<RunEvent>>,
+    /// Milestone-only stream (no per-token `text` / `reasoning` deltas).
+    ///
+    /// The tray, notification watcher and other always-on observers used to
+    /// subscribe to `events` and discard token chunks one by one; on a fast
+    /// model that both woke them hundreds of times per second and made them
+    /// the receiver most likely to lag. Publishing milestones separately lets
+    /// those observers subscribe here instead.
+    pub milestones: Arc<broadcast::Sender<RunEvent>>,
     pub sequences: Arc<tokio::sync::Mutex<HashMap<RunId, i64>>>,
     /// Streamed token events waiting to be written to `run_events` in a batch.
     ///
@@ -300,6 +308,7 @@ impl RunEngine {
         tools: ToolRegistry,
     ) -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
+        let (milestone_tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         let executor = Arc::new(mixd_tools::execute::ToolExecutor::new(
             storage.clone(),
             secrets,
@@ -324,6 +333,7 @@ impl RunEngine {
             checkpoints,
             policy: AgentModePolicy::default(),
             events: Arc::new(tx),
+            milestones: Arc::new(milestone_tx),
             sequences: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             event_buffer: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             flush_scheduled: Arc::new(tokio::sync::Mutex::new(std::collections::HashSet::new())),

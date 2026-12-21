@@ -3,10 +3,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { api, listenRunEvents } from "@/lib/api";
-import {
-  consumeNotificationTarget,
-  notifyWithTarget,
-} from "@/lib/notifications";
 import { conversationForRun, useRunEvents } from "@/lib/runStore";
 import { isTerminal } from "@/lib/runEvents";
 import {
@@ -16,7 +12,7 @@ import {
 import { surfaceForMode, useUi, type SettingsTab, type View } from "@/lib/ui";
 import { t } from "@/lib/i18n";
 import { recordUxEvent } from "@/lib/uxEvents";
-import type { ConversationSummary, SpotlightTarget } from "@/lib/types";
+import type { OpenTarget, SpotlightTarget } from "@/lib/types";
 
 /** Read the browser tool's optional presentation hint.
  *
@@ -36,6 +32,30 @@ export function browserSplitRatio(argumentsValue: unknown): number | null {
         : Number.NaN;
   if (!Number.isFinite(value)) return null;
   return Math.min(0.8, Math.max(0.2, value));
+}
+
+/** Navigate to the Run / thread carried by a tray or notification target. */
+export function applyOpenTarget(target: OpenTarget) {
+  const state = useUi.getState();
+  const hasConversation =
+    typeof target.conversation_id === "string" &&
+    target.conversation_id.length > 0;
+  if (hasConversation) {
+    state.setSurface(surfaceForMode(target.mode ?? "chat"));
+    state.setConversationId(target.conversation_id as string);
+  } else if (typeof target.mode === "string" && target.mode.length > 0) {
+    state.setSurface(surfaceForMode(target.mode));
+  }
+  if (hasConversation || target.run_id) {
+    state.setView("chat");
+  }
+  if (target.run_id) {
+    state.setActivityRunId(target.run_id);
+    state.setRightPanel("activity");
+  }
+  if (target.approval_id) {
+    state.setApprovalsOpen(true);
+  }
 }
 
 /** Navigate to the target carried by a Spotlight result click. */
@@ -139,10 +159,6 @@ export function useShellEvents(handlers: {
     let active = true;
     const offs: Array<() => void> = [];
     const clearTimers = new Set<number>();
-    // One notification per approval / completed run, even though the event
-    // stream can replay the same terminal status after a reconnect.
-    const notifiedApprovals = new Set<string>();
-    const notifiedRuns = new Set<string>();
     const track = (p: Promise<() => void>) => {
       p.then((un) => (active ? offs.push(un) : un()));
     };
@@ -197,24 +213,6 @@ export function useShellEvents(handlers: {
           void queryClient.invalidateQueries({
             queryKey: PENDING_APPROVALS_QUERY_KEY,
           });
-          if (
-            evt.kind === "tool_approval_requested" &&
-            (document.visibilityState !== "visible" || !document.hasFocus())
-          ) {
-            const conversationId = conversationForRun(evt.run_id);
-            const approvalId =
-              (evt.data as { approval_id?: unknown })?.approval_id ??
-              evt.run_id;
-            const key = `${evt.run_id}:${String(approvalId)}`;
-            if (conversationId && !notifiedApprovals.has(key)) {
-              notifiedApprovals.add(key);
-              void notifyWithTarget({
-                title: "MIX-agent",
-                body: t("承認待ちの操作があります"),
-                target: { kind: "approval", conversationId },
-              });
-            }
-          }
         }
         // A run can finish while the user is reading another thread. The chat
         // pane only watches the active conversation, so without this its
@@ -234,22 +232,10 @@ export function useShellEvents(handlers: {
               void queryClient.invalidateQueries({
                 queryKey: CONVERSATIONS_QUERY_KEY,
               });
-              if (
-                (document.visibilityState !== "visible" ||
-                  !document.hasFocus()) &&
-                !notifiedRuns.has(evt.run_id)
-              ) {
-                notifiedRuns.add(evt.run_id);
-                void notifyWithTarget({
-                  title: "MIX-agent",
-                  body:
-                    status === "failed"
-                      ? t("実行が失敗しました")
-                      : t("実行が完了しました"),
-                  target: { kind: "thread", conversationId },
-                });
-              }
             }
+            void queryClient.invalidateQueries({
+              queryKey: ["usage_summary"],
+            });
             const timer = window.setTimeout(() => {
               clearTimers.delete(timer);
               useRunEvents.getState().clearRun(evt.run_id);
@@ -348,28 +334,25 @@ export function useShellEvents(handlers: {
         // Older builds without the command simply never produce a target.
       });
 
-    // Clicking a desktop notification focuses the window; the plugin exposes
-    // no click event on desktop, so the focus that follows is the signal.
-    // `consumeNotificationTarget` only returns a destination recorded within
-    // the last two minutes, and clears it so a later focus cannot replay it.
-    const onFocus = () => {
-      const target = consumeNotificationTarget();
-      if (!target) return;
-      const state = useUi.getState();
-      const cached = queryClient.getQueryData<{
-        pages: { items: ConversationSummary[] }[];
-      }>(CONVERSATIONS_QUERY_KEY);
-      const mode = cached?.pages
-        .flatMap((page) => page.items)
-        .find(
-          (conversation) => conversation.id === target.conversationId,
-        )?.mode;
-      state.setView("chat");
-      state.setConversationId(target.conversationId);
-      if (mode) state.setSurface(surfaceForMode(mode));
-      if (target.kind === "approval") state.setApprovalsOpen(true);
-    };
-    window.addEventListener("focus", onFocus);
+    // Tray menu / popover / notification clicks ask the main window to open a
+    // specific thread. Both the live event and the pending drain cover the
+    // two races: the WebView is already mounted, or the click happened while
+    // the window was hidden at login / before this listener existed.
+    track(
+      listen<OpenTarget>("tray://open-run", (event) => {
+        if (!active) return;
+        applyOpenTarget(event.payload);
+        void api.agentStatusTakePendingOpen().catch(() => undefined);
+      }),
+    );
+    void api
+      .agentStatusTakePendingOpen()
+      .then((target) => {
+        if (active && target) applyOpenTarget(target);
+      })
+      .catch(() => {
+        // Older builds without the command simply never produce a target.
+      });
 
     return () => {
       active = false;
@@ -377,9 +360,19 @@ export function useShellEvents(handlers: {
       clearTimers.forEach((id) => window.clearTimeout(id));
       clearTimers.clear();
       window.removeEventListener("mix:new-thread", onNewThread);
-      window.removeEventListener("focus", onFocus);
     };
   }, [pushEvent, queryClient]);
+}
+
+/** Whether a key event is targeting a rich text / code editor that owns its
+ *  own save shortcut (CodeMirror keymap, contenteditable editors). */
+function isEditorTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target.closest(".cm-editor")) return true;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  return !!target.closest(
+    '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]',
+  );
 }
 
 /** Whether a modal or popup above the right panel owns Escape right now.
@@ -462,8 +455,10 @@ export function useAppShortcuts(enabled = true) {
       }
 
       // Settings save automatically, so ⌘S has nothing to trigger. Swallow it
-      // anyway so the WebView's own "Save page" dialog never opens.
+      // anyway so the WebView's own "Save page" dialog never opens — except
+      // inside the code editor / contenteditable, which owns Mod+S itself.
       if (isMod && !e.altKey && e.key.toLowerCase() === "s") {
+        if (isEditorTarget(e.target)) return;
         e.preventDefault();
         return;
       }
@@ -480,6 +475,17 @@ export function useAppShortcuts(enabled = true) {
       if (isMod && e.shiftKey && e.key.toLowerCase() === "e") {
         e.preventDefault();
         tree();
+        return;
+      }
+      // ⌘⇧` — open a new terminal tab in the agent workspace. The tab strip
+      // lives inside the right panel, so this also opens the panel.
+      if (isMod && e.shiftKey && (e.key === "`" || e.code === "Backquote")) {
+        e.preventDefault();
+        const state = useUi.getState();
+        if (state.surface !== "desktop-agent")
+          state.setSurface("desktop-agent");
+        if (state.view !== "chat") state.setView("chat");
+        state.addUnifiedTab("terminal");
         return;
       }
       // ⌘⇧B — Codex's browser shortcut. It also brings the agent workspace

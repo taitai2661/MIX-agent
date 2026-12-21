@@ -11,8 +11,8 @@ export const Switch = forwardRef<
       ref={ref}
       className={cn(
         "peer inline-flex h-5 w-9 shrink-0 cursor-pointer items-center",
-        "rounded-full border border-line-strong bg-faint/40 p-0.5",
-        "transition-colors duration-150 ease-out",
+        "rounded-full border border-line-strong bg-faint-veil p-0.5",
+        "transition-colors duration-(--duration-feedback) ease-(--ease)",
         "disabled:cursor-not-allowed disabled:opacity-45",
         "data-[state=checked]:border-transparent data-[state=checked]:bg-brand",
         "data-[state=unchecked]:hover:bg-faint/55",
@@ -26,7 +26,7 @@ export const Switch = forwardRef<
           // a light tint, so the thumb flips to the dark token with it.
           "pointer-events-none block size-4 rounded-full bg-on-solid",
           "shadow-xs ring-1 ring-fg/10",
-          "transition-transform duration-150 ease-out",
+          "transition-transform duration-(--duration-feedback) ease-(--ease)",
           "data-[state=checked]:translate-x-4",
         )}
       />

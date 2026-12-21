@@ -2,6 +2,21 @@ use super::execute_turn::TurnResult;
 use super::helpers::*;
 use super::*;
 
+/// Emit one elapsed-phase record and restart the clock. `RUST_LOG=perf.run=info`
+/// turns a slow step into a list of phases instead of a single wall-clock guess.
+macro_rules! perf_step_phase {
+    ($timer:expr, $run_id:expr, $step:expr, $phase:literal) => {
+        tracing::info!(
+            target: "perf.run",
+            run_id = %$run_id,
+            step = $step,
+            phase = $phase,
+            ms = $timer.elapsed().as_millis() as u64,
+        );
+        $timer = std::time::Instant::now();
+    };
+}
+
 /// Bounded retries for a pinned model on a transient provider failure.
 ///
 /// Docker allows four; three keeps a dead provider from turning one step into
@@ -269,6 +284,7 @@ impl RunEngine {
         }
 
         loop {
+            let mut step_phase_start = std::time::Instant::now();
             if cancellation.is_cancelled() {
                 return self
                     .finish_cancelled(
@@ -307,6 +323,7 @@ impl RunEngine {
                 )
                 .await;
             }
+            perf_step_phase!(step_phase_start, run_id, steps, "steering");
 
             // Budget gate before each Provider turn.
             match budget.check(steps, total_tool_calls).await {
@@ -556,6 +573,7 @@ impl RunEngine {
                     .await;
                 }
             }
+            perf_step_phase!(step_phase_start, run_id, steps, "compact");
 
             // `run_turn` folds a provider-stream open failure into
             // `TurnResult.error` already. Any *other* error must follow the
@@ -607,6 +625,8 @@ impl RunEngine {
                     }
                 }
             };
+
+            perf_step_phase!(step_phase_start, run_id, steps, "provider");
 
             // Record the turn before any early return consumes its error. A
             // failed turn is exactly what Auto needs to learn from; recording
@@ -1304,6 +1324,7 @@ impl RunEngine {
                 &cancellation,
             )
             .await;
+            perf_step_phase!(step_phase_start, run_id, steps, "tools");
 
             // Post-processing is a separate pass in call order: the verification
             // ledger, stagnation signals and the transcript must observe the
@@ -1354,6 +1375,36 @@ impl RunEngine {
                 if request.mode == Mode::Plan && call.function.name == "user_plan" && !is_error {
                     plan_approved = true;
                     plan_handoff = true;
+                    // Codex-style goal hand-off: an approved plan is not just a
+                    // list of steps, it is the Run's definition of done. Keep it
+                    // in the head block so it survives compaction and is still
+                    // visible when the model decides the work is finished.
+                    if let Some(payload) = result.result.as_ref() {
+                        let words = |key: &str| -> Vec<String> {
+                            payload
+                                .get(key)
+                                .and_then(|value| value.as_array())
+                                .map(|items| {
+                                    items
+                                        .iter()
+                                        .filter_map(|item| item.as_str().map(str::to_string))
+                                        .collect()
+                                })
+                                .unwrap_or_default()
+                        };
+                        if let Some(title) = payload.get("title").and_then(|v| v.as_str()) {
+                            if !title.trim().is_empty() {
+                                task_state.goal = title.trim().to_string();
+                            }
+                        }
+                        task_state.pending.extend(words("steps"));
+                        let done = words("done");
+                        if !done.is_empty() {
+                            task_state
+                                .important_facts
+                                .push(format!("definition of done: {}", done.join("; ")));
+                        }
+                    }
                 }
                 // Only a call that actually succeeded changes the ledger: a
                 // refused or failed write must not leave an effect behind, and
@@ -1639,6 +1690,16 @@ impl RunEngine {
                     }
                 }
             }
+            // The run ends here, so there is no later phase to time: emit the
+            // checkpoint measurement without restarting the timer (clippy's
+            // unused-assignments lint would otherwise reject the macro here).
+            tracing::info!(
+                target: "perf.run",
+                run_id = %run_id,
+                step = steps,
+                phase = "checkpoint",
+                ms = step_phase_start.elapsed().as_millis() as u64,
+            );
         }
 
         self.finish_run(

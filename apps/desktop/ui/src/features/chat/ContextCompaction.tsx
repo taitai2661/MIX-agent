@@ -27,7 +27,7 @@ export function ContextCompactionNotice({
       )}
     >
       <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-muted transition-colors hover:bg-hover hover:text-fg">
-        <Archive size={13} className="shrink-0 text-brand" aria-hidden="true" />
+        <Archive size={13} className="shrink-0 text-muted" aria-hidden="true" />
         <span className="font-medium">{t("履歴を圧縮しました")}</span>
         {items.length > 1 && (
           <span className="rounded-full bg-surface px-1.5 py-0.5 font-mono text-2xs text-faint">

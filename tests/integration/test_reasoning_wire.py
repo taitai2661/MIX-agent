@@ -193,13 +193,13 @@ async def test_wire_options_and_native_tool_continuation(monkeypatch, kind, mode
         monkeypatch.setattr(
             adapters,
             "AsyncOpenAI",
-            lambda **kw: AsyncOpenAI(**kw, http_client=httpx.AsyncClient(transport=transport)),
+            lambda **kw: AsyncOpenAI(**{**kw, "http_client": httpx.AsyncClient(transport=transport)}),
         )
     elif kind == "anthropic":
         monkeypatch.setattr(
             adapters,
             "AsyncAnthropic",
-            lambda **kw: AsyncAnthropic(**kw, http_client=httpx.AsyncClient(transport=transport)),
+            lambda **kw: AsyncAnthropic(**{**kw, "http_client": httpx.AsyncClient(transport=transport)}),
         )
     else:
 
@@ -308,7 +308,9 @@ async def test_no_unverified_reasoning_parameters(monkeypatch, kind):
     monkeypatch.setattr(
         adapters,
         "AsyncOpenAI",
-        lambda **kw: AsyncOpenAI(**kw, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle))),
+        lambda **kw: AsyncOpenAI(
+            **{**kw, "http_client": httpx.AsyncClient(transport=httpx.MockTransport(handle))}
+        ),
     )
     settings = {"_resolved_reasoning": resolve_reasoning(kind, "test", {}, "chat", {})}
     _ = [

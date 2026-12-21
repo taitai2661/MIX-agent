@@ -1,25 +1,50 @@
 import asyncio
 
 from mix_agent.api import routes_messages
-from mix_agent.db.models import Model, ModelUsageEvent, Provider, User
+from mix_agent.db.models import ModelUsageEvent
 from mix_agent.db.session import SessionLocal
+from mix_agent.providers.adapters import Adapter
 from mix_agent.runs import engine, engine_provider
 from sqlalchemy import select
 
 
-def make_model(pricing=None, model_id="priced"):
-    with SessionLocal() as db:
-        owner = db.scalar(select(User.id))
-        provider = Provider(owner_id=owner, data={"kind": "openai"})
-        db.add(provider)
-        db.flush()
-        data = {"provider_id": provider.id, "model_id": model_id, "capabilities": {}, "context_window": 20000}
-        if pricing is not None:
-            data["pricing_override"] = pricing
-        model = Model(owner_id=owner, data=data)
-        db.add(model)
-        db.commit()
-        return model.id
+def make_model(
+    signed,
+    monkeypatch,
+    pricing=None,
+    model_id="priced",
+    *,
+    preset_id="openai",
+    provider_name=None,
+    api_key="test-key",
+):
+    async def no_models(self):
+        return []
+
+    monkeypatch.setattr(Adapter, "list_models", no_models)
+    created = signed.post(
+        "/api/v1/providers",
+        json={
+            "name": provider_name or preset_id,
+            "preset_id": preset_id,
+            "base_url": "",
+            "api_key": api_key,
+            "allow_private": True,
+        },
+    )
+    assert created.status_code == 200, created.text
+    provider = created.json()
+    data = {
+        "provider_id": provider["id"],
+        "model_id": model_id,
+        "capabilities": {},
+        "context_window": 20000,
+    }
+    if pricing is not None:
+        data["pricing_override"] = pricing
+    model = signed.post("/api/v1/models", json=data)
+    assert model.status_code == 200, model.text
+    return model.json()["id"], provider
 
 
 def _drive(signed, monkeypatch, model_id, usage, key):
@@ -30,6 +55,7 @@ def _drive(signed, monkeypatch, model_id, usage, key):
         json={"model_id": model_id, "content": "hello", "mode": "chat"},
         headers={"Idempotency-Key": key},
     )
+    assert queued.status_code == 200, queued.text
 
     class FakeAdapter:
         def __init__(self, provider, secret):
@@ -49,7 +75,9 @@ def _drive(signed, monkeypatch, model_id, usage, key):
 
 
 def test_usage_recorded_and_reported_with_cost(signed, monkeypatch):
-    model_id = make_model({"input": 3, "output": 15, "cache_read": 0.3}, model_id="priced-cost")
+    model_id, _ = make_model(
+        signed, monkeypatch, {"input": 3, "output": 15, "cache_read": 0.3}, model_id="priced-cost"
+    )
     _drive(signed, monkeypatch, model_id, {"input_tokens": 1000, "output_tokens": 2000}, "usage-cost")
     with SessionLocal() as db:
         event = db.scalar(
@@ -73,7 +101,7 @@ def test_usage_recorded_and_reported_with_cost(signed, monkeypatch):
 
 
 def test_unpriced_usage_is_reported_separately(signed, monkeypatch):
-    model_id = make_model(model_id="priced-unknown")
+    model_id, _ = make_model(signed, monkeypatch, model_id="priced-unknown")
     _drive(signed, monkeypatch, model_id, {"input_tokens": 10, "output_tokens": 5}, "usage-unknown")
     usage = signed.get("/api/v1/settings/usage?days=30")
     assert usage.status_code == 200, usage.text
@@ -86,24 +114,16 @@ def test_unpriced_usage_is_reported_separately(signed, monkeypatch):
 
 
 def test_usage_reports_provider_breakdown_with_names(signed, monkeypatch):
-    with SessionLocal() as db:
-        owner = db.scalar(select(User.id))
-        provider = Provider(owner_id=owner, data={"kind": "compatible", "name": "NVIDIA NIM"})
-        db.add(provider)
-        db.flush()
-        model = Model(
-            owner_id=owner,
-            data={
-                "provider_id": provider.id,
-                "model_id": "nvidia/nemotron-super",
-                "capabilities": {},
-                "context_window": 131_072,
-                "pricing_override": {"input": 1, "output": 2},
-            },
-        )
-        db.add(model)
-        db.commit()
-        model_key, provider_key = model.id, provider.id
+    model_key, provider = make_model(
+        signed,
+        monkeypatch,
+        {"input": 1, "output": 2},
+        model_id="nvidia/nemotron-super",
+        preset_id="nvidia-nim",
+        provider_name="NVIDIA NIM",
+        api_key="nim-key",
+    )
+    provider_key = provider["id"]
     _drive(signed, monkeypatch, model_key, {"input_tokens": 100, "output_tokens": 50}, "usage-provider")
     usage = signed.get("/api/v1/settings/usage?days=30")
     assert usage.status_code == 200, usage.text
@@ -121,3 +141,115 @@ def test_usage_reports_provider_breakdown_with_names(signed, monkeypatch):
     group = next(item for item in body["groups"] if item["model_id"] == "nvidia/nemotron-super")
     assert group["provider_name"] == "NVIDIA NIM"
     assert group["mode"] == "chat"
+
+
+def test_subscription_usage_is_labeled_not_unpriced(signed, monkeypatch):
+    model_key, provider = make_model(
+        signed,
+        monkeypatch,
+        {"input": 1, "output": 2},
+        model_id="glm-5.3-flash",
+        preset_id="opencode-go",
+        provider_name="OpenCode Go",
+        api_key="go-key",
+    )
+    assert provider["data"]["billing_mode"] == "subscription"
+    provider_key = provider["id"]
+    _drive(signed, monkeypatch, model_key, {"input_tokens": 100, "output_tokens": 50}, "usage-sub")
+    body = signed.get("/api/v1/settings/usage?days=30").json()
+    assert body["total"]["subscription_requests"] == 1
+    assert body["total"]["unpriced_requests"] == 0
+    group = next(item for item in body["groups"] if item["model_id"] == "glm-5.3-flash")
+    assert group["subscription"] is True
+    assert group["pricing_source"] == "subscription"
+    assert group["unpriced"] is False
+    assert group["cost_usd"] == 0.0
+    row = next(item for item in body["providers"] if item["provider_id"] == provider_key)
+    assert row["subscription"] is True
+    assert row["unpriced"] is False
+
+
+def test_mixed_subscription_and_metered_group_does_not_collapse_to_subscription(signed, monkeypatch):
+    model_key, provider = make_model(
+        signed,
+        monkeypatch,
+        {"input": 1, "output": 2},
+        model_id="mixed-metered",
+        preset_id="opencode-go",
+        provider_name="Go then metered",
+        api_key="go-key",
+    )
+    provider_key = provider["id"]
+    _drive(signed, monkeypatch, model_key, {"input_tokens": 100, "output_tokens": 50}, "usage-mix-1")
+
+    # Switching the same provider row to a metered preset keeps the group key
+    # (model, provider, mode) unchanged but records a metered event next.
+    switched = signed.patch(
+        f"/api/v1/providers/{provider_key}",
+        json={"name": "Go then metered", "preset_id": "openrouter", "base_url": ""},
+    )
+    assert switched.status_code == 200, switched.text
+    _drive(signed, monkeypatch, model_key, {"input_tokens": 1000, "output_tokens": 2000}, "usage-mix-2")
+
+    body = signed.get("/api/v1/settings/usage?days=30").json()
+    assert body["total"]["requests"] == 2
+    assert body["total"]["subscription_requests"] == 1
+    assert body["total"]["unpriced_requests"] == 0
+    # 1000 input * $1/M + 2000 output * $2/M = $0.005 (subscription adds $0)
+    assert abs(body["total"]["cost_usd"] - 0.005) < 1e-9
+    group = next(item for item in body["groups"] if item["model_id"] == "mixed-metered")
+    assert group["requests"] == 2
+    assert group["subscription"] is False
+    assert group["unpriced"] is False
+    assert group["pricing_source"] == "manual"
+    assert abs(group["cost_usd"] - 0.005) < 1e-9
+    row = next(item for item in body["providers"] if item["provider_id"] == provider_key)
+    assert row["requests"] == 2
+    assert row["subscription"] is False
+    assert row["unpriced"] is False
+    assert abs(row["cost_usd"] - 0.005) < 1e-9
+
+
+def test_mixed_unpriced_rows_are_not_masked_by_subscription_or_priced_events(signed, monkeypatch):
+    model_key, provider = make_model(
+        signed,
+        monkeypatch,
+        model_id="mixed-unpriced",
+        preset_id="opencode-go",
+        provider_name="Sub and unpriced",
+        api_key="go-key",
+    )
+    provider_key = provider["id"]
+    _drive(signed, monkeypatch, model_key, {"input_tokens": 100, "output_tokens": 50}, "usage-unpriced-1")
+
+    switched = signed.patch(
+        f"/api/v1/providers/{provider_key}",
+        json={"name": "Sub and unpriced", "preset_id": "openrouter", "base_url": ""},
+    )
+    assert switched.status_code == 200, switched.text
+    _drive(signed, monkeypatch, model_key, {"input_tokens": 10, "output_tokens": 5}, "usage-unpriced-2")
+
+    # Give the model a manual price for one more event in the same group.
+    priced = signed.patch(
+        f"/api/v1/models/{model_key}",
+        json={"pricing_override": {"input": 1, "output": 2}},
+    )
+    assert priced.status_code == 200, priced.text
+    _drive(signed, monkeypatch, model_key, {"input_tokens": 1000, "output_tokens": 2000}, "usage-unpriced-3")
+
+    body = signed.get("/api/v1/settings/usage?days=30").json()
+    assert body["total"]["requests"] == 3
+    assert body["total"]["subscription_requests"] == 1
+    assert body["total"]["priced_requests"] == 2
+    assert body["total"]["unpriced_requests"] == 1
+    group = next(item for item in body["groups"] if item["model_id"] == "mixed-unpriced")
+    assert group["requests"] == 3
+    assert group["subscription"] is False
+    assert group["unpriced"] is True
+    assert group["pricing_source"] == "manual"
+    assert abs(group["cost_usd"] - 0.005) < 1e-9
+    row = next(item for item in body["providers"] if item["provider_id"] == provider_key)
+    assert row["requests"] == 3
+    assert row["subscription"] is False
+    assert row["unpriced"] is True
+    assert abs(row["cost_usd"] - 0.005) < 1e-9

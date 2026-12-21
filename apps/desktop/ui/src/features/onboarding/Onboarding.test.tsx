@@ -164,22 +164,22 @@ describe("Onboarding", () => {
     renderWizard();
     await reachProviderStep(user);
 
-    // The two provider routes are a radiogroup, not a tablist: they switch which
-    // form is shown rather than revealing a sibling panel, and `aria-checked` is
-    // what says which one is current. There is deliberately no `tabpanel` for
-    // them to point at.
+    // The two provider routes are toggle buttons in a group, not a tablist:
+    // they switch which form is shown rather than revealing a sibling panel,
+    // and `aria-pressed` is what says which one is current. There is
+    // deliberately no `tabpanel` for them to point at.
     expect(screen.getByTestId("onboarding-provider-tab-local")).toHaveAttribute(
-      "aria-checked",
+      "aria-pressed",
       "true",
     );
     expect(screen.getByTestId("onboarding-provider-tab-cloud")).toHaveAttribute(
-      "aria-checked",
+      "aria-pressed",
       "false",
     );
 
     await user.click(screen.getByTestId("onboarding-provider-tab-cloud"));
     expect(screen.getByTestId("onboarding-provider-tab-cloud")).toHaveAttribute(
-      "aria-checked",
+      "aria-pressed",
       "true",
     );
   });

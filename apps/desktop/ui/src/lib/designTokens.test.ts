@@ -31,11 +31,28 @@ function sourceFiles(dir: string): string[] {
 }
 
 /** Class tokens live inside quoted strings; comments and prose are ignored. */
+function classStrings(source: string): string[] {
+  return [...source.matchAll(/["'`]([^"'`]*)["'`]/g)].map((match) => match[1]);
+}
+
 function classTokens(source: string): string[] {
-  const strings = [...source.matchAll(/["'`]([^"'`]*)["'`]/g)].map(
-    (match) => match[1],
+  return classStrings(source)
+    .flatMap((value) => value.split(/\s+/))
+    .filter(Boolean);
+}
+
+/**
+ * The new guards below are scoped to the shell components in this pass.
+ * Features, theme and i18n are being migrated in parallel; a global guard
+ * would fail on code no one has touched yet and block the whole suite.
+ */
+function owned(path: string): boolean {
+  const relative = path.slice(SRC.length + 1);
+  return (
+    relative.startsWith("components/") ||
+    relative.startsWith("lib/ui/") ||
+    relative === "App.tsx"
   );
-  return strings.flatMap((value) => value.split(/\s+/)).filter(Boolean);
 }
 
 const tokensCss = readFileSync(TOKENS_CSS, "utf8");
@@ -53,9 +70,6 @@ const TEXT_ROLES = new Set([
   "lg",
   "xl",
   "2xl",
-  "3xl",
-  "4xl",
-  "5xl",
   "display",
   "display-sm",
   "start",
@@ -201,6 +215,97 @@ describe("design tokens", () => {
       for (const token of file.tokens) {
         const match = token.match(/^text-\[(\d+(?:\.\d+)?)px\]$/);
         if (match && Number(match[1]) < 10) {
+          offenders.push(`${file.path}: ${token}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("never hard-codes an arbitrary colour value", () => {
+    // `bg-[#fff]` bypasses the theme entirely: the value cannot flip with the
+    // dark palette, and the token guard above cannot see it.
+    const offenders: string[] = [];
+    for (const file of files) {
+      for (const token of file.tokens) {
+        if (
+          /^(?:bg|text|border|ring|fill|stroke|divide|from|via|to)-\[#[0-9a-fA-F]{3,8}\]$/.test(
+            token,
+          )
+        ) {
+          offenders.push(`${file.path}: ${token}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("sets colours through tokens, not inline styles", () => {
+    // accent.tsx is owned by the theme agent and still paints the live palette
+    // preview inline; it is excluded until that migration lands.
+    const offenders: string[] = [];
+    for (const file of files) {
+      if (!owned(file.path) || file.path.endsWith("/accent.tsx")) continue;
+      const source = readFileSync(file.path, "utf8");
+      if (/style=\{\{\s*(?:color|background(?:Color)?)\s*:/.test(source)) {
+        offenders.push(file.path);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("does not hand-write uppercase tracking", () => {
+    // Two shell labels intentionally use the existing tracked-uppercase look
+    // (CopyButton's glyph and SectionLabel's group heading); they are
+    // allowlisted so a *new* instance is still caught.
+    const allow = new Set([
+      "components/CopyButton.tsx",
+      "components/layout.tsx",
+    ]);
+    const offenders: string[] = [];
+    for (const file of files) {
+      if (!owned(file.path)) continue;
+      if (allow.has(file.path.slice(SRC.length + 1))) continue;
+      for (const value of classStrings(readFileSync(file.path, "utf8"))) {
+        if (
+          /\buppercase\b/.test(value) &&
+          /\btracking-(?:\[|[a-z])/.test(value)
+        ) {
+          offenders.push(`${file.path}: ${value.trim()}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("uses motion tokens instead of duration/ease literals", () => {
+    // The three named durations and the single easing curve live in tokens.css.
+    // accent.tsx is still owned by the theme agent.
+    const offenders: string[] = [];
+    for (const file of files) {
+      if (!owned(file.path) || file.path.endsWith("/accent.tsx")) continue;
+      for (const token of file.tokens) {
+        if (
+          /^(?:duration-(?:\d+|\[.+\])|ease-(?:out|in|in-out|linear|\[.+\]))$/.test(
+            token,
+          )
+        ) {
+          offenders.push(`${file.path}: ${token}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("uses the documented text scale, not 3xl/4xl/5xl", () => {
+    // Those sizes are not declared in tokens.css; `text-display` / `display-sm`
+    // are the large-step alternatives. Features are migrated in parallel, so
+    // this guard stays scoped to the shell files in this pass.
+    const offenders: string[] = [];
+    for (const file of files) {
+      if (!owned(file.path)) continue;
+      for (const token of file.tokens) {
+        if (/^text-(?:3xl|4xl|5xl)$/.test(token)) {
           offenders.push(`${file.path}: ${token}`);
         }
       }

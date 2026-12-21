@@ -75,10 +75,11 @@ python3 scripts/check-secrets.py        # コミットされた資格情報の�
 python3 scripts/check-readme-parity.py  # README.md と README.en.md の構造一致
 node scripts/check-version-consistency.mjs
 python3 scripts/check-async-db.py       # async ルートが同期 DB 操作でブロックしないことを検査
-(cd apps/server && uv run python ../../scripts/check-pyright-budget.py --max-warnings 23)
+(cd apps/server && uv run python ../../scripts/check-pyright-budget.py --max-warnings 0)
 python3 scripts/check-memory-parity.py
 python3 scripts/check-error-i18n.py
 python3 scripts/check-greeting-parity.py
+python3 scripts/check-quota-parity.py
 python3 scripts/sync-greeting.py --check      # 共通カレンダー/翻訳の生成物が最新か
 python3 scripts/sync-i18n.py --check          # 共通英語辞書の生成物が最新か
 python3 scripts/check-browser-parity.py
@@ -100,6 +101,9 @@ Desktop 版を変更した場合は、以下のチェックとテストを実施
 # UI の単体テストと型チェック
 pnpm desktop:ui:test
 pnpm desktop:ui:build
+
+# macOS Live Activity の Rust/Swift JSON 契約チェック（SDK 27.3+ が無ければ skip）
+bash apps/desktop/app/macos/check-contract.sh
 
 # Rust クレートのチェックとテスト（CI と同じ clippy / rustfmt）
 cargo clippy --workspace --all-targets --manifest-path apps/desktop/Cargo.toml -- -D warnings

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Activity,
   Archive,
   BookOpen,
   Brain,
@@ -17,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { prefersReducedMotion } from "@/lib/motion";
 import { useSettingsForm, useSettingsSaveStatus } from "@/lib/settings";
 import { useUi, type SettingsTab } from "@/lib/ui";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +44,7 @@ import {
 } from "@/lib/settingsAnchors";
 import { DiagnosticsPane } from "@/features/system/DiagnosticsPane";
 import { SpotlightSettings } from "./SpotlightSettings";
+import { LiveActivitySettings } from "./LiveActivitySettings";
 
 interface SettingsTabEntry {
   id: SettingsTab;
@@ -65,23 +68,39 @@ const SETTINGS_NAV: { title: string; tabs: SettingsTabEntry[] }[] = [
         id: "general",
         label: "一般",
         icon: <Zap size={15} />,
+        // Both vocabularies: the English UI has to find a tab by its English
+        // name too, not only by the Japanese canonical keyword.
         keywords: [
           "スタートアップ",
+          "startup",
           "自動起動",
+          "auto start",
           "プロンプト履歴",
+          "prompt history",
           "下書き",
+          "draft",
           "予算",
+          "budget",
           "承認期限",
+          "approval timeout",
           "承認",
+          "approval",
           "サンドボックス",
+          "sandbox",
           "検証コマンド",
+          "verification",
           "フォーマット",
+          "format",
           "暗号化",
+          "encryption",
           "データベース",
+          "database",
           "ネットワーク",
+          "network",
           "localhost",
           "egress",
           "許可リスト",
+          "allowlist",
           "api",
         ],
       },
@@ -91,11 +110,18 @@ const SETTINGS_NAV: { title: string; tabs: SettingsTabEntry[] }[] = [
         icon: <Palette size={15} />,
         keywords: [
           "テーマ",
+          "theme",
           "ダーク",
+          "dark",
           "ライト",
+          "light",
           "言語",
+          "language",
           "文字",
+          "font",
           "コード折り返し",
+          "code wrap",
+          "wrap",
         ],
       },
     ],
@@ -111,19 +137,31 @@ const SETTINGS_NAV: { title: string; tabs: SettingsTabEntry[] }[] = [
           "apiキー",
           "api key",
           "base url",
+          "endpoint",
           "接続",
+          "connection",
           "ollama",
           "lm studio",
           "ローカル",
+          "local",
           "chatgpt",
           "codex",
+          "provider",
         ],
       },
       {
         id: "models",
         label: "モデル",
         icon: <Sparkles size={15} />,
-        keywords: ["モデル一覧", "既定モデル", "vision", "コンテキスト"],
+        keywords: [
+          "モデル一覧",
+          "model list",
+          "既定モデル",
+          "default model",
+          "vision",
+          "コンテキスト",
+          "context",
+        ],
       },
     ],
   },
@@ -134,19 +172,30 @@ const SETTINGS_NAV: { title: string; tabs: SettingsTabEntry[] }[] = [
         id: "tools",
         label: "ツール",
         icon: <Wrench size={15} />,
-        keywords: ["ツール", "許可", "実行", "ブラウザ", "ターミナル"],
+        keywords: [
+          "ツール",
+          "tools",
+          "許可",
+          "permission",
+          "実行",
+          "run",
+          "ブラウザ",
+          "browser",
+          "ターミナル",
+          "terminal",
+        ],
       },
       {
         id: "mcp",
         label: "MCP",
         icon: <Plug size={15} />,
-        keywords: ["mcp", "サーバー", "oauth", "接続"],
+        keywords: ["mcp", "サーバー", "server", "oauth", "接続", "connection"],
       },
       {
         id: "skills",
         label: "スキル",
         icon: <Terminal size={15} />,
-        keywords: ["スキル", "skill", "個人", "発見"],
+        keywords: ["スキル", "skill", "個人", "personal", "発見", "discovery"],
       },
     ],
   },
@@ -157,19 +206,46 @@ const SETTINGS_NAV: { title: string; tabs: SettingsTabEntry[] }[] = [
         id: "memory",
         label: "メモリ",
         icon: <Brain size={15} />,
-        keywords: ["メモリ", "記憶", "自動形成", "埋め込み"],
+        keywords: [
+          "メモリ",
+          "memory",
+          "記憶",
+          "remember",
+          "自動形成",
+          "automatic",
+          "埋め込み",
+          "embedding",
+        ],
       },
       {
         id: "knowledge",
         label: "ナレッジ",
         icon: <BookOpen size={15} />,
-        keywords: ["ナレッジ", "文書", "検索", "インデックス"],
+        keywords: [
+          "ナレッジ",
+          "knowledge",
+          "文書",
+          "document",
+          "検索",
+          "search",
+          "インデックス",
+          "index",
+        ],
       },
       {
         id: "browser",
         label: "ブラウザ",
         icon: <Globe2 size={15} />,
-        keywords: ["ブラウザ", "セッション", "ダウンロード", "プロファイル"],
+        keywords: [
+          "ブラウザ",
+          "browser",
+          "セッション",
+          "session",
+          "ダウンロード",
+          "download",
+          "プロファイル",
+          "profile",
+        ],
       },
     ],
   },
@@ -180,13 +256,31 @@ const SETTINGS_NAV: { title: string; tabs: SettingsTabEntry[] }[] = [
         id: "updates",
         label: "アップデート",
         icon: <RefreshCw size={15} />,
-        keywords: ["更新", "バージョン", "自動チェック", "ダウンロード"],
+        keywords: [
+          "更新",
+          "update",
+          "バージョン",
+          "version",
+          "自動チェック",
+          "auto check",
+          "ダウンロード",
+          "download",
+        ],
       },
       {
         id: "backup",
         label: "バックアップ",
         icon: <Archive size={15} />,
-        keywords: ["バックアップ", "復元", "エクスポート", "インポート"],
+        keywords: [
+          "バックアップ",
+          "backup",
+          "復元",
+          "restore",
+          "エクスポート",
+          "export",
+          "インポート",
+          "import",
+        ],
       },
     ],
   },
@@ -197,13 +291,46 @@ const SETTINGS_NAV: { title: string; tabs: SettingsTabEntry[] }[] = [
         id: "spotlight",
         label: "Spotlight",
         icon: <Search size={15} />,
-        keywords: ["spotlight", "macos", "システム検索", "索引"],
+        keywords: [
+          "spotlight",
+          "macos",
+          "システム検索",
+          "system search",
+          "索引",
+          "index",
+        ],
+      },
+      {
+        id: "live-activity",
+        label: "Live Activities",
+        icon: <Activity size={15} />,
+        keywords: [
+          "live activity",
+          "live activities",
+          "macos",
+          "メニューバー",
+          "menu bar",
+          "dynamic island",
+          "通知",
+          "notification",
+        ],
       },
       {
         id: "diagnostics",
         label: "診断",
         icon: <ShieldCheck size={15} />,
-        keywords: ["診断", "ログ", "uxイベント", "パフォーマンス", "ヘルス"],
+        keywords: [
+          "診断",
+          "diagnostics",
+          "ログ",
+          "logs",
+          "uxイベント",
+          "ux events",
+          "パフォーマンス",
+          "performance",
+          "ヘルス",
+          "health",
+        ],
       },
     ],
   },
@@ -268,19 +395,23 @@ export function SettingsPane() {
     !query ||
     t(tab.label).toLowerCase().includes(query) ||
     tab.label.toLowerCase().includes(query) ||
-    (tab.keywords ?? []).some((keyword) =>
-      keyword.toLowerCase().includes(query),
+    (tab.keywords ?? []).some(
+      (keyword) =>
+        keyword.toLowerCase().includes(query) ||
+        // A keyword that exists in the dictionary is also searchable by its
+        // English wording while the UI is in `en` mode.
+        t(keyword).toLowerCase().includes(query),
     );
+  const macOnlyTab = (tab: SettingsTabEntry) =>
+    tab.id !== "spotlight" && tab.id !== "live-activity"
+      ? true
+      : isMacPlatform();
   const visibleSections = SETTINGS_NAV.map((section) => ({
     ...section,
-    tabs: section.tabs.filter(
-      (tab) => (tab.id !== "spotlight" || isMacPlatform()) && matchesTab(tab),
-    ),
+    tabs: section.tabs.filter((tab) => macOnlyTab(tab) && matchesTab(tab)),
   })).filter((section) => section.tabs.length > 0);
   const visibleTabs = visibleSections.flatMap((section) => section.tabs);
-  const platformTabs = ALL_TABS.filter(
-    (tab) => tab.id !== "spotlight" || isMacPlatform(),
-  );
+  const platformTabs = ALL_TABS.filter(macOnlyTab);
 
   const goToAnchor = (anchor: SettingsAnchor) => {
     setSettingsTab(anchor.tab);
@@ -316,7 +447,10 @@ export function SettingsPane() {
         )[0];
         const section = target?.closest("section") ?? target;
         if (!section) return;
-        section.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        section.scrollIntoView?.({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "center",
+        });
         // The result button that had focus is unmounted when the filter clears;
         // move focus to the revealed section so keyboard users are not dropped
         // onto <body> after jumping to an anchor.
@@ -376,7 +510,11 @@ export function SettingsPane() {
           </p>
         )}
         {visibleSections.map((section) => (
-          <nav key={section.title} className="flex flex-col gap-0.5">
+          <nav
+            key={section.title}
+            className="flex flex-col gap-0.5"
+            aria-label={t(section.title)}
+          >
             <SectionLabel>{t(section.title)}</SectionLabel>
             {section.tabs.map((tab) => (
               <NavRow
@@ -399,7 +537,7 @@ export function SettingsPane() {
         {/* Matches `Page`'s header (sticky, `max-w-content` measure) so the
             title lines up with the cards below on wide windows. The wrapping
             row and the `md:hidden` select keep the narrow-screen behaviour. */}
-        <header className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-bg/85 px-6 py-3.5 backdrop-blur-md">
+        <header className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-bg-veil px-6 py-3.5 backdrop-blur-md">
           <div className="mx-auto flex w-full max-w-content items-center gap-3">
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-base font-semibold tracking-tight text-fg">
@@ -476,6 +614,7 @@ export function SettingsPane() {
             {activeTab === "updates" && <UpdateSettings />}
             {activeTab === "backup" && <BackupSettings />}
             {activeTab === "spotlight" && <SpotlightSettings />}
+            {activeTab === "live-activity" && <LiveActivitySettings />}
             {activeTab === "providers" && <ProvidersPane />}
             {activeTab === "models" && <ModelsPane />}
             {activeTab === "tools" && <ToolsPane />}

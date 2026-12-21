@@ -717,6 +717,64 @@ impl LspTool {
         Ok(session)
     }
 
+    /// Return true when the file extension has a configured language server.
+    pub fn supports_path(path: &Path) -> bool {
+        language_for_path(path).is_some()
+    }
+
+    /// True when at least one supported language server binary is installed
+    /// (or pointed at by its `MIX_LSP_*` override).
+    pub fn has_any_server() -> bool {
+        [Lang::Rust, Lang::TypeScript, Lang::Python, Lang::Go]
+            .into_iter()
+            .any(|lang| resolve_server(lang).is_some())
+    }
+
+    /// Collect diagnostics for several workspace files (live Problems panel).
+    ///
+    /// Files whose language server binary is not installed are skipped rather
+    /// than reported as errors. `wait_ms` bounds each file's wait so a
+    /// workspace-wide refresh stays responsive.
+    pub async fn diagnostics_for_paths(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+        wait_ms: u64,
+    ) -> Vec<Value> {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let wait_ms = wait_ms.clamp(200, 5_000);
+        let mut pending = Vec::new();
+        for path in paths.iter().take(40) {
+            let path = path.canonicalize().unwrap_or_else(|_| path.clone());
+            let Some(lang) = language_for_path(&path) else {
+                continue;
+            };
+            if !path.is_file() {
+                continue;
+            }
+            pending.push((path, lang));
+        }
+        let futures = pending.into_iter().map(|(path, lang)| {
+            let root = root.clone();
+            async move {
+                let session = self.session(&root, lang).await.ok()?;
+                let uri = url::Url::from_file_path(&path).ok()?.to_string();
+                let items = session.diagnostics(&path, &uri, wait_ms).await.ok()?;
+                Some((path, items))
+            }
+        });
+        let results = futures_util::future::join_all(futures).await;
+        let mut out = Vec::new();
+        for (path, items) in results.into_iter().flatten() {
+            // Report workspace-relative paths so the Problems panel can show a
+            // short label and jump to the file regardless of how the root was
+            // spelled (macOS `/var` vs `/private/var`).
+            let display = path.strip_prefix(&root).unwrap_or(&path);
+            out.extend(Self::normalize_diagnostics(display, items));
+        }
+        out
+    }
+
     fn normalize_diagnostics(path: &Path, items: Vec<Value>) -> Vec<Value> {
         items
             .into_iter()

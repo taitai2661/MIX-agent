@@ -21,6 +21,7 @@ import {
   useProjects,
 } from "@/lib/queries";
 import { pruneStaleActiveProject, useUi } from "@/lib/ui";
+import { clearFileDraftsForRoot } from "@/lib/fileDrafts";
 import { Card, Field, ListRow, Page, Row } from "@/components/layout";
 import { DeleteIconButton } from "@/components/common";
 import {
@@ -134,9 +135,13 @@ export function ProjectsPane() {
   });
 
   const remove = useMutation({
-    mutationFn: (id: string) => api.deleteProject(id),
-    onSuccess: (_data, id) => {
+    mutationFn: (id: string) => {
+      const rootPath = list.find((p) => p.id === id)?.rootPath;
+      return api.deleteProject(id).then(() => ({ id, rootPath }));
+    },
+    onSuccess: ({ id, rootPath }) => {
       invalidate();
+      if (rootPath) clearFileDraftsForRoot(rootPath);
       if (selectedId === id) setSelectedId(null);
       // Deleting project B must not clear the workspace of project A.
       if (activeProjectId === id) setActiveProjectId(null);

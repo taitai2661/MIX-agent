@@ -1,5 +1,7 @@
 use super::*;
 
+use std::time::Instant;
+
 pub async fn dispatch_run(
     state: &AppState,
     input: SendMessageInput,
@@ -27,6 +29,8 @@ pub async fn dispatch(
     truncate: Option<TruncateTail>,
 ) -> Result<SendMessageOutput, String> {
     validate_send_input(&input)?;
+    let dispatch_started = Instant::now();
+    let mut phase_start = dispatch_started;
     // MCP connects in the background now, so the first Run may arrive while
     // the servers are still starting. Wait for that pass, but only briefly:
     // a slow or unreachable MCP server must not make the app feel hung.
@@ -40,6 +44,13 @@ pub async fn dispatch(
             .await;
         }
     }
+    tracing::info!(
+        target: "perf.run",
+        phase = "mcp_wait",
+        conversation_id = %input.conversation_id,
+        ms = phase_start.elapsed().as_millis() as u64,
+    );
+    phase_start = Instant::now();
     let pool = state.storage.pool();
     let row: Option<ConversationDispatchRow> = sqlx::query_as(
         "SELECT id, json_extract(data, '$.mode'), json_extract(data, '$.modelId'), \
@@ -141,6 +152,13 @@ pub async fn dispatch(
     // of the new turn, so resolve it before opening the write transaction.
     let mut project =
         crate::commands::projects::load_project_runtime(pool, &input.conversation_id).await?;
+    tracing::info!(
+        target: "perf.run",
+        phase = "project_context",
+        conversation_id = %input.conversation_id,
+        ms = phase_start.elapsed().as_millis() as u64,
+    );
+    phase_start = Instant::now();
     // Captured before the scratch fallback and before `project.root_path` is
     // moved into the RunRequest below. A scratch folder is not a Git
     // repository, so it must not become the rollback baseline.
@@ -182,6 +200,13 @@ pub async fn dispatch(
             )
         }
     };
+    tracing::info!(
+        target: "perf.run",
+        phase = "tool_specs",
+        conversation_id = %input.conversation_id,
+        ms = phase_start.elapsed().as_millis() as u64,
+    );
+    phase_start = Instant::now();
     let reasoning = match input.reasoning.as_deref() {
         Some("low") => Some(ReasoningControl::Low),
         Some("medium") => Some(ReasoningControl::Medium),
@@ -450,6 +475,12 @@ pub async fn dispatch(
         }
     }
 
+    // Serialise with `rollback_to_message`: a rollback holds this same
+    // per-conversation lock while it reverts the workspace and truncates the
+    // transcript, so a new Run cannot be inserted between its checks and its
+    // delete. Waiting only at the transaction keeps the earlier read-only
+    // preparation concurrent.
+    let conversation_guard = state.lock_conversation(&input.conversation_id).await;
     // The truncation, the Run row and the user turn share one transaction: an
     // edit either replaces the old tail with a new Run, or leaves the
     // conversation exactly as it was. Splitting them (truncate, commit, then
@@ -570,10 +601,17 @@ pub async fn dispatch(
     // Truncate + Run + user turn are now committed together; only past this
     // point may the engine start and read the transcript.
     tx.commit().await.map_err(crate::error::cmd_err)?;
+    drop(conversation_guard);
 
     // Snapshot the Git worktree before any tool runs. Best-effort: a non-Git
     // workspace simply keeps the engine's edit/files checkpoints.
     crate::workspace_baseline::capture_and_store(pool, baseline_root.as_deref(), run_id).await;
+    tracing::info!(
+        target: "perf.run",
+        phase = "git_baseline",
+        conversation_id = %input.conversation_id,
+        ms = phase_start.elapsed().as_millis() as u64,
+    );
 
     // A temporary turn with no earlier messages created its conversation; once
     // the Run ends there is nothing to return to, so the thread goes too.
@@ -634,6 +672,7 @@ pub async fn dispatch(
     state.engine.set_embedding(run_id, embedding).await;
     let engine = state.engine.clone();
     let pool = pool.clone();
+    let conversation_locks = state.conversation_locks.clone();
     let conversation_id = input.conversation_id.clone();
     // Moved into the background task: stamping Auto provenance and learning
     // from the outcome both need the final status.
@@ -641,6 +680,12 @@ pub async fn dispatch(
     let auto_model_id = model_id.clone();
     let auto_provider_id = provider_id.clone();
     let auto_was_requested = is_auto;
+    tracing::info!(
+        target: "perf.run",
+        phase = "dispatch_total",
+        conversation_id = %input.conversation_id,
+        ms = dispatch_started.elapsed().as_millis() as u64,
+    );
     tokio::spawn(async move {
         // Run the engine in a child task so a panic there is observable as a
         // JoinError instead of silently aborting this task and leaving the
@@ -727,6 +772,16 @@ pub async fn dispatch(
                     .await,
                     "refresh auto selection after fallback",
                 );
+            }
+        }
+        // Record turn timing for every model, including pinned ones. Auto's
+        // routing feedback is written separately below; without this record a
+        // pinned model's TTFT is discarded and there is nothing to compare a
+        // routing change against.
+        if let Ok(Ok(outcome)) = &result {
+            for perf in &outcome.turn_performances {
+                crate::commands::auto::record_turn_performance_event(&pool, mode.as_str(), perf)
+                    .await;
             }
         }
         // Learn availability: one lightweight event per Auto turn keeps future
@@ -834,6 +889,8 @@ pub async fn dispatch(
         }
 
         if temporary_mode {
+            let _guard =
+                AppState::lock_conversation_with(&conversation_locks, &conversation_id).await;
             if let Err(err) = purge_temporary_run(
                 &pool,
                 &conversation_id,

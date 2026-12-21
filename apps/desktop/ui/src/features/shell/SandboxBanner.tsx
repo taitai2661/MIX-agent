@@ -30,19 +30,20 @@ export function SandboxBanner() {
   });
   if (dismissed || !sandbox.data?.escape_hatch) return null;
   return (
-    <div
-      role="status"
-      className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning-soft px-4 py-1.5 text-xs text-warning"
-    >
-      <ShieldAlert size={13} aria-hidden="true" className="shrink-0" />
-      <span className="font-medium">
-        {t("ターミナルのサンドボックスが無効です")}
-      </span>
-      <span className="min-w-0 truncate text-2xs opacity-80">
-        {t(
-          "MIXD_UNSANDBOXED_TERMINAL が設定されています。新しく起動するシェルは OS の書き込み隔離なしで実行されます。",
-        )}
-      </span>
+    <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning-soft px-4 py-1.5 text-xs text-warning">
+      {/* Live region covers the warning text only; both buttons stay outside
+          it so focus changes do not re-announce the message. */}
+      <div role="status" className="flex min-w-0 items-center gap-2">
+        <ShieldAlert size={13} aria-hidden="true" className="shrink-0" />
+        <span className="font-medium">
+          {t("ターミナルのサンドボックスが無効です")}
+        </span>
+        <span className="min-w-0 truncate text-2xs opacity-80">
+          {t(
+            "MIXD_UNSANDBOXED_TERMINAL が設定されています。新しく起動するシェルは OS の書き込み隔離なしで実行されます。",
+          )}
+        </span>
+      </div>
       <span className="flex-1" />
       <Button
         size="xs"

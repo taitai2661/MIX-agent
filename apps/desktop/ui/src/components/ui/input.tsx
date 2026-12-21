@@ -6,12 +6,13 @@ import { Button } from "./button";
 const control = [
   "w-full min-w-0 rounded-md border border-line bg-surface px-2.5 text-sm text-fg",
   "placeholder:text-faint",
-  "transition-colors duration-100 ease-out",
+  "transition-colors duration-(--duration-feedback) ease-(--ease)",
   "hover:border-line-strong",
   // The border carries focus, not a ring: a `focus:` rule (rather than
   // `focus-visible:`) is deliberate here because clicking into a field has to
-  // say "you are in here" too. The token is the app's single focus colour.
-  "focus:border-brand focus:ring-2 focus:ring-brand/15 focus:outline-none",
+  // say "you are in here" too. The ring uses the opaque focus token — a 15%
+  // brand tint was invisible against the surface in both themes.
+  "focus:border-brand focus:ring-2 focus:ring-focus-solid focus:outline-none",
   "disabled:opacity-45 disabled:cursor-not-allowed",
 ].join(" ");
 
@@ -63,9 +64,10 @@ export const SearchField = forwardRef<
     <div
       className={cn(
         "flex h-control items-center gap-2 rounded-md border border-line bg-surface px-2.5",
-        "transition-colors duration-100 ease-out hover:border-line-strong",
+        "transition-colors duration-(--duration-feedback) ease-(--ease) hover:border-line-strong",
         // The wrapper is what shows focus, since the input inside is borderless.
-        "focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15",
+        // Same opaque token as the standalone controls: no more 15% tint.
+        "focus-within:border-brand focus-within:ring-2 focus-within:ring-focus-solid",
       )}
     >
       {icon && <span className="shrink-0 text-faint">{icon}</span>}

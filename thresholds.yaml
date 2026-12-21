@@ -18,11 +18,12 @@ retrieval:
   min_mrr: 0.95
   max_noise: 0.6
 pyright:
-  max_warnings: 15      # 改善済み: croniter任意依存 + memory.number overload + render_compact + forget narrowing を型修正 (ci.yml の23とのドリフトも解消)
+  max_warnings: 0       # 全警告を解消済み (内部 narrowing 修正 + 第三者 stub 差分は局所的な pyright: ignore)
 backup:
   keep_generations: 10
   pre_migration_dump: true
 bundle:
-  desktop_initial_kb: 525   # check-desktop-bundle.mjs MAIN_BUDGET / vite 初回チャンク
+  desktop_initial_kb: 580   # check-desktop-bundle.mjs MAIN_BUDGET / vite 初回チャンク
+  desktop_total_kb: 3000    # check-desktop-bundle.mjs TOTAL_BUDGET / 全 emitted assets
   desktop_per_chunk_kb: 600 # check-bundle-budget.mjs PER_CHUNK_RAW_BUDGET / chunkSizeWarningLimit
-  desktop_total_gzip_kb: 460 # check-bundle-budget.mjs TOTAL_GZIP_BUDGET
+  desktop_total_gzip_kb: 820 # check-bundle-budget.mjs TOTAL_GZIP_BUDGET

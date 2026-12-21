@@ -1,7 +1,8 @@
 # Desktop UI 用語・表記ガイド (Glossary)
 
 `apps/desktop/ui` の日本語UIの正本。新しい文言はこの表に従うこと。
-英語訳は `src/lib/i18n/en.ts` が正本。
+英語訳は `src/lib/i18n/en.ts` が正本。ビジュアル面の共通基準は
+[`ui-conventions.md`](ui-conventions.md) を参照。
 
 ## 1. 核心用語
 
@@ -63,5 +64,5 @@
 
 - 新規キーに日本語リテラル `t("...")` を増やさない。可能な限りidキー (`tKey` / `greetingText` パターン)を使う。
 - ハードコード日本語 (t()外の全角文字)禁止。`grep [\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]` で検出。
-- `en.ts` はセクション分割を検討中。現状はセクションコメント必須。
+- `en.ts` はセクションコメント必須。
 - 複数は `tf()` + `Intl.PluralRules`。`(s)` 表記禁止。

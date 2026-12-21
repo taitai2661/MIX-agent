@@ -208,6 +208,7 @@ export function McpPane() {
           />
         ) : (
           <DataTable
+            caption={t("接続先")}
             columns={[
               t("名前"),
               "Transport",

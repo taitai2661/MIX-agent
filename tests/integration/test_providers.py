@@ -4,7 +4,7 @@ from mix_agent.api import routes_providers
 from mix_agent.db.models import Model, Provider, Secret, Settings, User
 from mix_agent.db.session import SessionLocal
 from mix_agent.providers import chatgpt
-from mix_agent.providers.adapters import Adapter
+from mix_agent.providers.adapters import Adapter, ProviderConfigurationError
 from mix_agent.providers.catalog import PRESETS, get_preset
 from mix_agent.providers.metadata import resolve
 from sqlalchemy import select
@@ -32,7 +32,9 @@ async def test_model_discovery_conservative_capabilities(kind, monkeypatch):
         return httpx.Response(200, json={"data": [{"id": "example"}]})
 
     monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw)
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**{**kw, "transport": httpx.MockTransport(handle)}),
     )
     models = await Adapter(
         {"kind": kind, "base_url": "https://provider.example/v1"}, "test-key"
@@ -120,7 +122,9 @@ async def test_known_context_is_filled_when_provider_omits_it(monkeypatch):
         return httpx.Response(200, json={"data": [{"id": "gpt-4o-mini"}, {"id": "unknown-model"}]})
 
     monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw)
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**{**kw, "transport": httpx.MockTransport(handle)}),
     )
     models = await Adapter(
         {"kind": "openai", "base_url": "https://provider.example/v1"}, "test-key"
@@ -138,7 +142,9 @@ async def test_anthropic_discovery_does_not_duplicate_v1_path(monkeypatch):
         return httpx.Response(200, json={"data": [{"id": "claude-test"}]})
 
     monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw)
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**{**kw, "transport": httpx.MockTransport(handle)}),
     )
     models = await Adapter(
         {"kind": "anthropic", "base_url": "https://provider.example/v1"}, "test-key"
@@ -154,7 +160,9 @@ async def test_gemini_discovery_does_not_duplicate_v1beta_path(monkeypatch):
         return httpx.Response(200, json={"models": [{"name": "models/gemini-test"}]})
 
     monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw)
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**{**kw, "transport": httpx.MockTransport(handle)}),
     )
     models = await Adapter(
         {"kind": "gemini", "base_url": "https://provider.example/v1beta"}, "test-key"
@@ -169,7 +177,9 @@ async def test_context_limit_normalizes_compatible_and_ollama_responses(monkeypa
         return httpx.Response(200, json={"data": [{"id": "compatible", "max_context_tokens": "32768"}]})
 
     monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(compatible), **kw)
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**{**kw, "transport": httpx.MockTransport(compatible)}),
     )
     models = await Adapter(
         {"kind": "compatible", "base_url": "https://provider.example/v1"}, "test-key"
@@ -184,7 +194,9 @@ async def test_context_limit_normalizes_compatible_and_ollama_responses(monkeypa
         return httpx.Response(200, json={"model_info": {"llama.context_length": 8192}})
 
     monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(ollama), **kw)
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**{**kw, "transport": httpx.MockTransport(ollama)}),
     )
     models = await Adapter({"kind": "ollama", "base_url": "http://ollama.example:11434/v1"}, "").list_models()
     assert models[0]["context_window"] == 8192
@@ -283,7 +295,9 @@ async def test_documented_capabilities_fill_only_unknown_slots(monkeypatch):
         return httpx.Response(200, json={"data": [{"id": "example"}]})
 
     monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(undocumented), **kw)
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**{**kw, "transport": httpx.MockTransport(undocumented)}),
     )
     models = await Adapter({"kind": "openai", "base_url": "https://provider.example/v1"}, "key").list_models()
     assert models[0]["capabilities"] == {
@@ -299,7 +313,9 @@ async def test_documented_capabilities_fill_only_unknown_slots(monkeypatch):
         return httpx.Response(200, json={"data": [{"id": "example", "supported_parameters": ["tools"]}]})
 
     monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(with_parameters), **kw)
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**{**kw, "transport": httpx.MockTransport(with_parameters)}),
     )
     models = await Adapter({"kind": "openai", "base_url": "https://provider.example/v1"}, "key").list_models()
     caps = models[0]["capabilities"]
@@ -1032,3 +1048,333 @@ def test_chatgpt_quota_endpoint_returns_the_normalized_snapshot(signed, monkeypa
     assert response.status_code == 200, response.text
     assert response.json()["windows"][0]["id"] == "5h"
     assert response.json()["windows"][0]["used_percent"] == 42.0
+
+
+def test_opencode_quota_endpoint_returns_key_provider_snapshot(signed, monkeypatch):
+    from mix_agent.providers import quota as provider_quota
+
+    async def no_models(self):
+        return []
+
+    monkeypatch.setattr(Adapter, "list_models", no_models)
+    created = signed.post(
+        "/api/v1/providers",
+        json={
+            "name": "OpenCode Go quota",
+            "preset_id": "opencode-go",
+            "base_url": "",
+            "api_key": "go-key",
+            "allow_private": True,
+        },
+    )
+    assert created.status_code == 200, created.text
+    key = created.json()["id"]
+
+    async def fake_quota(self, force=False):
+        assert force is True
+        return {
+            "plan_type": "OpenCode Go",
+            "captured_at": "2026-12-16T00:00:00+00:00",
+            "windows": [
+                {
+                    "id": "rolling",
+                    "used_percent": 12.0,
+                    "window_minutes": 300,
+                    "window_seconds": 18000,
+                    "resets_at": 1767225600,
+                }
+            ],
+            "credits": None,
+            "limit_reached": False,
+        }
+
+    monkeypatch.setattr(Adapter, "quota", fake_quota)
+    response = signed.post(f"/api/v1/providers/{key}/quota/refresh")
+    assert response.status_code == 200, response.text
+    assert response.json()["plan_type"] == "OpenCode Go"
+    assert response.json()["windows"][0]["id"] == "rolling"
+    assert response.json()["windows"][0]["used_percent"] == 12.0
+    assert provider_quota.KEY_PRESETS == {"opencode-go", "opencode-zen", "openrouter"}
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "api_code"),
+    [
+        ("quota_auth_failed", 403, "provider.quota_auth_failed"),
+        ("quota_rate_limited", 429, "provider.quota_rate_limited"),
+        ("quota_failed", 502, "provider.quota_failed"),
+        ("quota_unavailable", 422, "provider.quota_unavailable"),
+    ],
+)
+def test_key_quota_errors_map_to_stable_codes(signed, monkeypatch, code, status, api_code):
+    from mix_agent.providers import quota as provider_quota
+
+    async def no_models(self):
+        return []
+
+    monkeypatch.setattr(Adapter, "list_models", no_models)
+    created = signed.post(
+        "/api/v1/providers",
+        json={
+            "name": "OpenCode Zen quota",
+            "preset_id": "opencode-zen",
+            "base_url": "",
+            "api_key": "zen-key",
+            "allow_private": True,
+        },
+    )
+    assert created.status_code == 200, created.text
+    key = created.json()["id"]
+
+    async def fail_quota(self, force=False):
+        raise provider_quota.QuotaError(code)
+
+    monkeypatch.setattr(Adapter, "quota", fail_quota)
+    response = signed.get(f"/api/v1/providers/{key}/quota")
+    assert response.status_code == status, response.text
+    assert response.json()["code"] == api_code
+
+
+def test_unsupported_provider_quota_is_reported_as_unavailable(signed, monkeypatch):
+    async def no_models(self):
+        return []
+
+    monkeypatch.setattr(Adapter, "list_models", no_models)
+    created = signed.post(
+        "/api/v1/providers",
+        json={
+            "name": "Plain OpenAI",
+            "preset_id": "openai",
+            "base_url": "",
+            "api_key": "sk-test",
+            "allow_private": True,
+        },
+    )
+    assert created.status_code == 200, created.text
+    key = created.json()["id"]
+    response = signed.get(f"/api/v1/providers/{key}/quota")
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "provider.quota_unavailable"
+
+
+def _create_key_provider(
+    signed, monkeypatch, *, preset_id="opencode-go", name="OpenCode Go quota", api_key="go-key"
+):
+    async def no_models(self):
+        return []
+
+    monkeypatch.setattr(Adapter, "list_models", no_models)
+    created = signed.post(
+        "/api/v1/providers",
+        json={
+            "name": name,
+            "preset_id": preset_id,
+            "base_url": "",
+            "api_key": api_key,
+            "allow_private": True,
+        },
+    )
+    assert created.status_code == 200, created.text
+    return created.json()
+
+
+def test_quota_auth_failure_is_forbidden_not_401_session_expiry(signed, monkeypatch):
+    from mix_agent.providers import quota as provider_quota
+
+    created = _create_key_provider(signed, monkeypatch)
+    key = created["id"]
+
+    async def fail_quota(self, force=False):
+        raise provider_quota.QuotaError("quota_auth_failed")
+
+    monkeypatch.setattr(Adapter, "quota", fail_quota)
+    response = signed.get(f"/api/v1/providers/{key}/quota")
+    assert response.status_code == 403, response.text
+    assert response.status_code != 401
+    assert response.json()["code"] == "provider.quota_auth_failed"
+
+
+def test_quota_unsupported_preset_is_rejected_before_adapter_construction(signed, monkeypatch):
+    from mix_agent.api import routes_chatgpt
+
+    with SessionLocal() as db:
+        owner = db.scalar(select(User.id))
+        row = Provider(
+            owner_id=owner,
+            data={
+                "name": "Legacy provider",
+                "kind": "openai",
+                "preset_id": "legacy-preset",
+                "base_url": "https://example.com/v1",
+            },
+        )
+        db.add(row)
+        db.commit()
+        key = row.id
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("unsupported preset must be rejected before Adapter construction")
+
+    monkeypatch.setattr(routes_chatgpt, "Adapter", unexpected)
+    response = signed.get(f"/api/v1/providers/{key}/quota")
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "provider.quota_unavailable"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ProviderConfigurationError("missing_extra_config:account_id"),
+        ValueError("Provider preset has no transport configuration"),
+        KeyError("kind"),
+    ],
+)
+def test_quota_maps_adapter_construction_errors_to_422(signed, monkeypatch, error):
+    from mix_agent.api import routes_chatgpt
+
+    created = _create_key_provider(signed, monkeypatch)
+    key = created["id"]
+
+    def broken_adapter(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(routes_chatgpt, "Adapter", broken_adapter)
+    response = signed.get(f"/api/v1/providers/{key}/quota")
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "provider.quota_unavailable"
+
+
+def test_provider_billing_mode_is_derived_from_catalog_and_preserved(signed, monkeypatch):
+    created = _create_key_provider(
+        signed, monkeypatch, preset_id="opencode-go", name="Go billing", api_key="go-key"
+    )
+    assert created["data"]["billing_mode"] == "subscription"
+    key = created["id"]
+
+    renamed = signed.patch(f"/api/v1/providers/{key}", json={"name": "Go billing renamed"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["data"]["billing_mode"] == "subscription"
+
+    # A metered preset removes the subscription marker when the preset changes.
+    switched = signed.patch(
+        f"/api/v1/providers/{key}",
+        json={"name": "Go billing renamed", "preset_id": "openrouter", "base_url": ""},
+    )
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["data"].get("billing_mode") != "subscription"
+
+    for preset_id in ("opencode-zen", "openrouter"):
+        metered = _create_key_provider(
+            signed,
+            monkeypatch,
+            preset_id=preset_id,
+            name=f"{preset_id} billing",
+            api_key=f"{preset_id}-key",
+        )
+        assert metered["data"].get("billing_mode") != "subscription"
+
+
+def test_quota_cache_is_cleared_on_edit_and_delete(signed, monkeypatch):
+    from mix_agent.providers import quota as provider_quota
+
+    provider_quota.clear_cache()
+    created = _create_key_provider(signed, monkeypatch, api_key="old-key")
+    key = created["id"]
+    base_url = created["data"]["base_url"]
+    snapshot = {
+        "plan_type": "OpenCode Go",
+        "captured_at": "2026-12-16T00:00:00+00:00",
+        "windows": [],
+        "credits": None,
+        "limit_reached": False,
+    }
+
+    def seed(api_key, url):
+        cache_key = provider_quota._cache_key("opencode-go", key, url, api_key)
+        provider_quota._write_cache(cache_key, snapshot)
+        provider_quota._write_negative(cache_key, provider_quota.QuotaError("quota_failed"))
+        return cache_key
+
+    def provider_entries():
+        return [item for item in provider_quota._CACHE if item.provider_id == key], [
+            item for item in provider_quota._NEGATIVE_CACHE if item.provider_id == key
+        ]
+
+    seed("old-key", base_url)
+    renamed = signed.patch(f"/api/v1/providers/{key}", json={"name": "Renamed only"})
+    assert renamed.status_code == 200, renamed.text
+    assert all(provider_entries())
+
+    rotated = signed.patch(f"/api/v1/providers/{key}", json={"name": "Renamed only", "api_key": "new-key"})
+    assert rotated.status_code == 200, rotated.text
+    assert not any(provider_entries())
+
+    seed("new-key", base_url)
+    moved_base = "https://alt.example/v1"
+    moved = signed.patch(f"/api/v1/providers/{key}", json={"name": "Renamed only", "base_url": moved_base})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["data"]["base_url"] == moved_base
+    assert not any(provider_entries())
+
+    seed("new-key", moved_base)
+    deleted = signed.delete(f"/api/v1/providers/{key}")
+    assert deleted.status_code == 200, deleted.text
+    assert not any(provider_entries())
+
+
+def test_quota_endpoint_isolates_providers_by_owner(signed, monkeypatch):
+    from fastapi.testclient import TestClient
+    from mix_agent.auth.security import passwords
+    from mix_agent.main import app
+
+    created = _create_key_provider(signed, monkeypatch)
+    key = created["id"]
+    with SessionLocal() as db:
+        db.add(
+            User(
+                username="other-quota-owner",
+                password_hash=passwords.hash("other-password-12345"),
+                singleton=2,
+            )
+        )
+        db.commit()
+    other = TestClient(app)
+    login = other.post(
+        "/api/v1/auth/login",
+        json={"username": "other-quota-owner", "password": "other-password-12345"},
+    )
+    assert login.status_code == 200, login.text
+    response = other.get(f"/api/v1/providers/{key}/quota")
+    assert response.status_code == 404, response.text
+
+
+def test_quota_errors_and_cache_never_expose_the_api_key(signed, monkeypatch):
+    from mix_agent.providers import quota as provider_quota
+
+    provider_quota.clear_cache()
+    secret_key = "sk-quota-secret-value-12345"
+    created = _create_key_provider(signed, monkeypatch, api_key=secret_key)
+    key = created["id"]
+    assert secret_key not in str(created)
+
+    async def fail_quota(self, force=False):
+        raise provider_quota.QuotaError("quota_failed")
+
+    monkeypatch.setattr(Adapter, "quota", fail_quota)
+    response = signed.get(f"/api/v1/providers/{key}/quota")
+    assert response.status_code == 502, response.text
+    assert secret_key not in response.text
+
+    cache_key = provider_quota._cache_key("opencode-go", key, created["data"]["base_url"], secret_key)
+    provider_quota._write_cache(
+        cache_key,
+        {
+            "plan_type": "OpenCode Go",
+            "captured_at": "2026-12-16T00:00:00+00:00",
+            "windows": [],
+            "credits": None,
+            "limit_reached": False,
+        },
+    )
+    assert secret_key not in repr(provider_quota._CACHE)
+    assert secret_key not in repr(provider_quota._NEGATIVE_CACHE)

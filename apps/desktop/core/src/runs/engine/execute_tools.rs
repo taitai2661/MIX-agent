@@ -88,6 +88,16 @@ impl RunEngine {
         // is queued behind for the entire command.
         let registry = self.tools.read().await.clone();
 
+        // Docker callers may use the flat builtin names (`write_file`, ...).
+        // Resolve the alias *before* the gate: `registry.get` only knows
+        // native ids, so resolving against the alias would skip the native
+        // tool's `Deny` floor and remember a target-less "Always Allow" rule.
+        let (effective_name, effective_args) =
+            match mixd_tools::registry::canonicalize_call(&tool_name, &arguments) {
+                Some((native, rewritten)) => (native.to_string(), rewritten),
+                None => (tool_name.clone(), arguments.clone()),
+            };
+
         // Permission gate: a stored rule may allow, deny, or prompt.
         //
         // The fallback is per-*call*, not per tool: `files.read` and
@@ -95,10 +105,10 @@ impl RunEngine {
         // always treated as sensitive rather than optimistically allowed.
         // Multiple targets (batch edits) are supplied so pattern rules cannot
         // be bypassed by listing a denied file later in the batch.
-        let pattern_target = registry.pattern_target_for(&tool_name, &arguments);
-        let pattern_targets = registry.pattern_targets_for(&tool_name, &arguments);
-        let default_decision = match registry.get(&tool_name) {
-            Some(tool) => tool.decision_for(&arguments),
+        let pattern_target = registry.pattern_target_for(&effective_name, &effective_args);
+        let pattern_targets = registry.pattern_targets_for(&effective_name, &effective_args);
+        let default_decision = match registry.get(&effective_name) {
+            Some(tool) => tool.decision_for(&effective_args),
             None => mixd_tools::permission::PermissionDecision::Ask,
         };
         let permission_ctx = mixd_tools::execute::PermissionContext {
@@ -113,7 +123,7 @@ impl RunEngine {
         // target.
         let mut decision = self
             .executor
-            .resolve_permission(&tool_name, &permission_ctx, default_decision)
+            .resolve_permission(&effective_name, &permission_ctx, default_decision)
             .await;
         // A tool-level `Deny` is a hard floor. Stored rules and policy files are
         // user configuration: they may tighten a call, but must never re-enable
@@ -132,13 +142,25 @@ impl RunEngine {
         // written for `cargo test`, not for `rm -rf ~`. Upgrading an Allow to
         // Ask here is the enforcement point; the approval command separately
         // refuses to *create* a durable rule for a dangerous command.
-        let risk = mixd_tools::risk::assess_tool_call(&tool_name, &arguments);
+        let risk = mixd_tools::risk::assess_tool_call(&effective_name, &effective_args);
         if risk.is_dangerous() && decision == mixd_tools::permission::PermissionDecision::Allow {
             tracing::warn!(
                 tool = %tool_name,
                 reasons = ?risk.reasons.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(),
                 "dangerous command upgraded from allow to explicit approval"
             );
+            decision = mixd_tools::permission::PermissionDecision::Ask;
+        }
+
+        // "Review edits before applying": force a diff approval for every
+        // mutating file edit even when a stored rule would allow the tool.
+        if self.executor.review_edits_enabled()
+            && decision == mixd_tools::permission::PermissionDecision::Allow
+            && mixd_tools::execute::ToolExecutor::requires_edit_review(
+                &effective_name,
+                &effective_args,
+            )
+        {
             decision = mixd_tools::permission::PermissionDecision::Ask;
         }
 
@@ -163,7 +185,7 @@ impl RunEngine {
                 .request_approval_graded(
                     run_id,
                     &tool_call_id,
-                    &tool_name,
+                    &effective_name,
                     display_arguments.clone(),
                     Some(request.workspace_id),
                     pattern_target.clone(),
@@ -294,7 +316,7 @@ impl RunEngine {
         // TTL, and `question_requested` / `question_resolved` events stay in one
         // place alongside the approval flow above.
         let mut outcome = registry
-            .dispatch(ctx, &tool_name, arguments.clone())
+            .dispatch(ctx, &effective_name, effective_args.clone())
             .await
             .map(|mut result| {
                 mixd_tools::redact::redact_value(&mut result.content);

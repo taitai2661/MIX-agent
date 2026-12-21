@@ -174,14 +174,6 @@ jobs:
         with:
           lockfile: apps/desktop/pnpm-lock.yaml
 
-      # rust-cache restores the whole target/ tree, including bundles from
-      # earlier releases. Stale AppImages made the staging step see three
-      # installers instead of one; start each release from an empty bundle dir.
-      - name: Clear cached bundles
-        working-directory: apps/desktop
-        shell: bash
-        run: rm -rf "target/${{ matrix.target }}/release/bundle"
-
       # Tauri/WebKitGTK needs these to build and to package .deb / .AppImage.
       # NOTE: jobs stay on ubuntu-22.04 (not 24.04): WebKitGTK/AppIndicator
       # package names and archive availability differ; re-check before bumping.
@@ -242,6 +234,81 @@ jobs:
           fi
           echo "Apple Developer ID signing credentials are configured."
           echo "configured" > "$RUNNER_TEMP/apple-signing-configured"
+
+      # macOS Live Activities bundle a WidgetKit extension compiled with
+      # ActivityKit (macOS SDK 27.3+). GitHub's macos-latest image may default to
+      # an older Xcode, and the bundler hook fails closed when the SDK is too old,
+      # so select a compatible Xcode up front instead of failing after the build.
+      - name: Select macOS SDK 27.3+ for Live Activity extension
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          def sdk_version(developer_dir):
+              env = {**os.environ, "DEVELOPER_DIR": developer_dir}
+              proc = subprocess.run(
+                  ["xcrun", "--sdk", "macosx", "--show-sdk-version"],
+                  env=env,
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  return None
+              parts = proc.stdout.strip().split(".")
+              try:
+                  return (int(parts[0]), int(parts[1]))
+              except (ValueError, IndexError):
+                  return None
+
+          def supported(version):
+              return version is not None and (
+                  version[0] > 27 or (version[0] == 27 and version[1] >= 3)
+              )
+
+          current = subprocess.run(
+              ["xcode-select", "-p"], capture_output=True, text=True, check=True
+          ).stdout.strip()
+          candidates = []
+          current_version = sdk_version(current)
+          if current_version is not None:
+              candidates.append((current_version, current))
+          for app in sorted(glob.glob("/Applications/Xcode*.app")):
+              version = sdk_version(app + "/Contents/Developer")
+              if version is not None:
+                  candidates.append((version, app + "/Contents/Developer"))
+          if supported(current_version):
+              chosen_version, chosen_dir = current_version, current
+          else:
+              usable = [(version, path) for version, path in candidates if supported(version)]
+              if not usable:
+                  found = ", ".join(
+                      "{0}={1}.{2}".format(path, version[0], version[1])
+                      for version, path in candidates
+                  ) or "none"
+                  print(
+                      "::error::macOS SDK 27.3+ is required to bundle the Live Activity extension; "
+                      "available developer dirs: " + found,
+                      file=sys.stderr,
+                  )
+                  raise SystemExit(1)
+              chosen_version, chosen_dir = max(usable)
+          print(
+              "Selected macOS SDK {0}.{1} from {2}".format(
+                  chosen_version[0], chosen_version[1], chosen_dir
+              )
+          )
+          github_env = os.environ.get("GITHUB_ENV")
+          if github_env:
+              with Path(github_env).open("a", encoding="utf-8") as fh:
+                  fh.write("DEVELOPER_DIR={0}\n".format(chosen_dir))
+          PY
 
       # `tauri build` runs beforeBuildCommand (the Vite UI build) exactly once;
       # there is no browser runtime fetch step any more.
@@ -316,6 +383,13 @@ jobs:
           app_archs="$(lipo -archs "$app/Contents/MacOS/mix-agent-desktop")"
           echo "app archs: $app_archs"
           echo "$app_archs" | grep -qw "$want"
+
+          # macOS Live Activities rely on the WidgetKit extension bundled in
+          # Contents/PlugIns by tauri.macos.conf.json. Fail if the build silently
+          # omitted it instead of shipping an app whose Live Activity is a no-op.
+          appex="$app/Contents/PlugIns/MIXAgentLiveActivityExtension.appex"
+          test -d "$appex"
+          codesign --verify --strict --verbose=2 "$appex"
 
           if [ "$signed" = true ]; then
             # The ticket is stapled by the bundler; failing here is better than
@@ -427,9 +501,7 @@ jobs:
             appimages=()
             while IFS= read -r -d '' appimage; do
               appimages+=("$appimage")
-            # Tauri drops its downloaded linuxdeploy helper AppImages in the
-            # same directory; only the app bundle matches this name.
-            done < <(find "target/${{ matrix.target }}/release/bundle/appimage" -type f -name 'MIX-agent Desktop_*.AppImage' -print0)
+            done < <(find "target/${{ matrix.target }}/release/bundle/appimage" -type f -name '*.AppImage' -print0)
             if [ "${#appimages[@]}" -ne 1 ]; then
               echo "::error::Expected one AppImage, found ${#appimages[@]}."
               exit 1
@@ -585,11 +657,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-      # `pnpm sbom` was added in pnpm 11; every other job stays on the
-      # repository's 10.11.0 packageManager pin. action-setup refuses a
-      # version that disagrees with packageManager, so install it directly.
-      - name: Install pnpm 11 for SBOM
-        run: npm install -g pnpm@11.29.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          # `pnpm sbom` was added in pnpm 11; every other job stays on the
+          # repository's 10.11.0 packageManager pin.
+          version: "11.29.0"
       - name: Generate JS SBOMs (CycloneDX via pnpm)
         env:
           # Without this, pnpm 11 self-switches to the packageManager pin

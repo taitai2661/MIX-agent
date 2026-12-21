@@ -33,6 +33,7 @@ import {
   isFileWrite,
   optString,
   record,
+  shortToolLabel,
   buildTrajectory,
   reduceRunEvents,
   type TodoItem,
@@ -43,6 +44,7 @@ import { useRunEvents } from "@/lib/runStore";
 import { useTablistKeyboard } from "@/lib/useTablistKeyboard";
 import { Card, PanelHeader, PANEL_BODY } from "@/components/layout";
 import { useUi } from "@/lib/ui";
+import { Alert } from "@/components/ui/alert";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
@@ -55,6 +57,7 @@ import {
   payloadBlock,
 } from "@/components/shared";
 import { TerminalResultView } from "./TerminalResultView";
+import { translateToolLabel } from "./ToolGroupRow";
 import { ContextCompactionNotice } from "./ContextCompaction";
 import { TodoListItems, todoProgress } from "./TodoListItems";
 
@@ -98,9 +101,17 @@ function ToolRow({ tool }: { tool: ToolActivity }) {
   // Shared `record`/`optString` guards (see `lib/runEvents.ts`): the ad-hoc
   // `as Record<…>` cast plus per-field `typeof` checks used to live here.
   const args = record(tool.arguments);
+  const start = tool.startedAt
+    ? new Date(tool.startedAt).getTime()
+    : Number.NaN;
+  const finish = tool.finishedAt
+    ? new Date(tool.finishedAt).getTime()
+    : Number.NaN;
+  // Invalid or out-of-order stamps are as unknown as missing ones: both hide
+  // the duration instead of rendering `formatDuration`'s "0ms" fallback.
   const elapsed =
-    tool.startedAt && tool.finishedAt
-      ? new Date(tool.finishedAt).getTime() - new Date(tool.startedAt).getTime()
+    Number.isFinite(start) && Number.isFinite(finish) && finish >= start
+      ? finish - start
       : null;
 
   // `files.write` carries the whole new content. `edit` does not: its
@@ -134,30 +145,44 @@ function ToolRow({ tool }: { tool: ToolActivity }) {
   // the call, and it was being run twice per row on every render.
   const description = describeToolCall(tool);
 
+  // The row itself is the disclosure: identity, status and elapsed time stay
+  // on one line, while the description and the per-call details fold beneath
+  // it. Nested `<details>` are unaffected — a native `<summary>` keeps the
+  // keyboard/a11y behaviour of the old always-open card.
   return (
-    <div className="flex gap-2 px-3 py-2.5">
-      <Icon size={13} className="mt-0.5 shrink-0 text-faint" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className="truncate font-mono text-xs font-medium text-fg"
-            title={description}
-          >
-            {tool.name}
-          </span>
-          <Badge tone={status.tone} size="sm" className="shrink-0">
-            {status.spin ? (
-              <Spinner size={10} className="text-inherit" />
-            ) : (
-              <StatusIcon size={10} />
-            )}
-            {status.label}
-          </Badge>
-        </div>
-        <span className="break-all text-xs text-muted">{description}</span>
+    <details className="group/row">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 transition-colors hover:bg-hover-subtle">
+        <ChevronRight
+          size={12}
+          aria-hidden="true"
+          className="shrink-0 text-faint transition-transform group-open/row:rotate-90"
+        />
+        <Icon size={13} className="shrink-0 text-faint" />
+        <span
+          className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-fg"
+          title={description}
+        >
+          {translateToolLabel(shortToolLabel(tool))}
+        </span>
+        <Badge tone={status.tone} size="sm" className="shrink-0">
+          {status.spin ? (
+            <Spinner size={10} className="text-inherit" />
+          ) : (
+            <StatusIcon size={10} />
+          )}
+          {status.label}
+        </Badge>
         {elapsed != null && (
-          <span className="text-xs text-faint">{formatDuration(elapsed)}</span>
+          <span
+            className="shrink-0 font-mono text-2xs text-faint"
+            title={t("所要時間")}
+          >
+            {formatDuration(elapsed)}
+          </span>
         )}
+      </summary>
+      <div className="flex flex-col gap-1 px-3 pb-2 pl-9">
+        <span className="break-all text-xs text-muted">{description}</span>
         {writeInfo && (
           <button
             type="button"
@@ -171,9 +196,9 @@ function ToolRow({ tool }: { tool: ToolActivity }) {
               })
             }
             className={cn(
-              "mt-0.5 inline-flex w-fit max-w-full items-center gap-1 rounded-md border border-line",
+              "inline-flex w-fit max-w-full items-center gap-1 rounded-md border border-line",
               "bg-inset px-1.5 py-0.5 text-xs text-muted",
-              "transition-colors hover:border-brand hover:text-fg",
+              "transition-colors hover:border-line-strong hover:text-fg",
             )}
           >
             <FileText size={12} className="shrink-0" />
@@ -221,7 +246,7 @@ function ToolRow({ tool }: { tool: ToolActivity }) {
           </details>
         )}
       </div>
-    </div>
+    </details>
   );
 }
 
@@ -256,6 +281,23 @@ function TrajectoryView({ points }: { points: TrajectoryPoint[] }) {
     () => [...new Set(points.map((p) => p.kind))].sort(),
     [points],
   );
+  // Elapsed is the gap from the previous event in the run's own chronology —
+  // not from the previous *filtered* row, so picking a chip never changes a
+  // duration. A missing/unparseable timestamp yields no entry at all: never
+  // invent a "0ms" for a record whose timing is unknown.
+  const elapsedBySequence = useMemo(() => {
+    const elapsed = new Map<number, number>();
+    let previous: number | null = null;
+    for (const point of points) {
+      const at = new Date(point.createdAt).getTime();
+      if (!Number.isFinite(at)) continue;
+      if (previous !== null && at >= previous) {
+        elapsed.set(point.sequence, at - previous);
+      }
+      if (previous === null || at > previous) previous = at;
+    }
+    return elapsed;
+  }, [points]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return points.filter(
@@ -270,58 +312,84 @@ function TrajectoryView({ points }: { points: TrajectoryPoint[] }) {
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex gap-1.5">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            size={12}
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-faint"
-          />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("イベントを検索")}
-            className="w-full rounded-md border border-line bg-inset py-1 pr-2 pl-7 text-xs text-fg placeholder:text-faint"
-          />
-        </div>
-        <select
-          value={kind}
-          onChange={(e) => setKind(e.target.value)}
-          aria-label={t("種類で絞り込み")}
-          className="max-w-36 rounded-md border border-line bg-inset px-1.5 py-1 text-xs text-fg"
+      <div className="relative min-w-0">
+        <Search
+          size={12}
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-faint"
+        />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t("イベントを検索")}
+          className="w-full rounded-md border border-line bg-inset py-1 pr-2 pl-7 text-xs text-fg placeholder:text-faint"
+        />
+      </div>
+      {/* Chips replace the old kind `<select>`: each is a real toggle button
+          with `aria-pressed` (the app's documented filter pattern), so every
+          option stays a tab stop and its state is announced on the button. */}
+      <div
+        role="group"
+        aria-label={t("種類で絞り込み")}
+        className="flex flex-wrap gap-1"
+      >
+        <Button
+          size="xs"
+          selected={kind === "all"}
+          onClick={() => setKind("all")}
         >
-          <option value="all">{t("すべて")}</option>
-          {kinds.map((k) => (
-            <option key={k} value={k}>
-              {k}
-            </option>
-          ))}
-        </select>
+          {t("すべて")}
+        </Button>
+        {kinds.map((k) => (
+          <Button
+            key={k}
+            size="xs"
+            selected={kind === k}
+            onClick={() => setKind(k)}
+          >
+            {k}
+          </Button>
+        ))}
       </div>
       {filtered.length === 0 ? (
         <EmptyState compact title={t("イベントはありません")} />
       ) : (
         <ol className="flex max-h-96 flex-col gap-px overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-xs">
-          {filtered.map((p) => (
-            <li
-              key={p.sequence}
-              className="flex items-baseline gap-2 rounded px-1.5 py-1 text-xs"
-            >
-              <span className="shrink-0 font-mono text-2xs text-faint">
-                #{p.sequence}
-              </span>
-              <span className="shrink-0 font-mono text-2xs text-faint">
-                {new Date(p.createdAt).toLocaleTimeString()}
-              </span>
-              <span
-                className="min-w-0 flex-1 truncate"
-                title={p.detail || p.kind}
+          {filtered.map((p) => {
+            const elapsed = elapsedBySequence.get(p.sequence);
+            return (
+              <li
+                key={p.sequence}
+                className="flex items-baseline gap-2 rounded-md px-1.5 py-1 text-xs"
               >
-                <span className="font-mono font-medium text-fg">{p.label}</span>
-                {p.detail && <span className="text-muted"> — {p.detail}</span>}
-              </span>
-            </li>
-          ))}
+                <span className="shrink-0 font-mono text-2xs text-faint">
+                  #{p.sequence}
+                </span>
+                <span className="shrink-0 font-mono text-2xs text-faint">
+                  {new Date(p.createdAt).toLocaleTimeString()}
+                </span>
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  title={p.detail || p.kind}
+                >
+                  <span className="font-mono font-medium text-fg">
+                    {p.label}
+                  </span>
+                  {p.detail && (
+                    <span className="text-muted"> — {p.detail}</span>
+                  )}
+                </span>
+                {elapsed != null && (
+                  <span
+                    className="shrink-0 font-mono text-2xs text-faint"
+                    title={t("所要時間")}
+                  >
+                    {formatDuration(elapsed)}
+                  </span>
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
       <p className="m-0 text-xs text-faint">
@@ -332,8 +400,11 @@ function TrajectoryView({ points }: { points: TrajectoryPoint[] }) {
 }
 
 /** Export (JSONL/Markdown) and import (JSONL) for one run's event log. */
+/** Toned status line: a success and a failure must not read the same. */
+type Note = { text: string; tone: "success" | "danger" };
+
 function RunIoCard({ runId }: { runId: string }) {
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<Note | null>(null);
   const [busy, setBusy] = useState<"jsonl" | "md" | "import" | null>(null);
   const queryClient = useQueryClient();
 
@@ -353,9 +424,9 @@ function RunIoCard({ runId }: { runId: string }) {
       });
       if (!path) return;
       await api.saveTextFile(path, content);
-      setNote(t("エクスポートしました。"));
+      setNote({ text: t("エクスポートしました。"), tone: "success" });
     } catch (err) {
-      setNote(errorMessage(err) || t("エラー"));
+      setNote({ text: errorMessage(err) || t("エラー"), tone: "danger" });
     } finally {
       setBusy(null);
     }
@@ -372,10 +443,13 @@ function RunIoCard({ runId }: { runId: string }) {
       const path = paths?.[0];
       if (!path) return;
       const count = await api.importRunEventsFile(runId, path);
-      setNote(tf("{count} 件のイベントを取り込みました。", { count }));
+      setNote({
+        text: tf("{count} 件のイベントを取り込みました。", { count }),
+        tone: "success",
+      });
       void queryClient.invalidateQueries({ queryKey: ["run_events", runId] });
     } catch (err) {
-      setNote(errorMessage(err) || t("エラー"));
+      setNote({ text: errorMessage(err) || t("エラー"), tone: "danger" });
     } finally {
       setBusy(null);
     }
@@ -411,7 +485,11 @@ function RunIoCard({ runId }: { runId: string }) {
           <Upload size={12} /> {t("取り込み")}
         </Button>
       </div>
-      {note && <p className="m-0 text-xs text-muted">{note}</p>}
+      {note && (
+        <Alert tone={note.tone} className="m-0 mt-2 text-xs">
+          {note.text}
+        </Alert>
+      )}
     </Card>
   );
 }
@@ -448,7 +526,7 @@ export function ActivityPanel({
     staleTime: Infinity,
   });
 
-  const [revertNote, setRevertNote] = useState<string | null>(null);
+  const [revertNote, setRevertNote] = useState<Note | null>(null);
   const { confirm, dialog } = useConfirm();
   const workspaceChanges = useQuery({
     queryKey: ["run_workspace_changes", runId],
@@ -459,9 +537,12 @@ export function ActivityPanel({
   const revert = useMutation({
     mutationFn: (id: string) => api.revertRunWorkspace(id),
     onSuccess: (count) => {
-      setRevertNote(
-        tf("{count} 件のファイルを実行前の内容に戻しました。", { count }),
-      );
+      setRevertNote({
+        text: tf("{count} 件のファイルを実行前の内容に戻しました。", {
+          count,
+        }),
+        tone: "success",
+      });
       void queryClient.invalidateQueries({ queryKey: ["file_diff"] });
       void queryClient.invalidateQueries({ queryKey: ["git_status"] });
       void queryClient.invalidateQueries({
@@ -469,21 +550,32 @@ export function ActivityPanel({
       });
       void queryClient.invalidateQueries({ queryKey: ["checkpoints", runId] });
     },
-    onError: (error) => setRevertNote(errorMessage(error) || t("エラー")),
+    onError: (error) =>
+      setRevertNote({
+        text: errorMessage(error) || t("エラー"),
+        tone: "danger",
+      }),
   });
   const revertPaths = useMutation({
     mutationFn: (paths: string[]) => api.revertRunWorkspacePaths(runId!, paths),
     onSuccess: (count) => {
-      setRevertNote(
-        tf("{count} 件のファイルを実行前の内容に戻しました。", { count }),
-      );
+      setRevertNote({
+        text: tf("{count} 件のファイルを実行前の内容に戻しました。", {
+          count,
+        }),
+        tone: "success",
+      });
       void queryClient.invalidateQueries({ queryKey: ["file_diff"] });
       void queryClient.invalidateQueries({ queryKey: ["git_status"] });
       void queryClient.invalidateQueries({
         queryKey: ["run_workspace_changes", runId],
       });
     },
-    onError: (error) => setRevertNote(errorMessage(error) || t("エラー")),
+    onError: (error) =>
+      setRevertNote({
+        text: errorMessage(error) || t("エラー"),
+        tone: "danger",
+      }),
   });
   const checkpoints = useQuery({
     queryKey: ["checkpoints", runId],
@@ -798,7 +890,9 @@ export function ActivityPanel({
                     <Undo2 size={12} /> {t("実行前の状態に戻す")}
                   </Button>
                   {revertNote && (
-                    <p className="m-0 text-xs text-muted">{revertNote}</p>
+                    <Alert tone={revertNote.tone} className="m-0 text-xs">
+                      {revertNote.text}
+                    </Alert>
                   )}
                   {dialog}
                 </Card>

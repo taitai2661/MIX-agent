@@ -62,6 +62,7 @@ export function ToolsPane() {
       ) : (
         <>
           <DataTable
+            caption={tKey("ツール")}
             columns={["ID", tKey("説明"), tKey("既定権限"), tKey("権限ルール")]}
             rows={list}
             rowKey={(tool: ToolView) => tool.id}

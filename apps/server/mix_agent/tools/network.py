@@ -9,6 +9,11 @@ policy enforcer. When a local policy file is available the same
 ``mode``/``allowed_domains`` rules are also checked here (defence in depth, and
 it lets app-originated requests honour ``restricted``/``none`` even before they
 reach the proxy).
+
+The optional DNS security filter is also read from the egress policy document
+(``dns.filter``). It is deliberately separate from the allow-list: the proxy
+and the app resolve through the same filtered resolver, while the policy file
+remains the single runtime switch the settings API writes.
 """
 
 import asyncio
@@ -27,10 +32,44 @@ import httpx
 # resolved addresses before any of them may be used. Failures are never cached
 # so a transient resolver error cannot keep traffic blocked after it clears.
 DNS_CACHE_TTL_SECONDS = float(os.getenv("MIX_DNS_CACHE_TTL", "30"))
-_DNS_CACHE: dict[tuple[str, int], tuple[float, str]] = {}
+_DNS_CACHE: dict[tuple[str, int, str], tuple[float, str]] = {}
 _DNS_LOCK = threading.Lock()
 
+# Cloudflare's filtering resolvers are also reachable as DNS-over-HTTPS
+# endpoints. DoH avoids leaking plaintext queries and keeps working when a
+# deployment blocks outbound UDP/53 but allows HTTPS (the normal case for this
+# app). The endpoint names are the canonical identities for 1.1.1.2 and
+# 1.1.1.3 respectively.
+DNS_FILTER_OFF = "off"
+DNS_FILTER_ENDPOINTS = {
+    # 1.1.1.2: malware and phishing.
+    "cloudflare_malware": "https://security.cloudflare-dns.com/dns-query",
+    # 1.1.1.3: malware, phishing and adult content.
+    "cloudflare_family": "https://family.cloudflare-dns.com/dns-query",
+}
+_DOH_TIMEOUT_SECONDS = 5.0
+_DNS_CONFIG_CACHE: dict[str, tuple[tuple[int, int, int], str]] = {}
+_DNS_CONFIG_LOCK = threading.Lock()
+
 LABEL_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
+
+# Well-known and local-use NAT64 prefixes embed an IPv4 destination in an IPv6
+# address. ``ipaddress.is_global`` reports those as global, but dialing one can
+# reach a private IPv4 service on a NAT64-enabled host, so reject the prefixes
+# outright instead of trusting the address class.
+_BLOCKED_IPV6_NETWORKS = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+)
+
+
+def _is_public_ip(value) -> bool:
+    ip = ipaddress.ip_address(value)
+    if not ip.is_global:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and any(ip in network for network in _BLOCKED_IPV6_NETWORKS):
+        return False
+    return True
 
 
 def validate_domain(value) -> str:
@@ -78,8 +117,17 @@ def _local_policy():
     )
     try:
         value = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        # No policy file is the normal case for the internal-only MCP runner,
+        # where the proxy container owns policy. Absence is not an error.
         return None
+    except OSError:
+        # The file exists (or its mount does) but cannot be read. The proxy
+        # treats this as ``unreadable`` and fails closed; match it so a broken
+        # mount cannot silently disable ``mode: none`` / ``restricted``.
+        return "none", set()
+    except ValueError:
+        return "none", set()
     if not isinstance(value, dict) or value.get("unreadable"):
         return "none", set()
     mode = value.get("mode")
@@ -117,14 +165,222 @@ def _egress_proxy_url() -> str:
     return os.getenv("MIX_EGRESS_PROXY", "").strip()
 
 
+class DNSFilteredError(ValueError):
+    """The configured security resolver deliberately blocked ``host``.
+
+    ``host``/``filter`` travel with the exception so the tool runner can tell
+    the model exactly why the action failed instead of reporting a generic
+    "tool failed" with no actionable detail.
+    """
+
+    def __init__(self, host=None, filter_name=None):
+        self.host = host
+        self.filter = filter_name
+        target = f"Domain {host!r}" if host else "The requested domain"
+        source = f" ({filter_name})" if filter_name else ""
+        super().__init__(f"{target} was blocked by the configured DNS security filter{source}")
+
+
+def _dns_policy_path() -> Path:
+    """Path to the policy document that carries ``dns.filter``.
+
+    The app reads its data volume; the egress proxy points
+    ``MIX_DNS_POLICY_FILE`` at the read-only policy mount because it does not
+    need (or want) the rest of the app's data directory.
+    """
+    return Path(
+        os.getenv(
+            "MIX_DNS_POLICY_FILE",
+            str(Path(os.getenv("MIX_DATA", "/data")) / "egress" / "policy.json"),
+        )
+    )
+
+
+def dns_filter() -> str:
+    """Return the configured DNS filter, defaulting to ``off``.
+
+    The file is read as part of every resolution, but the small parsed result
+    is cached against ``(mtime, size, inode)`` so a settings change takes effect
+    on the next lookup without restarting the app or the proxy. An unreadable
+    file falls back to the system resolver: the egress policy itself already
+    fails closed, and breaking DNS entirely would make that failure harder to
+    diagnose.
+    """
+    if _egress_proxy_url():
+        # The proxy resolves and pins on its side; doing DoH here would be
+        # redundant and can fail in internal-only runners that cannot reach
+        # Cloudflare directly.
+        return DNS_FILTER_OFF
+    path = _dns_policy_path()
+    try:
+        stat = path.stat()
+    except OSError:
+        return DNS_FILTER_OFF
+    key = str(path)
+    fingerprint = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    with _DNS_CONFIG_LOCK:
+        cached = _DNS_CONFIG_CACHE.get(key)
+    if cached and cached[0] == fingerprint:
+        return cached[1]
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return DNS_FILTER_OFF
+    dns = value.get("dns") if isinstance(value, dict) else None
+    name = dns.get("filter") if isinstance(dns, dict) else DNS_FILTER_OFF
+    if name not in DNS_FILTER_ENDPOINTS:
+        name = DNS_FILTER_OFF
+    with _DNS_CONFIG_LOCK:
+        _DNS_CONFIG_CACHE[key] = (fingerprint, name)
+    return name
+
+
+def _doh_answers(payload, qtype: int) -> list[str]:
+    """Extract addresses of ``qtype`` from a Cloudflare DoH JSON response.
+
+    Cloudflare signals a filtered domain with ``0.0.0.0`` (or ``::``) rather
+    than NXDOMAIN, so an unspecified address is rejected before it can reach
+    the SSRF gate and is reported as a policy block instead of a generic DNS
+    failure.
+    """
+    if not isinstance(payload, dict) or payload.get("Status") not in (0, 3):
+        raise ValueError("DNS resolver returned an invalid response")
+    comments = payload.get("Comment")
+    if isinstance(comments, list) and any(
+        isinstance(comment, str) and ("EDE(16)" in comment or "EDE(17)" in comment) for comment in comments
+    ):
+        raise DNSFilteredError()
+    answers = payload.get("Answer")
+    if not isinstance(answers, list):
+        return []
+    resolved = []
+    for answer in answers:
+        if not isinstance(answer, dict) or answer.get("type") != qtype:
+            continue
+        data = answer.get("data")
+        if not isinstance(data, str):
+            continue
+        try:
+            address = ipaddress.ip_address(data.strip())
+        except ValueError:
+            continue
+        if address.is_unspecified:
+            raise DNSFilteredError()
+        resolved.append(str(address))
+    return list(dict.fromkeys(resolved))
+
+
+def _merge_doh_results(results) -> list[str]:
+    """Combine A/AAAA results, preferring a deliberate policy block."""
+    resolved = []
+    errors = []
+    for result in results:
+        if isinstance(result, BaseException):
+            errors.append(result)
+        else:
+            resolved.extend(result)
+    for error in errors:
+        if isinstance(error, DNSFilteredError):
+            raise error
+    if resolved:
+        return list(dict.fromkeys(resolved))
+    raise ValueError("DNS resolution failed") from (errors[0] if errors else None)
+
+
+async def _doh_query_async(client, endpoint: str, host: str, qtype: int) -> list[str]:
+    response = await client.get(
+        endpoint,
+        params={"name": host, "type": str(qtype)},
+        headers={"accept": "application/dns-json"},
+    )
+    response.raise_for_status()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise ValueError("DNS resolver returned an invalid response") from exc
+    return _doh_answers(payload, qtype)
+
+
+def _doh_query_sync(client, endpoint: str, host: str, qtype: int) -> list[str]:
+    response = client.get(
+        endpoint,
+        params={"name": host, "type": str(qtype)},
+        headers={"accept": "application/dns-json"},
+    )
+    response.raise_for_status()
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise ValueError("DNS resolver returned an invalid response") from exc
+    return _doh_answers(payload, qtype)
+
+
+async def _doh_ips_async(host: str, filter_name: str) -> list[str]:
+    endpoint = DNS_FILTER_ENDPOINTS[filter_name]
+    async with httpx.AsyncClient(
+        timeout=_DOH_TIMEOUT_SECONDS,
+        trust_env=False,
+        follow_redirects=False,
+    ) as client:
+        results = await asyncio.gather(
+            *(_doh_query_async(client, endpoint, host, qtype) for qtype in (1, 28)),
+            return_exceptions=True,
+        )
+    try:
+        return _merge_doh_results(results)
+    except DNSFilteredError as exc:
+        raise DNSFilteredError(host, filter_name) from exc
+
+
+def _doh_ips_sync(host: str, filter_name: str) -> list[str]:
+    endpoint = DNS_FILTER_ENDPOINTS[filter_name]
+    results = []
+    with httpx.Client(
+        timeout=_DOH_TIMEOUT_SECONDS,
+        trust_env=False,
+        follow_redirects=False,
+    ) as client:
+        for qtype in (1, 28):
+            try:
+                results.append(_doh_query_sync(client, endpoint, host, qtype))
+            except (httpx.HTTPError, ValueError, OSError) as exc:
+                results.append(exc)
+    try:
+        return _merge_doh_results(results)
+    except DNSFilteredError as exc:
+        raise DNSFilteredError(host, filter_name) from exc
+
+
+def _sockaddrs(ips, port) -> list[tuple]:
+    """Build getaddrinfo-shaped records so the SSRF checks stay unchanged."""
+    addresses = []
+    for value in ips:
+        address = ipaddress.ip_address(value)
+        if isinstance(address, ipaddress.IPv6Address):
+            sockaddr = (str(address), int(port), 0, 0)
+            addresses.append((socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", sockaddr))
+        else:
+            sockaddr = (str(address), int(port))
+            addresses.append((socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", sockaddr))
+    return addresses
+
+
+def _idna(host: str) -> str:
+    """Encode a Unicode host for the DNS wire/JSON API, keeping ASCII as-is."""
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
+
+
 def _global_ips(addresses) -> str:
     ips = list(dict.fromkeys(address[4][0] for address in addresses))
-    if not ips or any(not ipaddress.ip_address(ip).is_global for ip in ips):
+    if not ips or any(not _is_public_ip(ip) for ip in ips):
         raise ValueError("Private, loopback and metadata addresses are blocked")
     return ips[0]
 
 
-def _cached_address(key: tuple[str, int]) -> str | None:
+def _cached_address(key: tuple[str, int, str]) -> str | None:
     with _DNS_LOCK:
         entry = _DNS_CACHE.get(key)
     if not entry:
@@ -136,12 +392,12 @@ def _cached_address(key: tuple[str, int]) -> str | None:
         return None
     # A cached answer is re-checked too: cheap, and it keeps fail-closed
     # behaviour even if an entry was populated by an older code path.
-    if not ipaddress.ip_address(ip).is_global:
+    if not _is_public_ip(ip):
         raise ValueError("Private, loopback and metadata addresses are blocked")
     return ip
 
 
-def _remember_address(key: tuple[str, int], addresses) -> str:
+def _remember_address(key: tuple[str, int, str], addresses) -> str:
     ip = _global_ips(addresses)
     with _DNS_LOCK:
         # Bounded cache: drop fully expired entries before adding a new one.
@@ -155,21 +411,53 @@ def _remember_address(key: tuple[str, int], addresses) -> str:
 
 async def public_address(host, port):
     """Resolve once per TTL, validating every address on each refresh."""
-    key = (str(host).lower().rstrip("."), int(port))
+    normalized = str(host).lower().rstrip(".")
+    query_host = _idna(normalized)
+    filter_name = dns_filter()
+    key = (query_host, int(port), filter_name)
     cached = _cached_address(key)
     if cached:
         return cached
-    addresses = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    try:
+        ipaddress.ip_address(normalized)
+    except ValueError:
+        is_literal = False
+    else:
+        # An IP literal needs no resolver; filtering it through DoH would turn
+        # a valid public address into NXDOMAIN. The SSRF gate still runs below.
+        is_literal = True
+    if is_literal:
+        addresses = _sockaddrs([normalized], port)
+    elif filter_name == DNS_FILTER_OFF:
+        addresses = await asyncio.get_running_loop().getaddrinfo(query_host, port, type=socket.SOCK_STREAM)
+    else:
+        ips = await _doh_ips_async(query_host, filter_name)
+        addresses = _sockaddrs(ips, port)
     return _remember_address(key, addresses)
 
 
 def public_address_sync(host, port):
     """Synchronous variant for sync FastAPI routes (run in a threadpool)."""
-    key = (str(host).lower().rstrip("."), int(port))
+    normalized = str(host).lower().rstrip(".")
+    query_host = _idna(normalized)
+    filter_name = dns_filter()
+    key = (query_host, int(port), filter_name)
     cached = _cached_address(key)
     if cached:
         return cached
-    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    try:
+        ipaddress.ip_address(normalized)
+    except ValueError:
+        is_literal = False
+    else:
+        is_literal = True
+    if is_literal:
+        addresses = _sockaddrs([normalized], port)
+    elif filter_name == DNS_FILTER_OFF:
+        addresses = socket.getaddrinfo(query_host, port, type=socket.SOCK_STREAM)
+    else:
+        ips = _doh_ips_sync(query_host, filter_name)
+        addresses = _sockaddrs(ips, port)
     return _remember_address(key, addresses)
 
 

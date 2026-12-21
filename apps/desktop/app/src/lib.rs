@@ -1,5 +1,6 @@
 //! MIX-agent Desktop application library.
 
+pub mod agent_status;
 pub mod autostart;
 pub mod cli;
 pub mod commands;
@@ -9,6 +10,7 @@ pub mod embedding;
 pub mod error;
 pub mod headless;
 pub mod http;
+pub mod live_activity;
 pub mod local_runtime;
 pub mod menu;
 pub mod path_grants;
@@ -18,6 +20,8 @@ pub mod scheduler;
 pub mod serve;
 pub mod spotlight;
 pub mod tray;
+pub mod tray_icons;
+pub mod tray_panel;
 pub mod webview_browser;
 pub mod window;
 pub mod workspace_baseline;

@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.9"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.91"
 authors = ["MIX-agent contributors"]
@@ -22,7 +22,9 @@ repository = "https://github.com/taitai2661/MIX-agent"
 # `rc` lets `ProviderRequest.tools` be an `Arc<Vec<ToolSpec>>`, so the Run Engine
 # hands the very same spec to every turn instead of deep-copying it each time.
 serde = { version = "1.0", features = ["derive", "rc"] }
-serde_json = "1.0"
+# Floor pinned for RUSTSEC-2026-0649, -0650 (RawValue depth/validation) and
+# RUSTSEC-2026-0659 (bool map-key error string could contain non-UTF-8).
+serde_json = "1.0.157"
 # Maintained `serde_yaml` fork. Skills frontmatter needs real YAML: block
 # scalars, quoted colons and nested `metadata` maps all break a line parser.
 serde_yaml_ng = "0.10"

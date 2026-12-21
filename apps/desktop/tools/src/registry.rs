@@ -206,6 +206,21 @@ pub const DOCKER_TOOL_GAPS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Canonicalise a Docker builtin alias into the native tool call.
+///
+/// The Run Engine must apply this **before** resolving permissions and risk.
+/// `registry.get` only knows native ids, so a gate that sees the alias would
+/// fall back to the unknown-tool `Ask` default, skip the native tool's `Deny`
+/// floor, and persist a target-less "Always Allow" rule keyed to the alias
+/// (which later matches every alias call). Returning `None` means the name is
+/// already native or unknown and must be handled as-is.
+pub fn canonicalize_call(
+    name: &str,
+    args: &serde_json::Value,
+) -> Option<(&'static str, serde_json::Value)> {
+    docker_alias(name, args.clone())
+}
+
 /// Rewrite a Docker call into its Desktop equivalent.
 ///
 /// Only the names in [`DOCKER_TOOL_ALIASES`] are accepted. Unrecognised Docker
@@ -367,6 +382,9 @@ pub struct ToolRegistry {
     /// Held typed so the app can flip the terminal sandbox after a settings
     /// change without rebuilding the registry.
     terminal_tool: Option<Arc<TerminalTool>>,
+    /// Held typed so the Problems panel can query live language-server
+    /// diagnostics without going through the agent's tool loop.
+    lsp_tool: Option<Arc<LspTool>>,
     /// The advertised spec list, built on first use.
     ///
     /// Materialising it asks every tool to write out its JSON schema, and the
@@ -399,7 +417,8 @@ impl ToolRegistry {
         let terminal = Arc::new(TerminalTool::default());
         tools.insert("terminal".to_string(), terminal.clone());
         tools.insert("symbols".to_string(), Arc::new(SymbolsTool));
-        tools.insert("lsp".to_string(), Arc::new(LspTool::default()));
+        let lsp = Arc::new(LspTool::default());
+        tools.insert("lsp".to_string(), lsp.clone());
         tools.insert("git".to_string(), Arc::new(GitTool));
         tools.insert("workspace_check".to_string(), Arc::new(WorkspaceCheckTool));
         tools.insert("image_vision".to_string(), Arc::new(ImageVisionTool));
@@ -427,6 +446,7 @@ impl ToolRegistry {
             skill_activation: None,
             agent_tool: None,
             terminal_tool: Some(terminal),
+            lsp_tool: Some(lsp),
             specs_cache: OnceLock::new(),
         }
     }
@@ -506,6 +526,35 @@ impl ToolRegistry {
             Some(tool) => tool.send_user_input(root, input, wait_ms).await,
             None => anyhow::bail!("terminal tool is not available"),
         }
+    }
+
+    /// Live language-server diagnostics for the Problems panel.
+    ///
+    /// When `paths` is empty the caller supplies the candidate files; this
+    /// method filters them to supported languages and returns the flattened
+    /// normalized diagnostics.
+    pub async fn workspace_diagnostics(
+        &self,
+        root: &std::path::Path,
+        paths: &[std::path::PathBuf],
+        wait_ms: u64,
+    ) -> Vec<serde_json::Value> {
+        match &self.lsp_tool {
+            Some(tool) => tool.diagnostics_for_paths(root, paths, wait_ms).await,
+            None => Vec::new(),
+        }
+    }
+
+    /// True when the file extension has a configured language server.
+    pub fn lsp_supports_path(path: &std::path::Path) -> bool {
+        LspTool::supports_path(path)
+    }
+
+    /// True when at least one language server binary is installed.
+    pub fn lsp_available(&self) -> bool {
+        self.lsp_tool
+            .as_ref()
+            .is_some_and(|_| LspTool::has_any_server())
     }
 
     /// Recent agent + user commands, for the terminal pane's first paint.
@@ -1397,6 +1446,24 @@ mod tests {
                 "alias {from} targets unregistered tool {to}"
             );
         }
+    }
+
+    #[test]
+    fn canonicalize_call_resolves_aliases_before_the_permission_gate() {
+        // The Run Engine resolves permissions against the canonical name, so
+        // this must map the alias and rewrite its arguments.
+        let (name, args) = canonicalize_call(
+            "write_file",
+            &serde_json::json!({ "path": "a.txt", "content": "hello" }),
+        )
+        .expect("write alias");
+        assert_eq!(name, "files");
+        assert_eq!(args["action"], serde_json::json!("write"));
+        assert_eq!(args["path"], serde_json::json!("a.txt"));
+
+        // Native and unknown names are left to the caller.
+        assert!(canonicalize_call("files", &serde_json::json!({})).is_none());
+        assert!(canonicalize_call("not_a_tool", &serde_json::json!({})).is_none());
     }
 
     #[test]

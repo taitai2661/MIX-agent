@@ -10,6 +10,7 @@ import type { RiskAssessment } from "@/lib/runEvents";
  */
 const REASON_LABELS: Record<string, string> = {
   recursive_delete: "再帰的な削除",
+  wrapped_command: "ラッパー経由のコマンド実行",
   disk_write: "ディスク・デバイスへの書き込み",
   outside_write: "ワークスペース外への書き込み",
   permissions_world_writable: "権限の一括変更",

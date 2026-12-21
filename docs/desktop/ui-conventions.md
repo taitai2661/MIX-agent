@@ -2,7 +2,8 @@
 
 This document is the single source of truth for the visual *choices* shared by
 both editions of MIX agent. When a pane needs one of these roles, it must use
-the listed primitive or class — never retype the markup.
+the listed primitive or class — never retype the markup. Japanese terminology
+and UI copy rules live in [`ui-glossary.md`](ui-glossary.md).
 
 | Edition | Token file | Primitives | Guard |
 | --- | --- | --- | --- |
@@ -37,9 +38,11 @@ change together.
 - **Shell rhythm.** Both shells open with a 256px sidebar. Desktop is a fixed
   three-pane workbench with a 40px titlebar; the web edition keeps the same
   token rhythm inside a responsive, scrollable page.
-- **Signature.** `StatusDot` (live / warning / danger / idle) and `Kbd` are the
-  two recurring details. The live dot means a run or a self-hosted instance is
-  active; a keycap means a keyboard shortcut. Neither is decorative.
+- **Signature.** `StatusDot` (live / warning / danger / idle), the amber approval
+  dot in the thread list, and `Kbd` are the recurring details. The live dot
+  means a run is active, the approval dot means a thread needs a decision and
+  matches the header approval chip; a keycap means a keyboard shortcut. None is
+  decorative.
 - **Copy.** Japanese keys are canonical; shared English text lives in
   `packages/i18n/en.shared.json` and is generated into each edition by
   `scripts/sync-i18n.py`. Edition-specific labels stay in
@@ -70,15 +73,15 @@ Every lucide icon size in the app is one of these, chosen by the icon's role:
 
 | Role | Classes / primitive |
 | --- | --- |
-| Page title | `text-base font-semibold tracking-tight text-fg` (the `Page` header) |
-| Pane section heading | `SectionHeading` (`text-sm font-semibold text-fg`) |
-| `Card` title | `Card`'s `title` slot |
-| Uppercase group label | `SectionLabel` (`text-2xs uppercase tracking-[0.08em] text-faint`) |
+| Page title | `text-lg font-medium tracking-tight text-fg` (the `Page` header) |
+| Pane section heading | `SectionHeading` (`text-sm font-medium text-fg`) |
+| `Card` title | `Card`'s `title` slot (`text-sm font-medium text-fg`) |
+| Group label | `SectionLabel` (`text-2xs font-medium text-faint`, sentence case) |
 | Row / list title | `text-sm font-medium text-fg` |
 | Description, hint, explainer | `text-xs text-muted` |
 | Meta, timestamp, count | `text-xs text-faint` (dense rows: `text-2xs text-faint`) |
 
-Never open-code `tracking-[…]` for an uppercase label: use `SectionLabel`.
+Never restyle a group label with uppercase or tracking: use `SectionLabel`.
 `Field`'s hint and `ToggleRow`'s hint are both `text-xs text-muted`.
 
 ### Micro typography
@@ -110,9 +113,12 @@ Hero display sizes come from `text-display-sm` / `text-display`; do not write
   Translucent `border-line/…` is banned; `border-line-strong` is the only emphasis.
 * Panel headers are `PanelHeader` (h-titlebar, `px-3`, close `X` 14). No padding or
   `titleClass` overrides.
-* Panel destinations are a single tablist in `PanelTabStrip` below the titlebar;
-  the right panel header carries only full/width/dock/close. Never render a
-  second tab strip inside the panel.
+* Open documents (browser pages, terminal, review) share one tablist in
+  `UnifiedTabStrip` docked at the top of the right panel, so the strip ends at
+  the panel's left edge instead of spanning the chat column. The right panel
+  header below it carries the docked observation surfaces plus
+  full/width/dock/close. Never render a second tab strip inside the panel body
+  or the browser pane.
 * A right panel's scroll body is the exported `PANEL_BODY` constant
   (`p-3 gap-3` + `stable-scroll` so content does not shift when a scrollbar appears).
 * Popover/dialog overlay is `bg-scrim` (a token), not a literal `bg-black/…`.
@@ -139,6 +145,8 @@ Every list or pane reads top to bottom: **pending → error → empty → conten
   button silently broken).
 * Refresh: `Button variant="ghost" size="sm"` + `RefreshCw` 12 (`Spinner` 12 while pending).
 * Create / import (the pane's primary action): `Button variant="primary"` (default md size).
+  Primary is ink on the neutral ramp; blue is reserved for focus, selection and
+  the chat send button, which opts into `bg-brand` explicitly.
 * Export: `Button size="sm"` + `Download` 12.
 * Icon-only buttons are always `size="icon-sm"` with a 13px glyph — not `size="sm"`.
   Micro affordances inside a dense row (tab close, address-bar action) use

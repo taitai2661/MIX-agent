@@ -5,6 +5,12 @@ impl RunEngine {
         self.events.subscribe()
     }
 
+    /// Subscribe to milestone events only (no per-token `text` / `reasoning`).
+    /// Meant for always-on observers such as the tray and notifications.
+    pub fn subscribe_milestones(&self) -> broadcast::Receiver<RunEvent> {
+        self.milestones.subscribe()
+    }
+
     /// Publish an event to live subscribers and to the replay log.
     ///
     /// Milestone events (`status`, `tool_*`, `todo_list`, `error`, `budget_*`,
@@ -36,6 +42,11 @@ impl RunEngine {
         if STREAM_KINDS.contains(&kind) {
             self.buffer_event(evt).await;
             return;
+        }
+        if self.milestones.receiver_count() > 0 {
+            if let Err(err) = self.milestones.send(evt.clone()) {
+                tracing::debug!(%run_id, kind, sequence, %err, "milestone broadcast had no live receiver");
+            }
         }
         // A Run's terminal state is itself a milestone, so draining the token
         // buffer here is what guarantees the streamed text is durable the

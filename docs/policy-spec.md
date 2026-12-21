@@ -289,19 +289,3 @@ pub async fn prune_from_policy(pool: &DbPool, policy: &PolicyFile) -> anyhow::Re
 - `storage` 単体: `policy::parse_policy_toml` の正常系・異常系（未知 decision、壊れた glob、
   version 不一致）、`verify_org_signature` が自己署名風の Org 主張を拒否すること。
 - `tools/tests/permissions.rs` 既存ケースはそのまま通る（監査追加は best-effort のため）。
-
----
-
-## 7. 今後の課題
-
-- [x] `verify_on_startup` のアプリ起動シーケンスへの組み込みと検証失敗の UI 通知。
-      Desktop の GUI / `serve` 起動時に検証し、失敗は `error!` ログと
-      `DiagnosticsReport.warnings` に昇格（Diagnostics 画面に表示）。Org 主張は
-      `verify_org_signature` が依然 fail-closed で拒否する（§2.5）。
-- [ ] archive の長期保管・エクスポート方針。`retention_days > 0` の prune 関数自体は実装済み
-      （checkpoint 行でチェーン先頭を維持）。
-- [ ] DB の at-rest 暗号化（SQLCipher）。現状は平文 + `Storage::open` の起動時警告 + 0600。
-- [ ] entry 署名（秘密鍵による否認防止）。現行はハッシュチェーンのみ。
-- [ ] Org 配布の真正性検証（Ed25519 + 信頼できる out-of-band 公開鍵）。現状
-      `verify_org_signature` は fail-closed の足場（§2.5）。
-- [ ] `.mix/policy.toml` の workspace スコープ解決（`workspace = "<uuid>"` 指定時の照合テスト）。

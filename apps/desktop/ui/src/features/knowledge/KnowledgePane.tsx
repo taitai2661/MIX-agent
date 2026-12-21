@@ -161,6 +161,7 @@ export function KnowledgePane() {
         />
       ) : (
         <DataTable
+          caption={t("ナレッジ")}
           columns={[t("ファイル名"), t("チャンク"), t("登録日時"), ""]}
           rows={docs.data ?? []}
           rowKey={(d: KnowledgeDocView) => d.doc_id}

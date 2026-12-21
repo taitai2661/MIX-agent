@@ -202,6 +202,12 @@ export const SETTINGS_ANCHORS: readonly SettingsAnchor[] = [
     label: "macOS Spotlight",
     keywords: ["spotlight", "index"],
   },
+  {
+    id: "live-activity-macos",
+    tab: "live-activity",
+    label: "Live Activities",
+    keywords: ["live activity", "menu bar", "dynamic island", "メニューバー"],
+  },
 
   // 詳細・診断
   {

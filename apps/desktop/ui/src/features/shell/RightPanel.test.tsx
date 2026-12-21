@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setLanguage } from "@/lib/i18n";
@@ -12,6 +13,7 @@ import { createTimeline } from "@/lib/runEvents";
 import { useRunEvents } from "@/lib/runStore";
 import { useUi } from "@/lib/ui";
 import type { RunView } from "@/lib/types";
+import { BrowserProvider } from "@/features/browser/BrowserProvider";
 import { RightPanel } from "./RightPanel";
 
 vi.mock("@/lib/api", () => ({
@@ -88,7 +90,9 @@ function renderPanel(
   });
   return render(
     <QueryClientProvider client={client}>
-      <RightPanel rightMax={props.rightMax} rowWidth={props.rowWidth} />
+      <BrowserProvider>
+        <RightPanel rightMax={props.rightMax} rowWidth={props.rowWidth} />
+      </BrowserProvider>
     </QueryClientProvider>,
   );
 }
@@ -100,8 +104,10 @@ function renderPanelWithOpener() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <button type="button">composer</button>
-      <RightPanel />
+      <BrowserProvider>
+        <button type="button">composer</button>
+        <RightPanel />
+      </BrowserProvider>
     </QueryClientProvider>,
   );
 }
@@ -113,8 +119,10 @@ function renderPanelWithMainArea() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <div id="main-content" tabIndex={-1} />
-      <RightPanel />
+      <BrowserProvider>
+        <div id="main-content" tabIndex={-1} />
+        <RightPanel />
+      </BrowserProvider>
     </QueryClientProvider>,
   );
 }
@@ -149,7 +157,7 @@ afterEach(() => {
 });
 
 describe("RightPanel on the chat surface", () => {
-  it("renders the panel body without a second tab strip", async () => {
+  it("renders the unified tab strip inside the panel without a second tablist", async () => {
     useUi.setState({
       surface: "chat",
       rightPanel: "usage",
@@ -172,13 +180,55 @@ describe("RightPanel on the chat surface", () => {
       byConversation: { "conv-1": { runId: "run-1", timeline } },
     });
 
-    renderPanel();
+    const { container } = renderPanel();
+    const aside = container.querySelector<HTMLElement>(
+      '[data-side-panel="right"]',
+    );
 
-    // Destinations live in the global PanelTabStrip; the panel itself must not
-    // render a second tablist (two would split focus and ARIA state).
-    expect(screen.queryByRole("tablist")).toBeNull();
+    // The one tablist lives inside the right panel; a second one inside the
+    // body would split focus and ARIA state.
+    const tablists = screen.getAllByRole("tablist");
+    expect(tablists).toHaveLength(1);
+    expect(aside).toContainElement(tablists[0]);
     expect(screen.queryByRole("tab")).toBeNull();
     expect((await screen.findAllByText("gpt-4o")).length).toBeGreaterThan(0);
+  });
+
+  it("scopes the tab strip to the right panel and hides it with the panel", () => {
+    vi.useFakeTimers();
+    try {
+      useUi.setState({
+        surface: "desktop-agent",
+        rightPanel: "review",
+        workspaceId: null,
+        activeTabId: "tab-review",
+        unifiedTabs: [
+          { id: "tab-review", kind: "review" },
+          { id: "tab-terminal", kind: "terminal", label: "ターミナル1" },
+        ],
+      });
+      const { container } = renderPanel();
+      const aside = container.querySelector<HTMLElement>(
+        '[data-side-panel="right"]',
+      );
+      expect(aside).not.toBeNull();
+      if (!aside) return;
+
+      const strip = within(aside).getByRole("tablist");
+      expect(
+        within(strip).getByRole("tab", { name: "レビュー" }),
+      ).toBeInTheDocument();
+      expect(
+        within(strip).getByRole("tab", { name: "ターミナル1" }),
+      ).toBeInTheDocument();
+
+      act(() => useUi.getState().closeRightPanel());
+      act(() => vi.advanceTimersByTime(220));
+      expect(container.querySelector('[data-side-panel="right"]')).toBeNull();
+      expect(screen.queryByRole("tablist")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("morphs the panel into full view from the shared header", () => {
@@ -329,7 +379,7 @@ describe("RightPanel on the chat surface", () => {
       expect(aside()).toHaveStyle({ width: "0px" });
 
       act(() => {
-        vi.advanceTimersByTime(200);
+        vi.advanceTimersByTime(220);
       });
       expect(aside()).toBeNull();
     } finally {
@@ -364,7 +414,7 @@ describe("RightPanel on the chat surface", () => {
       expect(aside()).toHaveAttribute("aria-hidden", "true");
       expect(document.activeElement).toBe(opener);
 
-      act(() => vi.advanceTimersByTime(200));
+      act(() => vi.advanceTimersByTime(220));
       expect(aside()).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -389,7 +439,7 @@ describe("RightPanel on the chat surface", () => {
       act(() => useUi.getState().closeRightPanel());
 
       expect(document.activeElement).toBe(main);
-      act(() => vi.advanceTimersByTime(200));
+      act(() => vi.advanceTimersByTime(220));
       expect(container.querySelector('[data-side-panel="right"]')).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -417,7 +467,7 @@ describe("RightPanel on the chat surface", () => {
       expect(aside()).toHaveAttribute("inert");
       expect(aside()).toHaveAttribute("aria-hidden", "true");
 
-      act(() => vi.advanceTimersByTime(200));
+      act(() => vi.advanceTimersByTime(220));
       expect(aside()).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -443,7 +493,7 @@ describe("RightPanel on the chat surface", () => {
       expect(aside()).toHaveClass("opacity-0");
       expect(aside()).toHaveAttribute("inert");
 
-      act(() => vi.advanceTimersByTime(200));
+      act(() => vi.advanceTimersByTime(220));
       expect(aside()).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -470,7 +520,7 @@ describe("RightPanel on the chat surface", () => {
       expect(aside()).not.toHaveAttribute("inert");
       expect(aside()).not.toHaveAttribute("aria-hidden");
 
-      act(() => vi.advanceTimersByTime(200));
+      act(() => vi.advanceTimersByTime(220));
       expect(aside()).not.toBeNull();
     } finally {
       vi.useRealTimers();

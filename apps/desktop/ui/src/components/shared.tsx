@@ -131,7 +131,7 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-line-strong bg-surface/50 px-6 py-10 text-center",
+        "flex flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-line-strong bg-surface-veil px-6 py-10 text-center",
         className,
       )}
     >
@@ -167,7 +167,12 @@ export function ErrorBadge({ error }: { error: unknown }) {
   const message = errorMessage(error);
   if (!message) return null;
   return (
-    <Badge tone="danger" title={message} role="alert" className="cursor-help">
+    <Badge
+      tone="danger"
+      title={message}
+      role="alert"
+      className="max-w-full cursor-help whitespace-normal break-words"
+    >
       {message}
     </Badge>
   );

@@ -21,8 +21,10 @@ import {
   Search,
   Settings2,
   Sparkles,
+  SquareTerminal,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { isImeConfirm } from "@/lib/ime";
 import { t } from "@/lib/i18n";
 import { chord, isMacPlatform } from "@/lib/platform";
 import {
@@ -49,7 +51,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ListRow, Kbd } from "@/components/layout";
+import { ListRow, Kbd, SectionLabel } from "@/components/layout";
 import { ListboxSkeleton } from "@/components/common";
 import { EmptyState } from "@/components/shared";
 
@@ -131,6 +133,7 @@ export function CommandPalette() {
   const setShortcutsOpen = useUi((s) => s.setShortcutsOpen);
   const setRightPanel = useUi((s) => s.setRightPanel);
   const openBrowserPanel = useUi((s) => s.openBrowserPanel);
+  const addUnifiedTab = useUi((s) => s.addUnifiedTab);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const toggleFileTree = useUi((s) => s.toggleFileTree);
   const locale = useUi((s) => s.locale);
@@ -308,6 +311,18 @@ export function CommandPalette() {
         },
       },
       {
+        id: "action:new-terminal",
+        label: t("新しいターミナル"),
+        keys: chord("Mod", "Shift", "`"),
+        icon: <SquareTerminal size={15} />,
+        kind: "action",
+        run: () => {
+          setSurface("desktop-agent");
+          setView("chat");
+          addUnifiedTab("terminal");
+        },
+      },
+      {
         id: "action:new-window",
         label: t("新しいウィンドウ"),
         keys: chord("Mod", "Shift", "N"),
@@ -357,6 +372,7 @@ export function CommandPalette() {
     setShortcutsOpen,
     setRightPanel,
     openBrowserPanel,
+    addUnifiedTab,
     toggleSidebar,
     toggleFileTree,
     locale,
@@ -438,6 +454,9 @@ export function CommandPalette() {
       e.preventDefault();
       setSelected((s) => Math.max(s - 1, 0));
     } else if (e.key === "Enter") {
+      // Japanese input: Enter confirms the conversion, it must not run the
+      // highlighted command as well.
+      if (isImeConfirm(e)) return;
       e.preventDefault();
       const item = filtered[selected] ?? filtered[0];
       if (item) activate(item);
@@ -513,16 +532,19 @@ export function CommandPalette() {
                 return (
                   <Fragment key={item.id}>
                     {showGroup && (
-                      <div
-                        role="presentation"
-                        className="px-2 pt-2 pb-0.5 text-2xs font-semibold tracking-[0.08em] text-faint uppercase"
-                      >
-                        {t(KIND_LABEL[item.kind])}
+                      <div role="presentation">
+                        <SectionLabel className="px-2 pt-2 pb-0.5">
+                          {t(KIND_LABEL[item.kind])}
+                        </SectionLabel>
                       </div>
                     )}
                     <ListRow
                       role="option"
                       id={`palette-option-${i}`}
+                      // The combobox drives selection through
+                      // `aria-activedescendant`; options must not also be
+                      // tab stops (20 rows = 20 stops before the close button).
+                      tabIndex={-1}
                       aria-selected={i === selected}
                       selected={i === selected}
                       onMouseEnter={() => setSelected(i)}

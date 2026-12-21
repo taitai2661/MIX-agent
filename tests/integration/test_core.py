@@ -694,6 +694,26 @@ def test_browser_setup_bundle_and_deferred_install_status(signed, monkeypatch):
         assert browser and all(row["permission"] == "allow" for row in browser)
 
 
+def test_settings_persist_dns_filter_to_the_policy(signed, tmp_path, monkeypatch):
+    import json
+
+    from mix_agent import config
+
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    policy = tmp_path / "egress" / "policy.json"
+    monkeypatch.setenv("MIX_DNS_POLICY_FILE", str(policy))
+    assert signed.get("/api/v1/settings").json()["data"]["dns_filter"] == "off"
+    response = signed.put("/api/v1/settings", json={"dns_filter": "cloudflare_family"})
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["dns_filter"] == "cloudflare_family"
+    assert signed.get("/api/v1/settings").json()["data"]["dns_filter"] == "cloudflare_family"
+    assert json.loads(policy.read_text()) == {
+        "mode": "public_web",
+        "allowed_domains": [],
+        "dns": {"filter": "cloudflare_family"},
+    }
+
+
 def test_skill_revision_restore(signed):
     row = signed.post(
         "/api/v1/skills",

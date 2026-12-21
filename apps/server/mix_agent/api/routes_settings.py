@@ -62,6 +62,7 @@ DEFAULT_SETTINGS = {
     "web_search_backend": "ddgs",
     "web_search_count": 5,
     "searxng_url": "",
+    "dns_filter": "off",
     "tool_settings": {},
     "memory_auto_formation": True,
     "memory_seed_limit": 24,
@@ -246,7 +247,7 @@ def set_settings(body: SettingsInput, ctx=Depends(context)):
     # Write the proxy policy only after the settings row is durable. The old
     # order left the proxy on the new allow-list while the UI still showed (and
     # a rollback restored) the previous one.
-    egress_policy.write_policy_or_503(domains, data.get("network_mode"))
+    egress_policy.write_policy_or_503(domains, data.get("network_mode"), data.get("dns_filter"))
     return public(row)
 
 

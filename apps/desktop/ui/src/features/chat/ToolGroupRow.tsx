@@ -1,6 +1,13 @@
-import { memo, useState } from "react";
-import { ChevronDown } from "lucide-react";
-import { t } from "@/lib/i18n";
+import { memo, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Check, ChevronDown, GitMerge, Undo2 } from "lucide-react";
+import { api } from "@/lib/api";
+import { errorMessage } from "@/lib/errors";
+import { useActiveRoot } from "@/lib/queries";
+import { useToasts } from "@/lib/toast";
+import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/dialog";
+import { t, tf } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import {
   groupTools,
@@ -20,23 +27,22 @@ export function groupStatus(
   return "done";
 }
 
-/** `shortToolLabel()` の日本語ラベルから正規 i18n キーへの対応表。
- *  `en.ts`/`ja.ts` に対応キーが無い場合は `t(label)` フォールバックで
- *  日本語表示になる (キーの追加は不要)。 */
+/** `shortToolLabel()` のラベルから、辞書に実際に登録されている日本語キーへ
+ *  の対応表。`toolLabel.*` は辞書に存在せず英語で生キーが出ていたため、
+ *  既存キーへ写像する (Grep は辞書に無いのでフォールバックのまま)。 */
 export const TOOL_LABEL_I18N: Record<string, string> = {
-  Shell: "toolLabel.terminal",
-  "編集": "toolLabel.edit",
-  "書き込み": "toolLabel.write",
-  "読み込み": "toolLabel.read",
-  Grep: "toolLabel.grep",
-  "検索": "toolLabel.search",
-  "ブラウザ": "toolLabel.browser",
-  "計画": "toolLabel.todo",
+  Shell: "ターミナル",
+  "編集": "編集",
+  "書き込み": "書き込み",
+  "読み込み": "読み込み",
+  Grep: "Grep",
+  "検索": "検索",
+  "ブラウザ": "ブラウザ",
+  "計画": "計画",
 };
 
 export function translateToolLabel(label: string): string {
-  const key = TOOL_LABEL_I18N[label];
-  return key ? t(key) : t(label);
+  return t(TOOL_LABEL_I18N[label] ?? label);
 }
 
 const statusText = {
@@ -80,7 +86,11 @@ function ToolGroupRow({
   const errors = group.tools.flatMap((tool) =>
     tool.error ? [{ id: tool.id, error: tool.error }] : [],
   );
-  const expandable = previewLines.length > 0 || errors.length > 0;
+  const hasWorktreeMerges = group.tools.some(
+    (tool) => extractWorktreePatches(tool).length > 0,
+  );
+  const expandable =
+    previewLines.length > 0 || errors.length > 0 || hasWorktreeMerges;
   const open = effectiveUserOpen ?? (status !== "done" || errors.length > 0);
 
   const summary = (
@@ -136,6 +146,7 @@ function ToolGroupRow({
             {errors.map((item) => (
               <ErrorBadge key={item.id} error={item.error} />
             ))}
+            <WorktreeMerges tools={group.tools} />
           </div>
         </details>
       ) : (
@@ -177,3 +188,225 @@ export const ToolGroups = memo(function ToolGroups({
     </ol>
   );
 });
+
+interface WorktreePatch {
+  key: string;
+  agent: string;
+  files: string[];
+  diff: string;
+  mergeable: boolean | null;
+}
+
+function extractWorktreePatches(tool: ToolActivity): WorktreePatch[] {
+  if (tool.name !== "agent" || tool.status !== "done") return [];
+  const result = tool.result;
+  if (!result || typeof result !== "object") return [];
+  const results = (result as { results?: unknown }).results;
+  if (!Array.isArray(results)) return [];
+  const patches: WorktreePatch[] = [];
+  results.forEach((item, index) => {
+    if (!item || typeof item !== "object") return;
+    const record = item as Record<string, unknown>;
+    const diff = typeof record.diff === "string" ? record.diff : "";
+    if (!diff.trim()) return;
+    const files = Array.isArray(record.changed_files)
+      ? record.changed_files.filter((f): f is string => typeof f === "string")
+      : [];
+    patches.push({
+      key: `${tool.id}:${index}`,
+      agent: typeof record.agent === "string" ? record.agent : tool.name,
+      files,
+      diff,
+      mergeable:
+        typeof record.mergeable === "boolean" ? record.mergeable : null,
+    });
+  });
+  return patches;
+}
+
+/** Isolated sub-agent worktree diffs with an explicit Apply action. The agent
+ *  tool never merges by itself, so this is where the parent user does. */
+const WorktreeMerges = memo(function WorktreeMerges({
+  tools,
+}: {
+  tools: ToolActivity[];
+}) {
+  const root = useActiveRoot();
+  const queryClient = useQueryClient();
+  const pushToast = useToasts((s) => s.push);
+  const { confirm, dialog } = useConfirm();
+  const storageKey = root ? `mix-agent-worktree-applied:${root}` : "";
+  const [applied, setApplied] = useState<Set<string>>(() =>
+    readApplied(storageKey),
+  );
+  const [busy, setBusy] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const [failed, setFailed] = useState<Record<string, string>>({});
+  const patches = tools.flatMap(extractWorktreePatches);
+
+  useEffect(() => {
+    setApplied(readApplied(storageKey));
+  }, [storageKey]);
+
+  if (!root || patches.length === 0) return null;
+
+  const clearFailed = (key: string) => {
+    setFailed((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const apply = async (patch: WorktreePatch) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(patch.key);
+    try {
+      const ok = await confirm({
+        title: t("変更を取り込みますか？"),
+        description: tf(
+          "サブエージェントの変更をワークスペースに適用します: {files}",
+          { files: patch.files.join(", ") || patch.agent },
+        ),
+        confirmLabel: t("取り込む"),
+      });
+      if (!ok) return;
+      clearFailed(patch.key);
+      await api.gitApplyPatch(root, patch.diff, { reverse: false });
+      setApplied((prev) => {
+        const next = new Set(prev).add(patch.key);
+        writeApplied(storageKey, next);
+        return next;
+      });
+      pushToast({ message: t("サブエージェントの変更を取り込みました") });
+      void queryClient.invalidateQueries({ queryKey: ["git_status"] });
+      void queryClient.invalidateQueries({ queryKey: ["git_diff"] });
+    } catch (err) {
+      setFailed((prev) => ({ ...prev, [patch.key]: errorMessage(err) }));
+    } finally {
+      busyRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const unapply = async (patch: WorktreePatch) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(patch.key);
+    try {
+      clearFailed(patch.key);
+      await api.gitApplyPatch(root, patch.diff, { reverse: true });
+      setApplied((prev) => {
+        const next = new Set(prev);
+        next.delete(patch.key);
+        writeApplied(storageKey, next);
+        return next;
+      });
+      pushToast({ message: t("取り込みを取り消しました") });
+      void queryClient.invalidateQueries({ queryKey: ["git_status"] });
+      void queryClient.invalidateQueries({ queryKey: ["git_diff"] });
+    } catch (err) {
+      setFailed((prev) => ({ ...prev, [patch.key]: errorMessage(err) }));
+    } finally {
+      busyRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="mt-1 flex flex-col gap-1.5 rounded-md border border-line bg-inset/60 p-2">
+      {dialog}
+      <p className="m-0 flex items-center gap-1.5 text-2xs font-medium text-muted">
+        <GitMerge size={11} aria-hidden="true" />
+        {t("サブエージェントの変更（worktree）")}
+      </p>
+      {patches.map((patch) => {
+        const done = applied.has(patch.key);
+        const error = failed[patch.key];
+        return (
+          <div key={patch.key} className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="min-w-0 flex-1 truncate font-mono text-2xs text-fg">
+                {patch.agent}
+                {patch.files.length > 0 && (
+                  <span className="text-faint">
+                    {" · "}
+                    {patch.files.join(", ")}
+                  </span>
+                )}
+              </span>
+              {patch.mergeable === false && !done && (
+                <span className="text-2xs text-warning">
+                  {t("競合の可能性")}
+                </span>
+              )}
+              {done ? (
+                <>
+                  <span className="inline-flex items-center gap-1 text-2xs text-success">
+                    <Check size={11} aria-hidden="true" />
+                    {t("取り込み済み")}
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy !== null}
+                    onClick={() => void unapply(patch)}
+                    title={t("取り込みを取り消す")}
+                    aria-label={t("取り込みを取り消す")}
+                  >
+                    <Undo2 size={11} aria-hidden="true" />
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={busy !== null}
+                  onClick={() => void apply(patch)}
+                >
+                  {busy === patch.key ? t("適用中…") : t("変更を取り込む")}
+                </Button>
+              )}
+            </div>
+            <details className="group/diff text-2xs">
+              <summary className="cursor-pointer select-none text-muted">
+                {t("差分を表示")}
+              </summary>
+              <pre className="stable-scroll mt-1 max-h-48 overflow-auto rounded-md border border-line bg-bg p-2 font-mono text-2xs whitespace-pre text-fg">
+                {patch.diff}
+              </pre>
+            </details>
+            {error && (
+              <p className="m-0 text-2xs break-words text-danger">{error}</p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+function readApplied(storageKey: string): Set<string> {
+  if (!storageKey || typeof localStorage === "undefined") return new Set();
+  try {
+    const raw = localStorage.getItem(storageKey);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === "string")
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function writeApplied(storageKey: string, applied: Set<string>): void {
+  if (!storageKey || typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify([...applied]));
+  } catch {
+    /* storage unavailable: keep the in-memory state */
+  }
+}

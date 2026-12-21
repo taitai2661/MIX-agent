@@ -25,11 +25,11 @@ from _contract import ROOT
 
 SERVER = ROOT / "apps" / "server"
 
-# Current count after fixing the `reliability.profile` annotations and the
-# nullable row accesses this script was introduced with, plus the 2026-12
-# batch: schedules croniter optional-import (2), memory.number overload (3),
-# render_compact Any (2) and forget target_id narrowing (1) = 23 -> 15.
-BASELINE_WARNINGS = 15
+# All known warnings are fixed: internal nullable narrowing is handled with
+# explicit guards, and the remaining third-party stub gaps (google-genai
+# http_options / stream config, bs4 node unions) carry narrow `pyright: ignore`
+# comments at the call site. Keep the budget at zero.
+BASELINE_WARNINGS = 0
 
 
 def _max_warnings(argv: list[str]) -> int:

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ActiveRunView,
+  AgentStatusSnapshot,
   AgentView,
   AttachmentPayload,
   BrowserInvokeOutput,
@@ -20,12 +21,19 @@ import type {
   DiscoveredModelView,
   FileContentView,
   FileDiffView,
+  GitBranchesView,
+  GitCommitView,
   GitDiffView,
   GitStatusView,
+  ContentMatchView,
+  PtyReadView,
+  WorkspaceDiagnosticsView,
+  RollbackToMessageOutput,
   HealthReport,
   InterruptedRunView,
   KnowledgeDocView,
   KnowledgeSearchHit,
+  LiveActivityStatus,
   LocalJobView,
   LocalRuntimeSnapshotView,
   LocalRuntimeView,
@@ -40,6 +48,7 @@ import type {
   MessageView,
   MessageFeedbackValue,
   ModelView,
+  OpenTarget,
   PendingApprovalView,
   PermissionRuleView,
   ProjectView,
@@ -47,6 +56,7 @@ import type {
   ProviderView,
   QuotaSnapshot,
   RunEventView,
+  UsageSummary,
   RunEventSearchHit,
   RunView,
   ScheduleJobView,
@@ -230,8 +240,14 @@ export const api = {
     invoke<void>("chatgpt_device_cancel", { loginId }),
   chatgptQuota: (providerId: string, force = false) =>
     invoke<QuotaSnapshot | null>("chatgpt_quota", { providerId, force }),
+  /** Usage snapshot for any provider that supports quota (ChatGPT, OpenCode, OpenRouter). */
+  providerQuota: (providerId: string, force = false) =>
+    invoke<QuotaSnapshot | null>("provider_quota", { providerId, force }),
   chatgptLogout: (providerId: string) =>
     invoke<{ ok: boolean }>("chatgpt_logout", { providerId }),
+
+  usageSummary: (days = 30) =>
+    invoke<UsageSummary>("get_usage_summary", { days }),
 
   scanLocalRuntimes: () => invoke<LocalScanView>("scan_local_runtimes"),
   probeLocalEndpoint: (baseUrl: string) =>
@@ -408,6 +424,15 @@ export const api = {
   listInterruptedRuns: () =>
     invoke<InterruptedRunView[]>("list_interrupted_runs"),
   listActiveRuns: () => invoke<ActiveRunView[]>("list_active_runs"),
+  /** Aggregate snapshot behind the tray, popover panel and notifications. */
+  agentStatusSnapshot: () =>
+    invoke<AgentStatusSnapshot>("agent_status_snapshot"),
+  /** Focus the main window on a Run (or just open the app when omitted). */
+  agentStatusOpenRun: (runId?: string | null) =>
+    invoke<void>("agent_status_open_run", { runId: runId ?? null }),
+  agentStatusTakePendingOpen: () =>
+    invoke<OpenTarget | null>("agent_status_take_pending_open"),
+  agentStatusHidePanel: () => invoke<void>("agent_status_hide_panel"),
   listRunEvents: (runId: string) =>
     invoke<RunEventView[]>("list_run_events", { runId }),
   /** Export one run's event log as JSONL (one object per line). */
@@ -683,6 +708,92 @@ export const api = {
     }),
   readWorkspaceFile: (rootPath: string, path: string) =>
     invoke<FileContentView>("read_workspace_file", { rootPath, path }),
+  writeWorkspaceFile: (
+    rootPath: string,
+    path: string,
+    content: string,
+    expectedMtimeMs?: number | null,
+  ) =>
+    invoke<number>("write_workspace_file", {
+      rootPath,
+      path,
+      content,
+      expectedMtimeMs: expectedMtimeMs ?? null,
+    }),
+  searchWorkspaceContent: (rootPath: string, query: string, limit?: number) =>
+    invoke<ContentMatchView[]>("search_workspace_content", {
+      rootPath,
+      query,
+      limit: limit ?? null,
+    }),
+  workspaceDiagnostics: (
+    rootPath: string,
+    paths?: string[] | null,
+    waitMs?: number,
+  ) =>
+    invoke<WorkspaceDiagnosticsView>("workspace_diagnostics", {
+      rootPath,
+      paths: paths ?? null,
+      waitMs: waitMs ?? null,
+    }),
+  gitBranches: (rootPath: string) =>
+    invoke<GitBranchesView>("git_branches", { rootPath }),
+  gitCheckoutBranch: (rootPath: string, branch: string) =>
+    invoke<string>("git_checkout_branch", { rootPath, branch }),
+  gitCheckoutRemoteBranch: (rootPath: string, remoteBranch: string) =>
+    invoke<string>("git_checkout_remote_branch", {
+      rootPath,
+      remoteBranch,
+    }),
+  gitCreateBranch: (rootPath: string, branch: string) =>
+    invoke<string>("git_create_branch", { rootPath, branch }),
+  gitLog: (rootPath: string, limit?: number) =>
+    invoke<GitCommitView[]>("git_log", { rootPath, limit: limit ?? null }),
+  gitPush: (rootPath: string) => invoke<string>("git_push", { rootPath }),
+  gitFetch: (rootPath: string) => invoke<string>("git_fetch", { rootPath }),
+  gitPull: (rootPath: string) => invoke<string>("git_pull", { rootPath }),
+  gitStashPush: (rootPath: string) =>
+    invoke<string>("git_stash_push", { rootPath }),
+  gitStashPop: (rootPath: string) =>
+    invoke<string>("git_stash_pop", { rootPath }),
+  gitCreatePr: (input: {
+    rootPath: string;
+    title: string;
+    body: string;
+    base?: string | null;
+  }) =>
+    invoke<string>("git_create_pr", {
+      rootPath: input.rootPath,
+      title: input.title,
+      body: input.body,
+      base: input.base ?? null,
+    }),
+  rollbackToMessage: (conversationId: string, messageId: string) =>
+    invoke<RollbackToMessageOutput>("rollback_to_message", {
+      input: { conversation_id: conversationId, message_id: messageId },
+    }),
+  ptyOpen: (input: {
+    root: string;
+    sessionId: string;
+    cols: number;
+    rows: number;
+  }) =>
+    invoke<void>("pty_open", {
+      root: input.root,
+      sessionId: input.sessionId,
+      cols: input.cols,
+      rows: input.rows,
+    }),
+  ptyRead: (sessionId: string, offset?: number | null) =>
+    invoke<PtyReadView>("pty_read", {
+      sessionId,
+      offset: offset ?? null,
+    }),
+  ptyWrite: (sessionId: string, data: string) =>
+    invoke<void>("pty_write", { sessionId, data }),
+  ptyResize: (sessionId: string, cols: number, rows: number) =>
+    invoke<void>("pty_resize", { sessionId, cols, rows }),
+  ptyClose: (sessionId: string) => invoke<void>("pty_close", { sessionId }),
   gitStatus: (rootPath: string, allUntracked = false) =>
     invoke<GitStatusView>("git_status", { rootPath, allUntracked }),
   gitDiff: (rootPath: string, scope: string, path: string | null) =>
@@ -755,6 +866,7 @@ export const api = {
   spotlightClear: () => invoke<void>("spotlight_clear"),
   spotlightTakePending: () =>
     invoke<SpotlightTarget | null>("spotlight_take_pending"),
+  liveActivityStatus: () => invoke<LiveActivityStatus>("live_activity_status"),
 
   listAgents: () => invoke<AgentView[]>("list_agents"),
   createAgent: (input: {
@@ -867,6 +979,15 @@ export interface RunEventPayload {
   kind: string;
   data: unknown;
   created_at: string;
+}
+
+/** Live agent-status snapshots (tray panel and shell indicators). */
+export function listenAgentStatus(
+  handler: (snapshot: AgentStatusSnapshot) => void,
+): Promise<UnlistenFn> {
+  return listen<AgentStatusSnapshot>("agent_status://changed", (event) =>
+    handler(event.payload),
+  );
 }
 
 export async function listenRunEvents(

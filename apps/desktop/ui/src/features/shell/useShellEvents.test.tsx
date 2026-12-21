@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act, fireEvent, renderHook } from "@testing-library/react";
 import { useUi } from "@/lib/ui";
-import { browserSplitRatio, useAppShortcuts } from "./useShellEvents";
+import {
+  applyOpenTarget,
+  browserSplitRatio,
+  useAppShortcuts,
+} from "./useShellEvents";
 
 describe("browserSplitRatio", () => {
   it("reads the tool hint and clamps it to the supported range", () => {
@@ -66,5 +70,84 @@ describe("global Escape handling", () => {
       fireEvent.keyDown(window, { key: "Escape" });
     });
     expect(useUi.getState().rightPanel).toBe("none");
+  });
+});
+
+describe("Mod+S handling", () => {
+  afterEach(() => {
+    useUi.setState({ zoom: 1 });
+  });
+
+  it("leaves Mod+S to CodeMirror inside the editor", () => {
+    renderHook(() => useAppShortcuts());
+    const editor = document.createElement("div");
+    editor.className = "cm-editor";
+    const content = document.createElement("div");
+    content.setAttribute("contenteditable", "true");
+    editor.append(content);
+    document.body.append(editor);
+    try {
+      const event = new KeyboardEvent("keydown", {
+        key: "s",
+        code: "KeyS",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      content.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      editor.remove();
+    }
+  });
+
+  it("prevents the WebView save dialog outside the editor", () => {
+    renderHook(() => useAppShortcuts());
+    const event = new KeyboardEvent("keydown", {
+      key: "s",
+      code: "KeyS",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+});
+
+describe("applyOpenTarget", () => {
+  afterEach(() => {
+    useUi.setState({
+      view: "chat",
+      surface: "chat",
+      conversationId: null,
+      activityRunId: null,
+      rightPanel: "none",
+      approvalsOpen: false,
+    });
+  });
+
+  it("opens the thread, activity panel and approval drawer for an approval target", () => {
+    applyOpenTarget({
+      run_id: "r1",
+      conversation_id: "c1",
+      mode: "agent",
+      approval_id: "a1",
+    });
+    const state = useUi.getState();
+    expect(state.view).toBe("chat");
+    expect(state.surface).toBe("desktop-agent");
+    expect(state.conversationId).toBe("c1");
+    expect(state.activityRunId).toBe("r1");
+    expect(state.rightPanel).toBe("activity");
+    expect(state.approvalsOpen).toBe(true);
+  });
+
+  it("switches surfaces even without a known conversation", () => {
+    applyOpenTarget({ run_id: "r2", mode: "thinking" });
+    const state = useUi.getState();
+    expect(state.surface).toBe("chat");
+    expect(state.activityRunId).toBe("r2");
+    expect(state.approvalsOpen).toBe(false);
   });
 });

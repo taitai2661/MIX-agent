@@ -499,9 +499,23 @@ where
     let (mut messages, evicted_tool_results) =
         evict_tool_results(messages, TOOL_RESULT_CHAR_BUDGET);
 
-    if estimate_tokens(&messages) < effective_compress_threshold_tokens(budget) {
+    // The head block is working memory, not history: keep it verbatim outside
+    // the slice handed to the summariser. Without this it landed in `older`,
+    // was paraphrased into `<compressed_history>`, and the current step went
+    // out without a structured goal/checklist. The engine re-renders the head
+    // on the next step, but every step's prompt must be self-contained.
+    let head_count = messages.iter().take_while(|m| is_protected(m)).count();
+    let tail = messages.split_off(head_count);
+    let head = messages;
+    let mut messages = tail;
+
+    if estimate_tokens(&messages) + estimate_tokens(&head)
+        < effective_compress_threshold_tokens(budget)
+    {
+        let mut out = head;
+        out.extend(messages);
         return CompressionOutcome {
-            messages,
+            messages: out,
             summary,
             skipped: true,
             evicted_tool_results,
@@ -514,8 +528,10 @@ where
     // result or splitting an assistant tool_call from its results.
     let split = safe_split(&messages);
     if split == 0 {
+        let mut out = head;
+        out.extend(messages);
         return CompressionOutcome {
-            messages,
+            messages: out,
             summary,
             skipped: true,
             evicted_tool_results,
@@ -528,7 +544,7 @@ where
     match summarize(older).await {
         Some(text) if !text.trim().is_empty() => {
             summary.absorb(&text);
-            let mut rebuilt = Vec::new();
+            let mut rebuilt = head;
             if !summary.active.is_empty() {
                 rebuilt.push(crate::providers_bridge::Message {
                     role: "system".into(),
@@ -557,9 +573,11 @@ where
         // Summariser failed or timed out. Reduce the prompt without a model so
         // the run is not left sending the full history into a size error.
         _ => {
-            let (reduced, extra_evicted) = extractive_compress(messages, budget, false);
+            let (mut reduced, extra_evicted) = extractive_compress(messages, budget, false);
+            let mut out = head;
+            out.append(&mut reduced);
             CompressionOutcome {
-                messages: reduced,
+                messages: out,
                 summary,
                 // The prompt changed, so this is not a "skip" for the UI.
                 skipped: false,
@@ -745,6 +763,37 @@ mod tests {
         assert_eq!(out.summary.active, "earlier turns summarised");
         // The last turn (tool result) is still present verbatim.
         assert_eq!(out.messages.last().unwrap().content, "signed tool result");
+    }
+
+    /// The `<task_state>` head is working memory: it must survive a real
+    /// summarisation pass verbatim, not be folded into `<compressed_history>`.
+    #[tokio::test]
+    async fn compress_keeps_the_head_out_of_the_summarised_slice() {
+        let big = "x".repeat(COMPRESS_THRESHOLD_TOKENS * 4);
+        let head = msg("system", "<task_state>\ngoal: ship it\n</task_state>");
+        let mut messages = vec![head.clone(), msg("user", &big)];
+        for i in 0..10 {
+            messages.push(msg("assistant", &format!("turn {i}")));
+        }
+
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let out = compress(messages, TieredSummary::new(), move |older| {
+            let sink = sink.clone();
+            async move {
+                *sink.lock().expect("lock") = older.iter().map(|m| m.content.clone()).collect();
+                Some("earlier turns summarised".to_string())
+            }
+        })
+        .await;
+
+        assert!(!out.skipped);
+        assert_eq!(out.messages[0].content, head.content);
+        let summarised = seen.lock().expect("lock").clone();
+        assert!(
+            !summarised.iter().any(|text| text.contains("<task_state>")),
+            "the summariser must not see the head block"
+        );
     }
 
     #[tokio::test]

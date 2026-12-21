@@ -29,6 +29,9 @@ fn full_settings() -> SettingsView {
         format_command: Some("cargo fmt".into()),
         sandbox_terminal: true,
         sandbox_terminal_network: cfg!(target_os = "macos"),
+        sandbox_terminal_strict: true,
+        // Non-default so the round trip proves the review floor survives.
+        review_edits: true,
         // Non-default so the round trip proves the key survives.
         approval_ttl_minutes: 240,
         // Kept in the contract as `"status"` only; the legacy `"banner"` value
@@ -63,6 +66,12 @@ fn full_settings() -> SettingsView {
         // Non-default on purpose, so the round trip proves the key survives.
         auto_priority: "speed".into(),
         auto_fallback_attempts: 2,
+        // Non-default on purpose: the shipped default is `true`, so carrying
+        // `false` proves the key survives a settings round trip.
+        live_activities_enabled: false,
+        // Non-default on purpose, so the round trip proves the privacy key
+        // survives alongside the enable flag.
+        live_activities_show_details: true,
     }
 }
 
@@ -83,6 +92,15 @@ async fn a_missing_row_reads_back_as_the_defaults() {
     );
     // Memory spec §6: auto formation ships enabled; `false` is an opt-out.
     assert!(read.memory_auto_formation, "auto formation defaults to on");
+    // Live Activities ship enabled and can be turned off in Settings.
+    assert!(
+        read.live_activities_enabled,
+        "Live Activities default to on (no-op on unsupported platforms)"
+    );
+    assert!(
+        !read.live_activities_show_details,
+        "Live Activity titles/details default off so menu-bar content stays private"
+    );
     assert!(
         read.discover_user_skills,
         "personal skills ship enabled; only an explicit false disables them"

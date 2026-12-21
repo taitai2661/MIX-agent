@@ -23,7 +23,7 @@ export const DropdownMenuContent = forwardRef<
         // the menu is open, just as it does for dialogs.
         data-occludes-native-browser="true"
         className={cn(
-          "z-50 min-w-44 overflow-hidden rounded-xl border border-line bg-elevated p-1 shadow-md",
+          "z-50 min-w-44 overflow-hidden rounded-xl bg-elevated p-1 shadow-float",
           "animate-fade",
           className,
         )}
@@ -36,7 +36,7 @@ export const DropdownMenuContent = forwardRef<
 const itemClass = [
   "relative flex cursor-pointer select-none items-center gap-2",
   "rounded-md px-2 py-1.5 text-sm text-fg outline-none",
-  "transition-colors duration-75",
+  "transition-colors duration-(--duration-feedback)",
   "data-[highlighted]:bg-active",
   "data-[disabled]:pointer-events-none data-[disabled]:opacity-45",
 ].join(" ");
@@ -124,7 +124,7 @@ export const DropdownMenuTriggerButton = forwardRef<
       className={cn(
         "inline-flex h-control max-w-56 min-w-0 items-center gap-1.5 rounded-md border border-line",
         "bg-surface px-2.5 text-xs font-medium text-fg",
-        "transition-colors duration-100 hover:bg-hover",
+        "transition-colors duration-(--duration-feedback) hover:bg-hover",
         "data-[state=open]:border-line-strong",
         className,
       )}

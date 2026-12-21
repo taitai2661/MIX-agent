@@ -89,6 +89,11 @@ def main() -> int:
     if bundle:
         check(rf"{bundle['desktop_initial_kb']} \* 1024", desktop_bundle, "desktop initial chunk budget")
         check(
+            rf"TOTAL_BUDGET = {bundle['desktop_total_kb']} \* 1024",
+            desktop_bundle,
+            "desktop total asset budget",
+        )
+        check(
             rf"PER_CHUNK_RAW_BUDGET = {bundle['desktop_per_chunk_kb']}_000",
             desktop_budget,
             "desktop per-chunk budget",

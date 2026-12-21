@@ -26,7 +26,6 @@ import {
 import {
   GROUP_LABEL,
   GROUP_ORDER,
-  MODE_LABEL,
   type ExtendedThreadGroup,
 } from "./threadGroups";
 
@@ -35,6 +34,11 @@ export interface ThreadListProps {
   selectedId: string | null;
   pinned: Set<string>;
   running: Set<string>;
+  /** Threads with a pending tool approval — shown as the approval dot. */
+  approvals: Set<string>;
+  /** Threads whose runs were interrupted — a static, non-pulsing dot.
+   *  Optional so callers without recovery state keep rendering unchanged. */
+  interrupted?: Set<string>;
   renamingId: string | null;
   renameDraft: string;
   onRenameDraftChange: (value: string) => void;
@@ -65,12 +69,17 @@ export interface ThreadListProps {
   onSwitchSurface: () => void;
 }
 
+/** Stable empty set for callers that do not supply recovery state. */
+const NO_INTERRUPTED = new Set<string>();
+
 export function ThreadList(props: ThreadListProps) {
   const {
     groups,
     selectedId,
     pinned,
     running,
+    approvals,
+    interrupted = NO_INTERRUPTED,
     renamingId,
     renameDraft,
     onRenameDraftChange,
@@ -166,8 +175,10 @@ export function ThreadList(props: ThreadListProps) {
                     >
                       <div
                         className={cn(
-                          "group relative flex flex-col gap-1 rounded-lg py-2 pe-9 ps-2.5",
-                          "transition-colors duration-100 hover:bg-hover",
+                          "group relative flex flex-col gap-0.5 rounded-lg py-1.5 pe-9 ps-2.5",
+                          "transition-colors duration-(--duration-feedback) hover:bg-hover",
+                          // The only emphasis on a selected row comes from
+                          // SELECTED_ROW; the title itself stays unweighted.
                           selectedId === thread.id && SELECTED_ROW,
                         )}
                       >
@@ -204,25 +215,57 @@ export function ThreadList(props: ThreadListProps) {
                               aria-current={
                                 selectedId === thread.id ? "true" : undefined
                               }
-                              className="flex min-w-0 items-center gap-1.5 text-start after:absolute after:inset-0 after:z-0 after:content-['']"
+                              className="flex min-w-0 items-center gap-2 text-start after:absolute after:inset-0 after:z-0 after:content-['']"
                             >
-                              {thread.project_id && (
-                                <span
-                                  className="size-1.5 shrink-0 rounded-full bg-brand"
-                                  aria-hidden="true"
-                                  title={t("プロジェクト紐付けあり")}
-                                />
-                              )}
-                              {running.has(thread.id) && (
-                                <span
-                                  role="img"
-                                  aria-label={t("実行中")}
-                                  title={t("実行中")}
-                                  className="size-1.5 shrink-0 animate-pulse rounded-full bg-success"
-                                />
-                              )}
+                              {/* One slot at the start of the row keeps all
+                                  status markers together, separate from the
+                                  title; `empty:hidden` avoids a phantom gap
+                                  on rows with no status at all. */}
+                              <span className="flex shrink-0 items-center gap-1 empty:hidden">
+                                {thread.project_id && (
+                                  <span
+                                    className="size-1.5 shrink-0 rounded-full bg-line-strong"
+                                    aria-hidden="true"
+                                    title={t("プロジェクト紐付けあり")}
+                                  />
+                                )}
+                                {running.has(thread.id) && (
+                                  // A quiet "there is a run here" marker, not a
+                                  // live/streaming indicator: `animate-pulse`
+                                  // is the subdued loop (also used by
+                                  // skeletons). Streaming output uses
+                                  // `animate-mix-pulse`.
+                                  <span
+                                    role="img"
+                                    aria-label={t("実行中")}
+                                    title={t("実行中")}
+                                    className="size-1.5 shrink-0 animate-pulse rounded-full bg-success"
+                                  />
+                                )}
+                                {approvals.has(thread.id) && (
+                                  // The same amber the header approval chip
+                                  // uses: a thread can need a decision even
+                                  // while idle.
+                                  <span
+                                    role="img"
+                                    aria-label={t("承認待ち")}
+                                    title={t("承認待ち")}
+                                    className="size-1.5 shrink-0 rounded-full bg-warning"
+                                  />
+                                )}
+                                {interrupted.has(thread.id) && (
+                                  // Deliberately static: unlike a live run,
+                                  // an interrupted one is a settled state.
+                                  <span
+                                    role="img"
+                                    aria-label={t("中断された実行")}
+                                    title={t("中断された実行")}
+                                    className="size-1.5 shrink-0 rounded-full bg-danger"
+                                  />
+                                )}
+                              </span>
                               <span
-                                className="truncate text-sm font-medium text-fg"
+                                className="truncate text-sm text-fg"
                                 title={thread.title}
                               >
                                 {thread.title}
@@ -230,28 +273,18 @@ export function ThreadList(props: ThreadListProps) {
                               {pinned.has(thread.id) && (
                                 <Pin
                                   size={12}
-                                  className="shrink-0 text-brand fill-brand/30"
+                                  className="shrink-0 text-faint"
                                   aria-hidden="true"
                                 />
                               )}
                             </button>
-                            {thread.preview && (
-                              <span className="pointer-events-none truncate text-2xs text-muted">
-                                {thread.preview}
-                              </span>
-                            )}
-                            <span className="pointer-events-none flex items-center gap-1 text-2xs text-faint">
-                              <time
-                                dateTime={thread.updated_at}
-                                title={absoluteTime(thread.updated_at)}
-                              >
-                                {relativeTime(thread.updated_at, new Date(now))}
-                              </time>
-                              <span className="text-line">·</span>
-                              <span>
-                                {t(MODE_LABEL[thread.mode] ?? thread.mode)}
-                              </span>
-                            </span>
+                            <time
+                              dateTime={thread.updated_at}
+                              title={absoluteTime(thread.updated_at)}
+                              className="pointer-events-none text-2xs text-faint"
+                            >
+                              {relativeTime(thread.updated_at, new Date(now))}
+                            </time>
 
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
@@ -262,7 +295,7 @@ export function ThreadList(props: ThreadListProps) {
                                   aria-label={t("スレッド操作")}
                                   className={cn(
                                     "absolute end-1 top-1.5 z-10 bg-sidebar/90 shadow-xs backdrop-blur-sm",
-                                    "opacity-0 transition-opacity duration-100",
+                                    "opacity-0 transition-opacity duration-(--duration-feedback)",
                                     "group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
                                     selectedId === thread.id && "opacity-100",
                                   )}

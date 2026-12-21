@@ -134,7 +134,7 @@ function StepProviderCloud({ onDone }: { onDone: () => void }) {
         : await api.createProvider({
             preset_slug: preset?.slug ?? null,
             kind: preset?.kind ?? "compatible",
-            label: preset?.label ?? "Provider",
+            label: preset?.label ?? t("プロバイダー"),
             base_url: baseUrl || (preset?.default_url ?? null),
             api_key: apiKey || null,
             enabled: true,
@@ -204,7 +204,7 @@ function StepProviderCloud({ onDone }: { onDone: () => void }) {
             ))}
           </Select>
         </Field>
-        <Field label="Base URL">
+        <Field label={t("接続先")}>
           <Input
             placeholder={t("プリセットを選ぶと入力されます")}
             value={baseUrl}

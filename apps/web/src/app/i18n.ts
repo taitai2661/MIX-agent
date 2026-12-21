@@ -451,6 +451,8 @@ export const en: Record<string, string> = {
     "This integration uses the private backend the Codex CLI uses. Enable it to show the preset.",
   "ChatGPT の使用枠に達しています。":
     "The ChatGPT usage limit has been reached.",
+  "サブスク（従量課金なし）": "Subscription (no metered cost)",
+  "サブスクリプション（従量課金なし）:": "Subscription (no metered cost):",
   "ChatGPT の認証更新に失敗しました。":
     "Could not refresh the ChatGPT sign-in.",
   "ChatGPT の認証情報を保存できませんでした。":
@@ -533,6 +535,14 @@ export const en: Record<string, string> = {
   "監査ログはまだありません。": "No audit events yet.",
   "Runner通信許可先（1行1ドメイン）":
     "Runner allowed destinations (one domain per line)",
+  "DNSセキュリティフィルタ": "DNS security filter",
+  "AIエージェントの外向きDNSをCloudflareのセキュリティDNS経由にします。遮断されたドメインへの接続は失敗します。":
+    "Resolve agent traffic through Cloudflare's security DNS. Connections to blocked domains fail.",
+  "使用しない（システムDNS）": "Off (system DNS)",
+  "Cloudflare 1.1.1.2（マルウェア・詐欺サイトを遮断）":
+    "Cloudflare 1.1.1.2 (blocks malware and phishing)",
+  "Cloudflare 1.1.1.3（マルウェア・詐欺・アダルトを遮断）":
+    "Cloudflare 1.1.1.3 (blocks malware, phishing, and adult content)",
   "完全一致。サブドメインは別途指定します。未設定なら公開ドメインへの通信を許可します。入力すると指定ドメインだけに制限します。":
     "Exact match. List subdomains separately. Blank allows public domains; otherwise only listed domains are allowed.",
   "API Providerへの接続設定とは別です。Terminal・Browser・MCPの通信に適用します。LAN、localhost、metadata endpointは許可できません。":

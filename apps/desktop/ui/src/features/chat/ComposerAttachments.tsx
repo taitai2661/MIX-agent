@@ -67,8 +67,11 @@ export function ComposerAttachments({
 
 export function ComposerDropOverlay() {
   return (
-    <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand bg-surface/90 backdrop-blur-xs">
-      <Paperclip size={22} className="text-brand animate-bounce" />
+    <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand bg-surface-veil-strong backdrop-blur-xs">
+      <Paperclip
+        size={22}
+        className="text-brand animate-mix-pulse motion-reduce:animate-none"
+      />
       <span className="mt-1 text-xs font-semibold text-brand">
         {t("ファイルをドロップして添付")}
       </span>

@@ -10,7 +10,7 @@ check-py:
 	uv run --project apps/server ruff format --check apps/server runners deploy scripts tests experiments packages
 	uv run --project apps/server python scripts/check-async-db.py
 	uv run --project apps/server python scripts/check-compose-prod.py
-	uv run --project apps/server python scripts/check-pyright-budget.py --max-warnings 15
+	uv run --project apps/server python scripts/check-pyright-budget.py --max-warnings 0
 
 check-parity:
 	python3 scripts/check-memory-parity.py
@@ -23,6 +23,7 @@ check-parity:
 	python3 scripts/sync-run-status.py --check
 	python3 scripts/sync-chatgpt-contract.py --check
 	python3 scripts/check-chatgpt-parity.py
+	python3 scripts/check-quota-parity.py
 	python3 scripts/check-skill-parity.py
 	python3 scripts/check-snapshot-parity.py
 

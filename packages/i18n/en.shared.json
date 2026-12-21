@@ -166,5 +166,13 @@
   "非公式ChatGPT連携を有効にする": "Enable the unofficial ChatGPT integration",
   "非公式・自己責任の機能です": "Unofficial feature — use at your own risk",
   "非公式連携が無効です": "The unofficial integration is disabled",
-  "非対応": "Unsupported"
+  "非対応": "Unsupported",
+  "ローリング枠": "Rolling window",
+  "月次枠": "Monthly window",
+  "日次枠": "Daily window",
+  "キー上限": "Key limit",
+  "この期間の使用額": "Spend in this period",
+  "APIキーが未設定です": "API key is not set",
+  "APIキーを設定すると使用量を表示します。": "Set an API key to show usage.",
+  "残量は Provider の使用量APIからAPIキーで取得しています。表示は保証されません。": "Remaining usage is read with your API key from the provider's usage API. The display is not guaranteed."
 }

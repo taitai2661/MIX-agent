@@ -203,8 +203,16 @@ async fn execute(mut args: Args) -> anyhow::Result<i32> {
     agent_runner.attach(&engine, &secrets, "");
     // A keychain-less CI host still needs its stored API-key providers.
     state::register_providers_from_storage(&engine.providers, &storage, &secrets).await?;
-    let sandbox = settings.sandbox_terminal && mixd_tools::terminal::os_sandbox_available();
+    let sandbox = mixd_tools::terminal::effective_sandbox_enabled(settings.sandbox_terminal);
     engine.set_terminal_sandbox(sandbox).await;
+    engine
+        .set_terminal_sandbox_network(sandbox && settings.sandbox_terminal_network)
+        .await;
+    engine
+        .set_terminal_sandbox_strict(sandbox && settings.sandbox_terminal_strict)
+        .await;
+    engine.set_approval_ttl_secs(i64::from(settings.approval_ttl_minutes) * 60);
+    engine.set_review_edits(settings.review_edits);
 
     // Non-interactive policy: `--yes` approves, otherwise every prompt is
     // denied immediately. Without this the run would park on a prompt whose

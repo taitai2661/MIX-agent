@@ -133,6 +133,7 @@ pub fn normalize_usage(payload: &Value, captured_at: u64) -> QuotaSnapshot {
             window_minutes: (seconds + 30) / 60,
             window_seconds: seconds,
             resets_at: reset_at,
+            ..Default::default()
         });
     }
     let credits = payload
@@ -210,6 +211,7 @@ pub(super) fn quota_from_headers(headers: &HeaderMap) -> Option<QuotaSnapshot> {
             window_minutes: minutes,
             window_seconds: minutes * 60,
             resets_at: reset_at,
+            ..Default::default()
         });
     }
     if windows.is_empty() {

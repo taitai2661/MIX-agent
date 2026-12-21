@@ -13,7 +13,7 @@ import { t } from "@/lib/i18n";
 export function YesNo({
   value,
   onLabel = t("対応"),
-  offLabel = "—",
+  offLabel = t("非対応"),
   trueTone = "success",
 }: {
   value: boolean;

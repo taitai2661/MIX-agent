@@ -738,6 +738,12 @@ impl McpHost {
         session
     }
 
+    /// True when no MCP server is configured, so callers can skip waiting for
+    /// a background connection pass that has nothing to connect.
+    pub async fn is_empty(&self) -> bool {
+        self.sessions.read().await.is_empty()
+    }
+
     pub async fn get(&self, id: &str) -> Option<Arc<Session>> {
         self.sessions.read().await.get(id).cloned()
     }
@@ -984,6 +990,24 @@ mod tests {
             "unexpected: {err:?}"
         );
         assert!(buffer.is_empty(), "the rejected buffer must be released");
+    }
+
+    #[tokio::test]
+    async fn host_reports_when_no_servers_are_configured() {
+        let host = McpHost::new();
+        assert!(host.is_empty().await);
+        host.add(ConnectionConfig {
+            id: "configured".into(),
+            name: "configured".into(),
+            transport: Transport::StreamableHttp,
+            command: None,
+            args: Vec::new(),
+            url: Some("https://example.com/mcp".into()),
+            headers: Default::default(),
+            http_timeout_secs: None,
+        })
+        .await;
+        assert!(!host.is_empty().await);
     }
 
     #[tokio::test]

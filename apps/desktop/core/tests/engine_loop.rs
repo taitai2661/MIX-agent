@@ -825,6 +825,43 @@ async fn the_tool_result_is_persisted_with_its_call_id() {
 }
 
 #[tokio::test]
+async fn a_docker_alias_cannot_bypass_the_native_tools_deny_rule() {
+    // A model may emit the Docker-style flat name. The gate must resolve it to
+    // `files` *before* applying rules; otherwise a `deny` on `files` is skipped
+    // and the write executes under the alias.
+    let harness = Harness::new(vec![
+        tool_turn(
+            "call_alias",
+            "write_file",
+            r#"{"path":"alias-blocked.txt","content":"x"}"#,
+        ),
+        text_turn("understood"),
+    ])
+    .await;
+    let _drain = spawn_event_drain(&harness.engine);
+    set_rule(&harness, "rule-files-deny", "files", "deny").await;
+
+    let outcome = harness
+        .engine
+        .execute(harness.request().await)
+        .await
+        .expect("run");
+    let call = outcome
+        .tool_calls
+        .iter()
+        .find(|c| c.name == "write_file")
+        .expect("alias call recorded");
+    assert!(
+        call.error.as_deref().unwrap_or("").contains("denied"),
+        "deny on `files` must cover the `write_file` alias, got {call:?}"
+    );
+    assert!(
+        !harness.workspace.join("alias-blocked.txt").exists(),
+        "a denied alias must not write to disk"
+    );
+}
+
+#[tokio::test]
 async fn a_deny_rule_stops_the_call_without_running_it() {
     let harness = Harness::new(vec![
         tool_turn(

@@ -93,7 +93,12 @@ vi.mock("@/features/schedules/SchedulesPane", () => ({
   SchedulesPane: () => <div>schedules pane</div>,
 }));
 vi.mock("@/features/settings/SettingsPane", () => ({
-  SettingsPane: () => <div>settings pane</div>,
+  SettingsPane: () => (
+    <>
+      <h1>設定</h1>
+      <div>settings pane</div>
+    </>
+  ),
 }));
 vi.mock("@/features/files/FileTreePane", () => ({
   FileTreePane: () => <div>file tree pane</div>,

@@ -81,6 +81,9 @@ pub async fn restore_backup(
         mixd_storage::backup::restore(state.storage.data_dir(), &input.source, &input.password)
             .await
             .map_err(crate::error::cmd_err)?;
+    // The restored database may contain different provider keys/endpoints
+    // once promoted; drop every in-memory quota snapshot now.
+    mixd_providers::quota::clear_cache(None);
     Ok(BackupRestored {
         staged_path: info.staged_path,
         created_at: info.manifest.created_at,

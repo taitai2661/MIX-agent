@@ -47,7 +47,9 @@ export const ACCENTS: AccentOption[] = [
     id: "blue",
     label: "青",
     palette: {
-      light: { brand: "#3b6ef0", hover: "#2f5fdc", strong: "#2749a8" },
+      // Nudged a hair darker than the CSS default (#3b6ef0): white on the
+      // original fill is 4.49:1, just under the 4.5:1 `on-solid` minimum.
+      light: { brand: "#3a6ceb", hover: "#2f5fdc", strong: "#2749a8" },
       dark: { brand: "#6f96ff", hover: "#8aa9ff", strong: "#9db8ff" },
     },
   },
@@ -126,14 +128,47 @@ function currentTheme(): AccentTheme {
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
+/** Splits `#rrggbb` into numeric channels. */
+function channels(hex: string): [number, number, number] {
+  const value = hex.replace("#", "");
+  return [
+    Number.parseInt(value.slice(0, 2), 16),
+    Number.parseInt(value.slice(2, 4), 16),
+    Number.parseInt(value.slice(4, 6), 16),
+  ];
+}
+
 /** `#rrggbb` → `rgba(r, g, b, alpha)` for translucent tints. */
 function withAlpha(hex: string, alpha: number): string {
-  const value = hex.replace("#", "");
-  const r = Number.parseInt(value.slice(0, 2), 16);
-  const g = Number.parseInt(value.slice(2, 4), 16);
-  const b = Number.parseInt(value.slice(4, 6), 16);
+  const [r, g, b] = channels(hex);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
+
+/** WCAG relative luminance for a `#rrggbb` colour. */
+export function relativeLuminance(hex: string): number {
+  const [r, g, b] = channels(hex).map((channel) => {
+    const v = channel / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG contrast ratio between two `#rrggbb` colours (1–21). */
+export function contrastRatio(a: string, b: string): number {
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/** Black or white — whichever is actually readable on a saturated fill. */
+function readableOn(fill: string): string {
+  return contrastRatio(fill, "#ffffff") >= contrastRatio(fill, "#000000")
+    ? "#ffffff"
+    : "#000000";
+}
+
+const LIGHT_ON_SOLID = "#ffffff";
+const DARK_ON_SOLID = "#0b1020";
 
 /**
  * Writes the accent ramp onto the document.
@@ -161,4 +196,31 @@ export function applyAccent(accent: Accent, theme: AccentTheme): void {
     withAlpha(palette.brand, theme === "dark" ? 0.45 : 0.35),
   );
   style.setProperty("--color-accent", palette.brand);
+
+  // Text roles are not the fill roles. `brand-text` stays legible as small
+  // copy on the page; `brand-on-soft` stays legible on the 10–16% tint; and
+  // `focus-solid` is the opaque outline (3:1 on the background is easy here).
+  // Dark palettes are already light enough for text, so only light mode needs
+  // the high-contrast member of the ramp.
+  const onSurface = theme === "light" ? palette.strong : palette.brand;
+  style.setProperty("--color-brand-text", onSurface);
+  style.setProperty("--color-focus-solid", onSurface);
+  // The tint darkens the surface towards the hue, so on-soft needs the
+  // high-contrast member of the ramp in *both* themes (it is the default in
+  // tokens.css too). Using `brand` here dropped indigo to 4.48:1 in dark mode.
+  style.setProperty("--color-brand-on-soft", palette.strong);
+
+  // The foreground that sits *on* a brand fill is derived from the fill's
+  // luminance, so every hue (including the light dark-mode tints) clears
+  // 4.5:1. `on-solid` is shared with danger/success fills: keep the theme's
+  // conventional white/ink when it already passes, otherwise fall back to
+  // the derived colour rather than breaking the semantic buttons.
+  style.setProperty("--color-brand-fg", readableOn(palette.brand));
+  const themeOnSolid = theme === "dark" ? DARK_ON_SOLID : LIGHT_ON_SOLID;
+  style.setProperty(
+    "--color-on-solid",
+    contrastRatio(themeOnSolid, palette.brand) >= 4.5
+      ? themeOnSolid
+      : readableOn(palette.brand),
+  );
 }

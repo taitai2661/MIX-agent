@@ -124,7 +124,7 @@ export function AgentsPane() {
                 key={tool.id}
                 className={cn(
                   "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1",
-                  "text-xs transition-colors duration-100",
+                  "text-xs transition-colors duration-(--duration-feedback) ease-(--ease)",
                   "border-line bg-surface text-muted hover:border-line-strong hover:text-fg",
                   "has-[:checked]:border-brand has-[:checked]:bg-brand-soft has-[:checked]:text-brand",
                 )}

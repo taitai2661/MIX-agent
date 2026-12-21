@@ -7,10 +7,9 @@ import type { RightPanelTab } from "@/lib/panelTabs";
 import { useConfirm } from "@/components/ui/dialog";
 import { BrowserNewTabPage } from "./BrowserNewTabPage";
 import { BrowserSurface } from "./BrowserSurface";
-import { BrowserTabStrip } from "./BrowserTabStrip";
 import { BrowserToolbar } from "./BrowserToolbar";
 import { useModalOccludesBrowser } from "./useBrowserOcclusion";
-import { useWebviewBrowser } from "./useWebviewBrowser";
+import { useBrowser } from "./BrowserProvider";
 
 /**
  * The thread side-panel browser. The page is a native Tauri child WebView;
@@ -39,7 +38,7 @@ export function BrowserPanel() {
     );
   });
 
-  const browser = useWebviewBrowser(workspaceId);
+  const browser = useBrowser();
   const setSurfaceBounds = browser.setSurfaceBounds;
   // A fresh tab renders a React start page instead of the blank native page.
   const isNewTab = !browser.page.url || browser.page.url === "about:blank";
@@ -141,13 +140,6 @@ export function BrowserPanel() {
 
   return (
     <div data-browser-pane className="flex h-full min-h-0 flex-col bg-bg">
-      <BrowserTabStrip
-        tabs={browser.tabs}
-        loading={browser.navigating}
-        onSwitch={(id) => void browser.switchTab(id)}
-        onClose={(id) => void browser.closeTab(id)}
-        onNew={() => void browser.newTab()}
-      />
       <BrowserToolbar
         browser={browser}
         workspaceId={workspaceId}
@@ -167,7 +159,10 @@ export function BrowserPanel() {
         />
         {isNewTab && (
           <div className="absolute inset-0 z-10">
-            <BrowserNewTabPage onSelect={selectPanel} />
+            <BrowserNewTabPage
+              onSelect={selectPanel}
+              onNavigate={(url) => void browser.navigate(url)}
+            />
           </div>
         )}
       </div>

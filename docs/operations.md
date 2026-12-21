@@ -53,6 +53,18 @@ Browser Toolは専用RunnerのPlaywright Chromiumを使います。依存関係�
 
 Private IP・link-local・cloud metadata 宛の接続は mode に関係なく拒否されます。
 
+### DNSセキュリティフィルタ
+
+設定 → 通信とネットワーク → 「DNSセキュリティフィルタ」で、AIエージェントの外向き名前解決をCloudflareのフィルタリングDNS（DNS over HTTPS）に切り替えられます。
+
+- **使用しない（システムDNS）**: 従来どおりホスト／コンテナのリゾルバを使います。
+- **Cloudflare 1.1.1.2**: マルウェアとフィッシング（詐欺サイト）を遮断します。
+- **Cloudflare 1.1.1.3**: 上記に加えてアダルトコンテンツを遮断します。
+
+設定は `policy.json` の `dns.filter` に保存され、appと`egress-proxy`の両方が同じファイルを読みます。変更は再起動なしで次の名前解決から反映されます。Compose構成では`egress-proxy`に`MIX_DNS_POLICY_FILE=/policy/policy.json`を渡しています。独自構成でも同じ値を設定してください。フィルタはCloudflareのDoHエンドポイント（`security.cloudflare-dns.com` / `family.cloudflare-dns.com`）へHTTPSで問い合わせ、遮断されたホストは`0.0.0.0`または`::`として扱うため、接続前に拒否されます。appと`egress-proxy`はCloudflareのDoHエンドポイントへ直接HTTPS接続できる必要があります。DNSフィルタは名前解決の段階での防御であり、許可ドメイン制限（`mode` / `allowed_domains`）と併用してください。
+
+DNSフィルタを有効にした状態で解決に失敗した場合、その接続は許可されません（システムDNSへフォールバックしません）。遮断された場合、Tool結果には `dns_blocked` と理由（ドメイン名と適用中のフィルタ）が入り、AIエージェントに「同じURLを再試行せず別の情報源を使う」よう伝わります。Browserの `browser_open` も移動前に同じ判定を行うため、遮断理由が移動エラーではなくToolエラーとして返ります。
+
 MCP サーバーごとの `source policy`（MCP 管理画面の Network capability）は、上記のグローバル `policy.json` より優先されます。これは設計上の仕様です。たとえば管理者が `restricted` に登録したドメイン以外へ、ある MCP にのみ `public_web` を許可できます。グローバル設定は「全サービス共通の既定値」であり上限ではありません。意図せず広い通信を許可しないよう、MCP の capability は個別にレビューしてください（`tests/security/test_proxy_policy.py` がこの優先順位を固定しています）。
 
 ## ChatGPT（Codex 使用枠）連携 — 非公式・自己責任
@@ -74,6 +86,37 @@ ChatGPT にサインインすると、モデル一覧と 5 時間 / 週次の使
   `MIX_CODEX_ORIGINATOR` を設定してください（Codex CLI の値を指定すると
   クライアントを偽装することになります）。
 - 使用量エンドポイントは 60 秒キャッシュします。連打しないでください。
+
+## APIキー Provider の使用量（OpenCode Go / OpenCode Zen / OpenRouter）
+
+ChatGPT 以外にも、API キーで使用枠を取得できる Provider は AI Providers 画面に
+使用量カードを表示します（60 秒キャッシュ、失敗時は直前の値を保持）。
+
+- **OpenCode Go / OpenCode Zen**: 設定した Base URL から `/usage` を導出して
+  `Authorization: Bearer <APIキー>` で取得し、rolling / weekly / monthly の
+  `percent` と `resetsAt` を使用枠として表示します。Go は Zen 系ゲートウェイの
+  公開使用量 API を利用します。Zen の usage は仕様変更・提供条件が変わる可能性が
+  あるため、401/403/404 などで取得できない場合はカードにエラーを表示します。
+- **OpenRouter**: `GET /api/v1/key`（キー上限・日次/週次/月次の使用額）と
+  `GET /api/v1/credits`（アカウント残高）を取得し、金額（USD）で表示します。
+- エラーコードは `provider.quota_auth_failed`（403）、
+  `provider.quota_rate_limited`（429）、`provider.quota_unavailable`（422）、
+  `provider.quota_failed`（502）です。認証失敗を 401 にしないのは、Web UI が
+  `/auth/login` 以外の 401 をセッション切れとしてログアウトするためです。
+  非対応 Provider に `GET /api/v1/providers/{key}/quota` を呼ぶと 422 に
+  なります。
+- 使用量取得は 60 秒キャッシュし、レート制限・一時失敗（`quota_rate_limited` /
+  `quota_failed`）は 20 秒のネガティブキャッシュで連続アクセス時の再試行増幅を
+  抑えます。強制更新（`POST /providers/{key}/quota/refresh`）は両方を無視します。
+  Docker 版（Python）と Desktop 版（Rust）は同じ TTL を定数として持ち、
+  `scripts/check-quota-parity.py` が欠落・差分を検出します。
+- 利用統計（設定 ▸ 使用量 / `GET /api/v1/settings/usage`）では、トークン数と
+  概算コストをモデル・Provider 別に集計します。カタログでサブスクリプション
+  扱いのプリセット（ChatGPT と OpenCode Go。OpenCode Zen と OpenRouter は
+  従量課金）は API 作成時・更新時に `billing_mode = subscription` が付き、
+  呼び出しは `pricing_source = subscription`、コスト $0 として集計し、
+  「価格未設定」とは分けて表示します。混在する集計行はサブスクリプションと
+  表示せず、未設定価格のリクエストも別途計上します。
 
 ## LAN/VPNとTLS
 
@@ -118,3 +161,16 @@ docker compose up -d
 ## 開発用画面確認
 
 画面検証はCompose profile `preview` の使い捨てPostgreSQL環境で行います。テストProviderは `tests/fixtures/fake_provider.py` にあり、実AIではない旨を返します。製品のProviderフォールバックには使用しません。
+
+## エージェントのフェーズ別タイミング
+
+どのフェーズが遅いかを切り分けるため、Runの1ステップごとに所要時間を記録できます。既定では**何も出力しません**。`MIX_RUN_PERF_LOG=1` を設定したときだけ、ロガー `mix_agent.perf.run` から INFO レコードが出ます。`MIX_LOG_FORMAT=json` と併用すると `run_id` / `step` / `phase` / `ms` が構造化されて出るため、ログ collector で集計できます。
+
+```sh
+# .env に書くか、起動時に環境変数として渡す（compose が app へ引き継ぎます）
+MIX_RUN_PERF_LOG=1 MIX_LOG_FORMAT=json docker compose up -d --build
+```
+
+主な `phase`: `tools`（保留ツールの実行）、`checkpoint`、`stagnation`、`auto_route`、`compact`（コンテキスト圧縮）、`provider`（初回トークンからストリーム完了まで）、`response`（ToolCall作成と回答評価）、`memory`、`finish`。`provider` が大きい場合はプロバイダー側、`compact` が大きい場合はコンテキスト量、`tools` が大きい場合はツール側を疑ってください。
+
+完了回答のTTFT／生成時間は、Auto・pinned を問わず `performance_events`（PostgreSQL）に保存され、UI のメッセージメタデータにも `performance` として入ります。ステップ途中の失敗は `AutoReliabilityEvent`（Auto選択時のみ）で追跡できます。

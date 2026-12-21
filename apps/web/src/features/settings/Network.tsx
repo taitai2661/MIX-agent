@@ -35,6 +35,7 @@ export function NetworkSettings() {
                 .split("\n")
                 .map((x) => x.trim())
                 .filter(Boolean),
+              dns_filter: String(f.get("dns_filter")),
             });
             setSaved(true);
             void qc.invalidateQueries({ queryKey: queryKeys.settings });
@@ -43,6 +44,25 @@ export function NetworkSettings() {
           }
         }}
       >
+        <Field
+          label={t("DNSセキュリティフィルタ")}
+          hint={t(
+            "AIエージェントの外向きDNSをCloudflareのセキュリティDNS経由にします。遮断されたドメインへの接続は失敗します。",
+          )}
+        >
+          <select
+            name="dns_filter"
+            defaultValue={setting.data.data.dns_filter || "off"}
+          >
+            <option value="off">{t("使用しない（システムDNS）")}</option>
+            <option value="cloudflare_malware">
+              {t("Cloudflare 1.1.1.2（マルウェア・詐欺サイトを遮断）")}
+            </option>
+            <option value="cloudflare_family">
+              {t("Cloudflare 1.1.1.3（マルウェア・詐欺・アダルトを遮断）")}
+            </option>
+          </select>
+        </Field>
         <Field
           label={t("Runner通信許可先（1行1ドメイン）")}
           hint={t(

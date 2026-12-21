@@ -41,6 +41,7 @@ export type SettingsTab =
   | "updates"
   | "backup"
   | "spotlight"
+  | "live-activity"
   | "providers"
   | "models"
   | "tools"
@@ -66,6 +67,7 @@ const SETTING_TABS: SettingsTab[] = [
   "updates",
   "backup",
   "spotlight",
+  "live-activity",
   "providers",
   "models",
   "tools",

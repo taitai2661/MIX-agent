@@ -37,6 +37,16 @@ pub fn is_secret_path(path: &str) -> bool {
         .filter(|part| !part.is_empty())
         .any(|part| {
             let lower = part.to_ascii_lowercase();
+            // Windows ignores trailing dots/spaces and treats `name:stream` as
+            // an alternate data stream of `name`, so `id_rsa.`, `id_rsa `, and
+            // `id_rsa:$DATA` all resolve to the credential. Normalise before
+            // matching; on POSIX this only makes the deny slightly stricter.
+            let lower = lower
+                .split(':')
+                .next()
+                .unwrap_or(lower.as_str())
+                .trim_end_matches(['.', ' '])
+                .to_string();
             // Committed templates contain no live credentials.
             if matches!(
                 lower.as_str(),
@@ -262,6 +272,12 @@ mod tests {
             "deploy/secrets.yaml",
             "certs/server.pem",
             "keys/credentials.json",
+            // Windows spellings: trailing dots/spaces are ignored by Win32
+            // path normalisation and `:stream` is an alternate data stream.
+            "id_rsa.",
+            "id_ed25519 ",
+            "keys/id_rsa:$DATA",
+            "config/.env.local.",
         ] {
             assert!(is_secret_path(path), "{path}");
         }

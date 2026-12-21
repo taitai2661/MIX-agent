@@ -99,6 +99,12 @@ export const ERROR_CODES_EN: Record<string, string> = {
   "provider.chatgpt_credentials_save_failed":
     "Could not save the ChatGPT credentials.",
   "provider.chatgpt_failed": "The ChatGPT request failed.",
+  "provider.quota_failed": "Could not read the usage data.",
+  "provider.quota_unavailable": "Usage is not available for this provider.",
+  "provider.quota_auth_failed":
+    "Update the API key to read usage for this provider.",
+  "provider.quota_rate_limited":
+    "The usage request was rate limited. Please try again shortly.",
   "run.resume_interrupted_only": "Only interrupted runs can be resumed.",
   "run.not_awaiting_budget": "This run is not waiting for a budget extension.",
   "mcp.retained_data_unavailable":

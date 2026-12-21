@@ -55,6 +55,8 @@ open = "5"
 # Stable content hash for the Spotlight index queue. The browser and MCP
 # crates already pin this version.
 sha2 = "0.10"
+# Interactive terminal pane: one raw PTY per tab, streamed to xterm.js.
+portable-pty = "0.8"
 # Request-head parser (replaces the hand-rolled header split below). Pinned to
 # the version already in Cargo.lock (via hyper 1.x) so no new vendoring.
 httparse = "1.10"

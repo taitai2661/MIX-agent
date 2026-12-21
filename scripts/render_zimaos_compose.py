@@ -1,6 +1,6 @@
 """Build the ZimaOS store Compose from the regular deployment Compose.
 
-Run with: python scripts/render_zimaos_compose.py v0.5.8
+Run with: python scripts/render_zimaos_compose.py v0.6.0
 PyYAML is required for this maintainer-only script.
 """
 
@@ -41,19 +41,17 @@ ALLOWED_BIND_MOUNTS = ("/var/run/docker.sock",)
 # A tag without an entry is an error on purpose: a wrong one-liner published
 # to the store is worse than a failed generation.
 RELEASE_META = {
-    "v0.5.9": {
-        "update_at": "2026-12-06",
+    "v0.6.0": {
+        "update_at": "2026-12-19",
         "notes": {
             "en_US": (
-                "Feature release: shareable memory packs, auditable Auto routing "
-                "decisions, faster memory and knowledge retrieval, revised default "
-                "permissions with credential hard floors, and browser and shell UI "
-                "improvements."
+                "Feature release: macOS Live Activities, provider quota usage "
+                "amounts and currency with Desktop/Web parity, and terminal, "
+                "editor, Git and chat reliability improvements."
             ),
             "ja_JP": (
-                "機能リリース。Memory共有パック、Autoルーティングの判断記録、"
-                "記憶・検索の高速化、認証情報へのハードフロアを含む既定権限の見直し、"
-                "ブラウザとシェルUIの改善など。"
+                "機能リリース。macOS Live Activities、使用額・通貨を含むProvider使用枠の"
+                "Desktop/Web共通対応、ターミナル・エディタ・Git・チャットの信頼性改善など。"
             ),
         },
     },

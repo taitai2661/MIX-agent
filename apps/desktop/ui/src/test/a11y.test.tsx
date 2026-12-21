@@ -235,6 +235,7 @@ describe("thread list and changes panel focus", () => {
         selectedId={null}
         pinned={new Set()}
         running={new Set()}
+        approvals={new Set()}
         renamingId="t1"
         renameDraft="hello"
         onRenameDraftChange={() => undefined}

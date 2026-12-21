@@ -125,7 +125,7 @@ export function ComposerToolbar({
   const showProjectPicker = MODES.some((m) => m.id === "agent");
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2 border-t border-line px-3 pt-2 pb-2.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-2 border-t border-line px-3 pt-2 pb-2">
       <Button
         variant="ghost"
         size="icon"
@@ -308,7 +308,7 @@ export function ComposerToolbar({
                 onClick={() => void onSubmit()}
                 aria-label={t("実行中に追加指示を送る")}
                 title={t("実行中に追加指示を送る")}
-                className="rounded-full shadow-md"
+                className="shrink-0 rounded-full bg-brand text-on-solid hover:bg-brand-hover"
               >
                 <ArrowUp size={16} />
               </Button>
@@ -319,7 +319,7 @@ export function ComposerToolbar({
               onClick={onStop}
               aria-label={t("停止")}
               title={t("停止")}
-              className="shrink-0 rounded-full shadow-md"
+              className="shrink-0 rounded-full bg-surface text-fg shadow-xs"
             >
               <Square size={16} />
             </Button>
@@ -344,7 +344,7 @@ export function ComposerToolbar({
               sendDisabledReason ??
               `${t("送信")} (${sendShortcut === "modifier" ? chord("Mod", "Enter") : "Enter"})`
             }
-            className="shrink-0 rounded-full shadow-md disabled:shadow-none"
+            className="shrink-0 rounded-full bg-brand text-on-solid hover:bg-brand-hover disabled:bg-active disabled:text-faint"
           >
             <ArrowUp size={16} />
           </Button>

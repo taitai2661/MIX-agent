@@ -62,7 +62,21 @@ fn push_sandbox_subpath(profile: &mut String, path: &std::path::Path) -> bool {
 /// `crate::risk`. Keep the three vocabularies aligned.
 #[cfg(target_os = "macos")]
 fn strict_read_denials(root: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let mut out = vec![root.join(".env")];
+    // Keep the workspace and home singletons in step with
+    // `crate::permission::is_secret_path`: any credential the tool-level deny
+    // blocks should also be unreachable at the OS layer when strict mode is on.
+    // Arbitrary `*.pem` files and non-standard `.env.*` names cannot be
+    // enumerated as subpaths, so the tool-level check remains authoritative.
+    let mut out = vec![
+        root.join(".env"),
+        root.join(".env.local"),
+        root.join(".envrc"),
+        root.join(".npmrc"),
+        root.join(".pypirc"),
+        root.join("credentials.json"),
+        root.join("secrets.yaml"),
+        root.join("secrets.yml"),
+    ];
     if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
         for rel in [
             ".ssh",
@@ -71,10 +85,14 @@ fn strict_read_denials(root: &std::path::Path) -> Vec<std::path::PathBuf> {
             ".config/gcloud",
             ".docker",
             ".kube",
+            ".env",
+            ".env.local",
+            ".envrc",
+            ".npmrc",
+            ".pypirc",
         ] {
             out.push(home.join(rel));
         }
-        out.push(home.join(".env"));
     }
     out
 }

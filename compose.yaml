@@ -134,6 +134,8 @@ services:
       PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-http://localhost:8080}"
       # `text` (default) or `json`; see docs/operations.md.
       MIX_LOG_FORMAT: "${MIX_LOG_FORMAT:-text}"
+      # Opt-in per-step phase timings (1/true/yes/on). See docs/operations.md.
+      MIX_RUN_PERF_LOG: "${MIX_RUN_PERF_LOG:-}"
       # Optional: require `Authorization: Bearer <token>` on /metrics. When
       # unset, /metrics only answers loopback/private-network clients; set
       # MIX_METRICS_PUBLIC=1 to publish it to any client.
@@ -383,6 +385,9 @@ services:
     build: {context: ., dockerfile: deploy/docker/Dockerfile, target: egress}
     environment:
       MCP_POLICY_FILE: /policy/mcp-policy.json
+      # The proxy resolves through the same optional DNS security filter as
+      # the app; the settings API writes it into the shared policy volume.
+      MIX_DNS_POLICY_FILE: /policy/policy.json
       LOG_LEVEL: INFO
     volumes: ["policy:/policy:ro"]
     networks: [execution, mcp, internet]

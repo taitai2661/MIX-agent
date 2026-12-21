@@ -91,7 +91,7 @@ async def lifespan(app):
 # formatter when MIX_LOG_FORMAT=json is set.
 configure_logging()
 
-app = FastAPI(title="MIX agent", version="0.5.9", lifespan=lifespan)
+app = FastAPI(title="MIX agent", version="0.6.0", lifespan=lifespan)
 LOGGER = logging.getLogger("mix_agent.http")
 
 

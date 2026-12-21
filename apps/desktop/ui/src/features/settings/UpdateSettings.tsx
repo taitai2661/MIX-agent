@@ -118,7 +118,7 @@ export function UpdateSettings() {
                 aria-valuenow={percent ?? undefined}
               >
                 <div
-                  className="h-full rounded-full bg-brand transition-[width] duration-200"
+                  className="h-full rounded-full bg-brand transition-[width] duration-(--duration-enter) ease-(--ease)"
                   style={{ width: `${percent ?? 5}%` }}
                 />
               </div>

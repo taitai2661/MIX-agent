@@ -7,6 +7,7 @@ import {
   Database,
   Gauge,
   History,
+  RefreshCw,
   Zap,
 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -25,10 +26,11 @@ import {
 import { t, tf } from "@/lib/i18n";
 import { useConversation, useModels, useProviders } from "@/lib/queries";
 import { useRunEvents } from "@/lib/runStore";
-import type { RunUsage, RunView } from "@/lib/types";
+import type { RunUsage, RunView, UsageSummary } from "@/lib/types";
 import { useUi } from "@/lib/ui";
 import { Card, PANEL_BODY, PanelHeader } from "@/components/layout";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorBox, ListSkeleton } from "@/components/shared";
 import { ALL_MODES } from "./composerModes";
 
@@ -276,6 +278,93 @@ function ContextRing({ percent }: { percent: number | null }) {
  *  to the persisted `usage` summary on `runs` rows, so the panel keeps showing
  *  the same numbers after a reload or once the Run has finished.
  */
+/** Totals over locally saved Runs (last 30 days) from the Rust usage summary. */
+function LocalUsageCard() {
+  const summary = useQuery<UsageSummary>({
+    queryKey: ["usage_summary", 30],
+    queryFn: () => api.usageSummary(30),
+    staleTime: 60_000,
+  });
+  if (summary.isError) return <ErrorBox error={summary.error} />;
+  if (!summary.data) return null;
+  const data = summary.data;
+  return (
+    <Card
+      title={t("ローカル利用統計（30日）")}
+      icon={<History size={13} />}
+      action={
+        <div className="flex items-center gap-1">
+          <span className="text-2xs text-faint">
+            {tf("{n} リクエスト", { n: data.requests })}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            onClick={() => void summary.refetch()}
+            disabled={summary.isFetching}
+            title={t("更新")}
+            aria-label={t("更新")}
+          >
+            <RefreshCw
+              size={11}
+              className={summary.isFetching ? "animate-spin" : undefined}
+            />
+          </Button>
+        </div>
+      }
+    >
+      {data.requests === 0 ? (
+        <p className="text-xs text-faint">
+          {t("まだ保存された使用履歴がありません。")}
+        </p>
+      ) : (
+        <>
+          <StatRow
+            label={t("入力トークン")}
+            value={formatTokens(data.inputTokens)}
+          />
+          <StatRow
+            label={t("出力トークン")}
+            value={formatTokens(data.outputTokens)}
+          />
+          <StatRow
+            label={t("合計トークン")}
+            value={formatTokens(data.totalTokens)}
+          />
+          <StatRow
+            label={t("推定コスト")}
+            value={
+              data.pricedRequests > 0
+                ? formatCost(data.costUsd)
+                : t("価格未設定")
+            }
+          />
+          {data.unpricedRequests > 0 && (
+            <StatRow
+              label={t("価格未設定")}
+              value={tf("{n} 件", { n: data.unpricedRequests })}
+            />
+          )}
+          {data.models.slice(0, 5).map((row) => (
+            <div
+              key={row.modelId}
+              className="flex items-baseline justify-between gap-3 text-xs"
+            >
+              <span className="min-w-0 truncate text-muted" title={row.modelId}>
+                {shortModelId(row.modelId)}
+              </span>
+              <span className="shrink-0 font-mono tabular-nums text-fg">
+                {formatTokens(row.totalTokens)} ·{" "}
+                {row.unpriced ? t("価格未設定") : formatCost(row.costUsd)}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+    </Card>
+  );
+}
+
 export function UsagePanel({ embedded = false }: { embedded?: boolean } = {}) {
   const conversationId = useUi((s) => s.conversationId);
   const activityRunId = useUi((s) => s.activityRunId);
@@ -854,6 +943,7 @@ export function UsagePanel({ embedded = false }: { embedded?: boolean } = {}) {
               )}
           </Card>
         )}
+        <LocalUsageCard />
       </div>
     </>
   );

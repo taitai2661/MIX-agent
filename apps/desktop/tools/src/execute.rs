@@ -2,7 +2,7 @@
 //! permission-rule resolver, and the persistent approval storage.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 
 use crate::approval::{ApprovalOutcome, PendingApproval};
@@ -106,6 +106,11 @@ pub struct ToolExecutor {
     /// state/rule/audit mutations that follow cannot interleave with a second
     /// decision (or the expiry reaper) for the same prompt.
     approval_resolve_lock: Arc<Mutex<()>>,
+    /// When enabled, every workspace-mutating edit is forced through the
+    /// approval gate so the user can review the diff before it is applied.
+    /// Stored rules and policy files may still *deny* a call; they cannot
+    /// bypass this review floor.
+    review_edits: Arc<AtomicBool>,
 }
 
 /// The information [`ToolExecutor::resolve_permission`] needs to evaluate a
@@ -284,6 +289,31 @@ impl ToolExecutor {
             headless_approval: Arc::new(std::sync::Mutex::new(None)),
             policy_file: Arc::new(std::sync::RwLock::new(policy_file)),
             approval_resolve_lock: Arc::new(Mutex::new(())),
+            review_edits: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Enable or disable the "review edits before applying" floor.
+    pub fn set_review_edits(&self, enabled: bool) {
+        self.review_edits.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn review_edits_enabled(&self) -> bool {
+        self.review_edits.load(Ordering::Relaxed)
+    }
+
+    /// True when the call can change workspace files and must pass the review
+    /// gate while `review_edits` is on. Shell commands are included because a
+    /// terminal can edit files without going through `edit`/`files`; MCP tools
+    /// are not knowable here and remain governed by their own approval rules.
+    pub fn requires_edit_review(tool_id: &str, args: &serde_json::Value) -> bool {
+        match tool_id {
+            "edit" | "terminal" => true,
+            "files" => matches!(
+                args.get("action").and_then(|v| v.as_str()),
+                Some("write") | Some("delete")
+            ),
+            _ => false,
         }
     }
 
@@ -1590,5 +1620,17 @@ mod tests {
         let (deadline, exhausted) = approval_deadline(now, DEFAULT_APPROVAL_TTL_SECS, Some(-1));
         assert!(exhausted);
         assert_eq!(deadline, now, "no wait may remain once the budget is gone");
+    }
+
+    #[test]
+    fn edit_review_covers_direct_edits_and_shell_commands() {
+        let write = serde_json::json!({ "action": "write" });
+        let read = serde_json::json!({ "action": "read" });
+        let run = serde_json::json!({ "action": "run", "command": "echo hi" });
+        assert!(ToolExecutor::requires_edit_review("edit", &read));
+        assert!(ToolExecutor::requires_edit_review("terminal", &run));
+        assert!(ToolExecutor::requires_edit_review("files", &write));
+        assert!(!ToolExecutor::requires_edit_review("files", &read));
+        assert!(!ToolExecutor::requires_edit_review("grep", &read));
     }
 }

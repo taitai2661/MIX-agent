@@ -11,6 +11,7 @@ import { setLanguage } from "@/lib/i18n";
 import { api } from "@/lib/api";
 import { useUi } from "@/lib/ui";
 import { BrowserPanel } from "./BrowserPanel";
+import { BrowserProvider } from "./BrowserProvider";
 import { displayAddress, normalizeAddress } from "./BrowserToolbar";
 
 vi.mock("@/lib/api", () => ({
@@ -72,8 +73,12 @@ beforeEach(() => {
 
 describe("BrowserPanel", () => {
   it("shows the native surface and the active tab", async () => {
-    render(<BrowserPanel />);
-    expect(await screen.findByText("Example")).toBeInTheDocument();
+    render(
+      <BrowserProvider>
+        <BrowserPanel />
+      </BrowserProvider>,
+    );
+    expect(await screen.findByDisplayValue("example.com")).toBeInTheDocument();
     // The title and the omnibox are fed by the same info refresh, but the
     // toolbar updates its address in a passive effect. Wait for that effect
     // instead of asserting immediately after the title appears: under a loaded
@@ -89,8 +94,12 @@ describe("BrowserPanel", () => {
   });
 
   it("opens a new tab when the title bar start-page event is dispatched", async () => {
-    render(<BrowserPanel />);
-    await screen.findByText("Example");
+    render(
+      <BrowserProvider>
+        <BrowserPanel />
+      </BrowserProvider>,
+    );
+    await screen.findByDisplayValue("example.com");
     vi.clearAllMocks();
     await act(async () => {
       window.dispatchEvent(new CustomEvent("mix:browser-new-tab"));
@@ -104,15 +113,23 @@ describe("BrowserPanel", () => {
 
   it("shows the thread prompt without a workspace", async () => {
     useUi.setState({ workspaceId: null });
-    render(<BrowserPanel />);
+    render(
+      <BrowserProvider>
+        <BrowserPanel />
+      </BrowserProvider>,
+    );
     expect(
       await screen.findByText("スレッドを開始するとブラウザを使えます。"),
     ).toBeInTheDocument();
   });
 
   it("reports the surface rectangle to Rust", async () => {
-    render(<BrowserPanel />);
-    await screen.findByText("Example");
+    render(
+      <BrowserProvider>
+        <BrowserPanel />
+      </BrowserProvider>,
+    );
+    await screen.findByDisplayValue("example.com");
     await waitFor(() =>
       expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
         WORKSPACE,
@@ -122,8 +139,12 @@ describe("BrowserPanel", () => {
   });
 
   it("hides the native view while a modal dialog overlay is open", async () => {
-    const { unmount } = render(<BrowserPanel />);
-    await screen.findByText("Example");
+    const { unmount } = render(
+      <BrowserProvider>
+        <BrowserPanel />
+      </BrowserProvider>,
+    );
+    await screen.findByDisplayValue("example.com");
     await waitFor(() =>
       expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
         WORKSPACE,
@@ -162,13 +183,15 @@ describe("BrowserPanel", () => {
     }
     const user = userEvent.setup();
     const { unmount } = render(
-      <>
-        <BrowserPanel />
-        <AppMenu />
-      </>,
+      <BrowserProvider>
+        <>
+          <BrowserPanel />
+          <AppMenu />
+        </>
+      </BrowserProvider>,
     );
     try {
-      await screen.findByText("Example");
+      await screen.findByDisplayValue("example.com");
       await waitFor(() =>
         expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
           WORKSPACE,
@@ -202,8 +225,12 @@ describe("BrowserPanel", () => {
   it("hides the native view while the approval drawer is open", async () => {
     useUi.setState({ approvalsOpen: true });
     try {
-      render(<BrowserPanel />);
-      await screen.findByText("Example");
+      render(
+        <BrowserProvider>
+          <BrowserPanel />
+        </BrowserProvider>,
+      );
+      await screen.findByDisplayValue("example.com");
       await waitFor(() =>
         expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
           WORKSPACE,
@@ -216,9 +243,13 @@ describe("BrowserPanel", () => {
   });
 
   it("detects the occlusion attribute toggle and restores visibility", async () => {
-    const { unmount } = render(<BrowserPanel />);
+    const { unmount } = render(
+      <BrowserProvider>
+        <BrowserPanel />
+      </BrowserProvider>,
+    );
     try {
-      await screen.findByText("Example");
+      await screen.findByDisplayValue("example.com");
       await waitFor(() =>
         expect(mockedApi.browserSurfaceBounds).toHaveBeenCalledWith(
           WORKSPACE,

@@ -5,6 +5,7 @@ import { t, useLanguage } from "@/lib/i18n";
 import { useUi } from "@/lib/ui";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Segmented, SegmentedOption } from "@/components/ui/segmented";
 import { ErrorBox } from "@/components/shared";
 import {
   ComposerAttachments,
@@ -19,6 +20,7 @@ import {
   SHARED_EMPTY_PROVIDERS,
   useChatComposerContext,
 } from "./ChatComposerContext";
+import { ALL_MODES } from "./composerModes";
 import type { ComposerMode, ComposerProps } from "./composerTypes";
 import { collectPasteImages, useComposerState } from "./useComposerState";
 
@@ -52,6 +54,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const modelsPending = props.modelsPending ?? ctx?.modelsPending ?? false;
   const projectsPending =
     props.projectsPending ?? ctx?.projectsPending ?? false;
+  const modelsError = props.modelsError ?? ctx?.modelsError ?? null;
+  const providersError = props.providersError ?? ctx?.providersError ?? null;
+  const projectsError = props.projectsError ?? ctx?.projectsError ?? null;
+  const dataError = modelsError ?? providersError ?? projectsError;
+  const onDataRetry = props.onDataRetry ?? ctx?.onDataRetry;
   const { busy, onSend, onStop, onSteer, draftKey = null } = props;
 
   const activeProject = projects.find((p) => p.id === projectId);
@@ -86,6 +93,12 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   });
 
   const canSteer = busy && !!onSteer && state.draft.trim().length > 0;
+  // DSH keeps the mode switch visible above the composer instead of hiding it
+  // behind a menu. The toolbar keeps its compact dropdown for narrow panels.
+  const visibleModes =
+    allowedModes && allowedModes.length > 0
+      ? ALL_MODES.filter((m) => allowedModes.includes(m.id))
+      : ALL_MODES;
 
   const placeholder =
     mode === "plan"
@@ -108,6 +121,25 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             allowedModes={allowedModes}
           />
         )}
+        {visibleModes.length > 1 && (
+          <Segmented
+            aria-label={t("モード")}
+            className="w-fit max-w-full self-start"
+          >
+            {visibleModes.map((m) => (
+              <SegmentedOption
+                key={m.id}
+                value={m.id}
+                label={t(m.hint)}
+                selected={m.id === mode}
+                onSelect={setMode}
+              >
+                <m.Icon size={13} aria-hidden="true" />
+                <span className="truncate">{t(m.label)}</span>
+              </SegmentedOption>
+            ))}
+          </Segmented>
+        )}
         <div
           onDragOver={(e) => {
             if ([...(e.dataTransfer?.types ?? [])].includes("Files")) {
@@ -128,12 +160,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             }
           }}
           className={cn(
-            "relative flex flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-sm",
-            "transition-[border-color,box-shadow] duration-200 ease-out",
-            "hover:border-line-strong",
-            "focus-within:border-brand/60 focus-within:shadow-md focus-within:ring-4 focus-within:ring-brand/10",
+            "relative flex flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-xs",
+            "transition-[border-color,box-shadow] duration-(--duration-panel) ease-(--ease)",
+            // The input itself owns focus; a four-pixel blue ring around the
+            // whole composer made the quiet centre column shout. Keep the
+            // accent on the send button and on selection instead.
+            "focus-within:border-line-strong",
             state.isDragging &&
-              "border-brand ring-4 ring-brand/20 bg-brand-soft/20",
+              "border-brand ring-2 ring-brand/20 bg-brand-soft/20",
           )}
         >
           {state.isDragging && <ComposerDropOverlay />}
@@ -155,6 +189,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             )}
             <textarea
               ref={state.textareaRef}
+              data-composer-input
               rows={1}
               aria-label={t("メッセージを入力")}
               aria-describedby="composer-hints"
@@ -201,7 +236,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                 }
               }}
               onKeyDown={state.onKeyDown}
-              className="max-h-56 min-h-16 w-full resize-none bg-transparent px-5 pt-4 pb-3 text-base leading-6 text-fg placeholder:text-faint outline-none"
+              className="max-h-56 min-h-14 w-full resize-none bg-transparent px-4 pt-3 pb-2 text-base leading-6 text-fg placeholder:text-faint outline-none"
             />
           </div>
 
@@ -293,6 +328,18 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           />
         )}
 
+        {dataError != null && (
+          <ErrorBox
+            error={dataError}
+            action={onDataRetry ? t("再試行") : undefined}
+            onAction={onDataRetry}
+          />
+        )}
+        {state.voiceError && (
+          <Alert tone="danger" role="status">
+            {state.voiceError}
+          </Alert>
+        )}
         {state.visionWarning && (
           <Alert tone="warning">
             {t("画像を添付するにはVision対応モデルを選択してください")}

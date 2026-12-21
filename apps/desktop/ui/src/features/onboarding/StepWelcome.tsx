@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import {
   ArrowRight,
   FolderTree,
@@ -39,9 +40,11 @@ const CAPABILITIES = [
 export function StepWelcome({
   onDone,
   onDefer,
+  headingRef,
 }: {
   onDone: () => void;
   onDefer: () => void;
+  headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const locale = useUi((s) => s.locale);
   const setLocale = useUi((s) => s.setLocale);
@@ -56,18 +59,21 @@ export function StepWelcome({
   };
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-3">
-        <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-2xs font-medium text-muted shadow-xs">
-          <Sparkles size={11} className="text-brand" aria-hidden="true" />
+        <span className="w-fit text-2xs font-medium text-muted">
           {t("初回セットアップ")}
         </span>
-        <h2 className="text-3xl font-semibold tracking-tight text-fg">
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="text-display font-medium tracking-tight text-fg"
+        >
           {t("ようこそ")}
-        </h2>
+        </h1>
         <p className="max-w-lg text-sm leading-6 text-muted">
           {t("ローカルで動く AI ワークスペースです。")}{" "}
-          {t("3 つのステップで、すぐに使い始められます。")}
+          {t("3 つの設定で、すぐに使い始められます。")}
         </p>
       </div>
 
@@ -75,13 +81,13 @@ export function StepWelcome({
         {CAPABILITIES.map(({ Icon, title, body }) => (
           <li
             key={title}
-            className="flex items-start gap-3 rounded-xl border border-line bg-surface p-3.5 shadow-xs transition-[border-color,box-shadow] duration-150 hover:border-line-strong hover:shadow-sm"
+            className="flex items-start gap-3 rounded-xl border border-line bg-surface p-3.5 shadow-xs transition-[border-color,box-shadow] duration-(--duration-feedback) ease-(--ease) hover:border-line-strong hover:shadow-sm"
           >
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-inset text-muted">
               <Icon size={15} aria-hidden="true" />
             </span>
             <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-xs font-semibold text-fg">{t(title)}</span>
+              <span className="text-xs font-medium text-fg">{t(title)}</span>
               <span className="text-xs leading-5 text-muted">{t(body)}</span>
             </span>
           </li>
@@ -93,7 +99,7 @@ export function StepWelcome({
           <ShieldCheck size={15} aria-hidden="true" />
         </span>
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-xs font-semibold text-fg">
+          <span className="text-xs font-medium text-fg">
             {t("ローカル実行と安全設計")}
           </span>
           <span className="text-xs leading-5 text-muted">
@@ -125,7 +131,7 @@ export function StepWelcome({
           {t("始める")}
           <ArrowRight
             size={14}
-            className="transition-transform duration-150 group-hover:translate-x-0.5"
+            className="transition-transform duration-(--duration-feedback) ease-(--ease) group-hover:translate-x-0.5"
             aria-hidden="true"
           />
         </Button>

@@ -1,0 +1,18 @@
+# Capability for the tray popover WebView only.
+#
+# The panel is a second local React entry that talks to the Rust core through
+# the same `#[tauri::command]` handlers as the main shell. It needs to listen
+# for status snapshot events (`core:event:default`), and nothing else from the
+# plugin surface; hiding is done through the `agent_status_hide_panel` command
+# so no window-control permission has to be granted here.
+
+"$schema" = "../gen/schemas/desktop-schema.json"
+
+identifier = "tray-panel"
+description = "Minimal capability for the tray popover panel WebView"
+webviews = ["tray-panel"]
+
+permissions = [
+  "core:event:default",
+  "core:app:default",
+]

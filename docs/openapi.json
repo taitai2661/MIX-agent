@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MIX agent",
-    "version": "0.5.9"
+    "version": "0.6.0"
   },
   "paths": {
     "/health": {
@@ -10333,6 +10333,39 @@
           "resets_at": {
             "type": "integer",
             "title": "Resets At"
+          },
+          "used_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Amount"
+          },
+          "limit_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Amount"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
           }
         },
         "additionalProperties": true,
@@ -10957,6 +10990,16 @@
               }
             ],
             "title": "Network Mode"
+          },
+          "dns_filter": {
+            "type": "string",
+            "enum": [
+              "off",
+              "cloudflare_malware",
+              "cloudflare_family"
+            ],
+            "title": "Dns Filter",
+            "default": "off"
           },
           "browser_enabled": {
             "type": "boolean",
@@ -11761,6 +11804,11 @@
             "type": "boolean",
             "title": "Unpriced"
           },
+          "subscription": {
+            "type": "boolean",
+            "title": "Subscription",
+            "default": false
+          },
           "provider_name": {
             "anyOf": [
               {
@@ -11841,6 +11889,11 @@
           "unpriced": {
             "type": "boolean",
             "title": "Unpriced"
+          },
+          "subscription": {
+            "type": "boolean",
+            "title": "Subscription",
+            "default": false
           }
         },
         "type": "object",
@@ -11899,6 +11952,11 @@
           "estimated_requests": {
             "type": "integer",
             "title": "Estimated Requests"
+          },
+          "subscription_requests": {
+            "type": "integer",
+            "title": "Subscription Requests",
+            "default": 0
           }
         },
         "type": "object",

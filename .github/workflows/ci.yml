@@ -11,7 +11,7 @@ permissions:
 # CI is blocking: a failing job fails the workflow, so the release preflight
 # in `require-green-ci` cannot publish a build that failed tests, lint, parity
 # gates, secret scanning or dependency audits. Numeric gates are contractual
-# (coverage 60%, recall/MRR 0.95, noise 0.6, pyright warning budget 23).
+# (coverage 60%, recall/MRR 0.95, noise 0.6, pyright warning budget 0).
 #
 # A push that supersedes an in-flight run on the same ref cancels it; without
 # this the three-OS Rust matrix keeps burning runners on stale commits.
@@ -83,7 +83,7 @@ jobs:
         run: python3 scripts/check-async-db.py
       - name: Pyright (type check + warning budget)
         working-directory: apps/server
-        run: uv run python ../../scripts/check-pyright-budget.py --max-warnings 15
+        run: uv run python ../../scripts/check-pyright-budget.py --max-warnings 0
       - name: OpenAPI schema is committed
         working-directory: apps/server
         env:
@@ -200,6 +200,11 @@ jobs:
         run: |
           python3 scripts/sync-chatgpt-contract.py --check
           python3 scripts/check-chatgpt-parity.py
+      # API-key provider quotas (OpenCode Go/Zen, OpenRouter) are implemented
+      # separately in Rust and Python; keep presets, cache semantics and error
+      # status mapping aligned across editions.
+      - name: Provider quota contract parity check
+        run: python3 scripts/check-quota-parity.py
       # Skill packages are shared by both editions; a cap that differs makes
       # one edition import a bundle the other refuses (or silently truncates).
       - name: Skill package parity check
@@ -491,6 +496,12 @@ jobs:
       - name: cargo test
         working-directory: apps/desktop
         run: cargo test --workspace
+
+      # The Swift Live Activity model and the Rust wire fixture must stay in
+      # lockstep. On runners without macOS SDK 27.3 the script skips itself.
+      - name: Live Activity Rust/Swift contract check
+        if: matrix.os == 'macos-latest'
+        run: bash apps/desktop/app/macos/check-contract.sh
 
       # Rust had no coverage floor: the three-OS matrix only proved that tests
       # pass, not which code they touch. Core and storage own the engine and

@@ -284,10 +284,11 @@ async def restore(db, raw, password, recovering=False):
     setting_data = setting[0]["data"] if setting else {}
     domains = setting_data.get("allowed_domains", [])
     mode = setting_data.get("network_mode")
+    dns_filter = setting_data.get("dns_filter")
     # The database swap is durable now. A policy-file failure must not leave
     # the recovery journal behind (the next boot would re-apply the rollback);
     # startup reconciles the file from the restored settings.
-    egress_policy.write_policy_best_effort(domains, mode)
+    egress_policy.write_policy_best_effort(domains, mode, dns_filter)
     journal.unlink(missing_ok=True)
     recovery_key.unlink(missing_ok=True)
     return {"ok": True, "relogin_required": True}

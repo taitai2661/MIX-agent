@@ -1,4 +1,5 @@
 import {
+  Activity,
   Folder,
   FolderTree,
   PanelLeft,
@@ -6,11 +7,18 @@ import {
   Search,
 } from "lucide-react";
 import { useUi, type View } from "@/lib/ui";
-import { t } from "@/lib/i18n";
+import { t, tf } from "@/lib/i18n";
 import { chord } from "@/lib/platform";
 import type { ProjectView } from "@/lib/types";
+import { isPanelAvailable, RIGHT_PANEL_TABS } from "@/lib/panelTabs";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/layout";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ActiveRunsIndicator } from "./ActiveRunsIndicator";
 import { ApprovalIndicator } from "./ApprovalIndicator";
 import { StatusMenu } from "./StatusMenu";
@@ -34,9 +42,10 @@ export interface TitlebarProps {
 }
 
 /** App title bar: sidebar toggle, surface switcher, thread title, search,
- * status/approval chips, file tree and window controls. The panel switcher is
- * the always-visible `PanelTabStrip` below this bar. Extracted from `App.tsx`
- * so the shell root stays focused on view routing. */
+ * status/approval chips, file tree and window controls. Panel tabs live in
+ * the right panel's own `UnifiedTabStrip`; the panel menu here opens docked
+ * surfaces while the panel is closed. Extracted from `App.tsx` so the shell
+ * root stays focused on view routing. */
 export function Titlebar({
   autoCheck,
   threadTitle,
@@ -53,6 +62,10 @@ export function Titlebar({
   const fileTreeOpen = useUi((s) => s.fileTreeOpen);
   const toggleFileTree = useUi((s) => s.toggleFileTree);
   const setPaletteOpen = useUi((s) => s.setPaletteOpen);
+  const setRightPanel = useUi((s) => s.setRightPanel);
+  const panelSurfaces = RIGHT_PANEL_TABS.filter((tab) =>
+    isPanelAvailable(tab.value, agentSurface),
+  );
 
   const openStartPage = () => {
     openBrowserPanel("user");
@@ -64,7 +77,7 @@ export function Titlebar({
 
   return (
     <header
-      className="app-titlebar relative z-20 flex h-titlebar shrink-0 items-center gap-1.5 border-b border-line bg-bg/85 px-3 backdrop-blur-md"
+      className="app-titlebar relative z-20 flex h-titlebar shrink-0 items-center gap-1.5 border-b border-line bg-bg-veil px-3 backdrop-blur-md"
       data-tauri-drag-region="deep"
     >
       <Button
@@ -79,7 +92,9 @@ export function Titlebar({
       </Button>
       <SurfaceSwitcher />
       <span className="mx-0.5 h-4 w-px shrink-0 bg-line" aria-hidden="true" />
-      <h1 className="min-w-0 flex-1 truncate text-sm font-medium text-fg">
+      {/* Not an `<h1>`: each page owns the document's single heading. This is
+          just the current thread/page name in the chrome. */}
+      <div className="min-w-0 flex-1 truncate text-sm font-medium text-fg">
         {view === "chat"
           ? (threadTitle ?? (agentSurface ? t("エージェント") : t("チャット")))
           : t(VIEW_TITLES[view])}
@@ -107,7 +122,7 @@ export function Titlebar({
               <span>{t("プロジェクト未選択")}</span>
             </button>
           ))}
-      </h1>
+      </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
         <button
@@ -116,18 +131,34 @@ export function Titlebar({
           aria-label={t("スレッド・メッセージ・コマンドを検索…")}
           aria-keyshortcuts="meta+k ctrl+k"
           title={`${t("コマンドパレット")} · ${chord("Mod", "K")}`}
-          className={
-            "flex h-7 min-w-7 items-center gap-2 rounded-lg border border-line bg-surface px-2 " +
-            "text-xs text-faint shadow-xs transition-colors duration-100 hover:border-line-strong hover:text-muted " +
-            "md:min-w-44 md:px-2.5"
-          }
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-(--duration-feedback) hover:bg-hover hover:text-fg"
         >
           <Search size={13} aria-hidden="true" />
-          <span className="hidden flex-1 text-start md:inline">
-            {t("検索")}
-          </span>
-          <Kbd className="hidden md:inline-flex">{chord("Mod", "K")}</Kbd>
         </button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title={t("パネルを開く")}
+              aria-label={t("パネルを開く")}
+            >
+              <Activity size={16} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-44">
+            <DropdownMenuLabel>{t("パネルを開く")}</DropdownMenuLabel>
+            {panelSurfaces.map((panel) => (
+              <DropdownMenuItem
+                key={panel.value}
+                onSelect={() => setRightPanel(panel.value)}
+              >
+                <span className="flex-1">{t(panel.label)}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         <ActiveRunsIndicator />
         <StatusMenu autoCheck={autoCheck} />
@@ -158,14 +189,14 @@ export function Titlebar({
             size="icon-sm"
             className="relative"
             onClick={openStartPage}
-            title={`${t("ブラウザ")} · ${t("新しいタブ")}`}
-            aria-label={`${t("ブラウザ")} · ${t("新しいタブ")}`}
+            title={tf("ブラウザを新しいタブで開く", {})}
+            aria-label={tf("ブラウザを新しいタブで開く", {})}
           >
             <PanelRight size={16} />
             {changedFiles > 0 && (
               <span
                 aria-hidden="true"
-                className="absolute -top-0.5 -right-0.5 grid min-w-3.5 place-items-center rounded-full bg-brand px-0.5 font-mono text-3xs leading-none text-on-solid"
+                className="absolute -top-0.5 -right-0.5 grid min-w-3.5 place-items-center rounded-full bg-fg px-0.5 font-mono text-3xs leading-none text-bg"
               >
                 {changedFiles > 99 ? "99+" : changedFiles}
               </span>

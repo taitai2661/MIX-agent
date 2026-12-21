@@ -51,7 +51,7 @@ const ApprovalDrawer = lazy(() =>
 );
 import { Sidebar } from "./features/shell/Sidebar";
 import { RightPanel } from "./features/shell/RightPanel";
-import { PanelTabStrip } from "./features/shell/PanelTabStrip";
+import { BrowserProvider } from "./features/browser/BrowserProvider";
 import { Titlebar, VIEW_TITLES } from "./features/shell/Titlebar";
 const CommandPalette = lazy(() =>
   import("./features/shell/CommandPalette").then((m) => ({
@@ -91,7 +91,7 @@ function PaneFallback() {
       role="status"
       aria-busy="true"
     >
-      <Spinner size={16} label={t("読み込み中…")} />
+      <Spinner label={t("読み込み中…")} />
     </div>
   );
 }
@@ -236,7 +236,7 @@ export function App() {
   if (!onboarding.ready) {
     return (
       <div className="flex h-full items-center justify-center bg-bg">
-        <Spinner size={16} label={t("読み込み中…")} />
+        <Spinner label={t("読み込み中…")} />
       </div>
     );
   }
@@ -246,7 +246,7 @@ export function App() {
       <Suspense
         fallback={
           <div className="flex h-full items-center justify-center bg-bg">
-            <Spinner size={16} label={t("読み込み中…")} />
+            <Spinner label={t("読み込み中…")} />
           </div>
         }
       >
@@ -259,112 +259,117 @@ export function App() {
   }
 
   // Full view morphs any right-panel tab into the centre column. The sidebar
-  // stays; the tab bar stays on top, so switching tabs does not close the
-  // workspace panel. The browser is the only tab that needs a native WebView,
-  // but activity/usage/changes benefit from the same room to breathe.
+  // stays; the tab strip moves with the panel, so switching tabs does not close
+  // the workspace panel. The browser is the only tab that needs a native
+  // WebView, but activity/usage/changes benefit from the same room to breathe.
   // `panelFull` is derived above, before the onboarding gate's early returns.
 
   return (
-    <div className="relative flex h-full min-w-0 flex-col bg-bg">
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-1.5 focus:text-sm focus:shadow-pop"
-        onClick={(e) => {
-          e.preventDefault();
-          document.getElementById("main-content")?.focus();
-        }}
-      >
-        {t("メインコンテンツへ移動")}
-      </a>
-      <Titlebar
-        autoCheck={settings.data?.auto_check_updates === true}
-        threadTitle={threadTitle}
-        agentSurface={agentSurface}
-        activeProject={activeProject}
-        changedFiles={changedFiles}
-      />
-      <PanelTabStrip changedFiles={changedFiles} />
-
-      <HealthBanner />
-      <SandboxBanner />
-      <RecoveryBanner />
-      <QuitGuard />
-
-      <div ref={setShellRow} className="relative flex min-h-0 min-w-0 flex-1">
-        <Sidebar cap={panelBounds.cap} />
-        <section
-          id="main-content"
-          tabIndex={-1}
-          aria-label={
-            view === "chat"
-              ? (threadTitle ??
-                (agentSurface ? t("エージェント") : t("チャット")))
-              : t(VIEW_TITLES[view])
-          }
-          className={cn(
-            "flex min-w-0 flex-1 flex-col bg-bg outline-none",
-            // In full view the right panel takes this column over. Hiding the
-            // section instead of unmounting it keeps the chat (composer draft,
-            // scroll position) alive across the transition.
-            panelFull && "hidden",
-          )}
+    <BrowserProvider>
+      <div className="relative flex h-full min-w-0 flex-col bg-bg">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-1 focus:left-1 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-1.5 focus:text-sm focus:shadow-pop"
+          onClick={(e) => {
+            e.preventDefault();
+            document.getElementById("main-content")?.focus();
+          }}
         >
-          {/* The menu / shortcut path goes through `newThread` and creates the
-              conversation on first send, so there is no request to fail here. */}
-          <div className="flex min-h-0 flex-1 flex-row">
-            {view === "chat" && agentSurface && fileTreeOpen && (
-              <Suspense fallback={<PaneFallback />}>
-                <FileTreePane cap={panelBounds.cap} />
-              </Suspense>
+          {t("メインコンテンツへ移動")}
+        </a>
+        <Titlebar
+          autoCheck={settings.data?.auto_check_updates === true}
+          threadTitle={threadTitle}
+          agentSurface={agentSurface}
+          activeProject={activeProject}
+          changedFiles={changedFiles}
+        />
+
+        <HealthBanner />
+        <SandboxBanner />
+        <RecoveryBanner />
+        <QuitGuard />
+
+        <div ref={setShellRow} className="relative flex min-h-0 min-w-0 flex-1">
+          <Sidebar cap={panelBounds.cap} />
+          <main
+            id="main-content"
+            tabIndex={-1}
+            aria-label={
+              view === "chat"
+                ? (threadTitle ??
+                  (agentSurface ? t("エージェント") : t("チャット")))
+                : t(VIEW_TITLES[view])
+            }
+            className={cn(
+              "flex min-w-0 flex-1 flex-col bg-bg outline-none",
+              // In full view the right panel takes this column over. Hiding the
+              // main landmark instead of unmounting it keeps the chat (composer draft,
+              // scroll position) alive across the transition.
+              panelFull && "hidden",
             )}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              {view === "chat" && (
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  <Suspense fallback={<PaneFallback />}>
-                    <ChatPane />
-                  </Suspense>
-                </div>
-              )}
-              {view !== "chat" && (
+          >
+            {/* The menu / shortcut path goes through `newThread` and creates the
+              conversation on first send, so there is no request to fail here. */}
+            <div className="flex min-h-0 flex-1 flex-row">
+              {view === "chat" && agentSurface && fileTreeOpen && (
                 <Suspense fallback={<PaneFallback />}>
-                  {view === "agents" && <AgentsPane />}
-                  {view === "projects" && <ProjectsPane />}
-                  {view === "schedules" && <SchedulesPane />}
-                  {view === "settings" && (
-                    <PaneErrorBoundary name="SettingsPane" resetKeys={[view]}>
-                      <SettingsPane />
-                    </PaneErrorBoundary>
-                  )}
+                  <FileTreePane cap={panelBounds.cap} />
                 </Suspense>
               )}
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {view === "chat" && (
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <Suspense fallback={<PaneFallback />}>
+                      <ChatPane />
+                    </Suspense>
+                  </div>
+                )}
+                {view !== "chat" && (
+                  <Suspense fallback={<PaneFallback />}>
+                    {view === "agents" && <AgentsPane />}
+                    {view === "projects" && <ProjectsPane />}
+                    {view === "schedules" && <SchedulesPane />}
+                    {view === "settings" && (
+                      <PaneErrorBoundary name="SettingsPane" resetKeys={[view]}>
+                        <SettingsPane />
+                      </PaneErrorBoundary>
+                    )}
+                  </Suspense>
+                )}
+              </div>
             </div>
-          </div>
-        </section>
-        {view === "chat" && (
-          <PaneErrorBoundary name="RightPanel" resetKeys={[view, agentSurface]}>
-            <RightPanel
-              rightMax={panelBounds.rightMax}
-              rowWidth={panelBounds.rowWidth}
-            />
-          </PaneErrorBoundary>
+          </main>
+          {view === "chat" && (
+            <PaneErrorBoundary
+              name="RightPanel"
+              resetKeys={[view, agentSurface]}
+            >
+              <RightPanel
+                rightMax={panelBounds.rightMax}
+                rowWidth={panelBounds.rowWidth}
+                changedFiles={changedFiles}
+              />
+            </PaneErrorBoundary>
+          )}
+        </div>
+        {approvalsOpen && (
+          <Suspense fallback={null}>
+            <ApprovalDrawer />
+          </Suspense>
         )}
+        {paletteOpen && (
+          <Suspense fallback={null}>
+            <CommandPalette />
+          </Suspense>
+        )}
+        {shortcutsOpen && (
+          <Suspense fallback={null}>
+            <ShortcutHelp />
+          </Suspense>
+        )}
+        <Toaster />
       </div>
-      {approvalsOpen && (
-        <Suspense fallback={null}>
-          <ApprovalDrawer />
-        </Suspense>
-      )}
-      {paletteOpen && (
-        <Suspense fallback={null}>
-          <CommandPalette />
-        </Suspense>
-      )}
-      {shortcutsOpen && (
-        <Suspense fallback={null}>
-          <ShortcutHelp />
-        </Suspense>
-      )}
-      <Toaster />
-    </div>
+    </BrowserProvider>
   );
 }

@@ -33,6 +33,8 @@ import { PanelHeader } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/input";
+import { Segmented, SegmentedOption } from "@/components/ui/segmented";
+import { cn } from "@/lib/cn";
 import { GitStatusBadge } from "@/components/ui/status";
 import { EmptyState, ErrorAlert, ListSkeleton } from "@/components/shared";
 import { gitStatusLabel, gitStatusLetter, gitStatusTone } from "@/lib/git";
@@ -92,7 +94,7 @@ function isTextFile(name: string): boolean {
 const rowClass = [
   "flex h-row w-full cursor-pointer items-center gap-1.5 rounded-lg",
   "pe-1.5 ps-1.5 text-start text-xs text-muted",
-  "transition-colors duration-75 hover:bg-hover hover:text-fg",
+  "transition-colors duration-(--duration-feedback) ease-(--ease) hover:bg-hover hover:text-fg",
 ].join(" ");
 
 interface TreeContext {
@@ -225,7 +227,7 @@ const DirRows = memo(function DirRows({
               }}
               title={tf("スレッドに入力 (@{path})", { path: childPath })}
               aria-label={t("スレッドに入力")}
-              className="absolute right-1 hidden bg-surface shadow-xs hover:bg-surface hover:text-brand group-hover/row:flex group-focus-within/row:flex"
+              className="absolute right-1 hidden bg-surface shadow-xs hover:bg-surface hover:text-fg group-hover/row:flex group-focus-within/row:flex"
             >
               <AtSign size={11} />
             </Button>
@@ -268,13 +270,27 @@ export function FileTreePane({ cap = null }: { cap?: number | null }) {
   );
   const [showHidden, setShowHidden] = useState(false);
   const [filter, setFilter] = useState("");
+  const [searchMode, setSearchMode] = useState<"files" | "content">("files");
   const deferredFilter = useDeferredValue(filter.trim());
+  // Content search walks files on the Rust side; wait until typing settles so
+  // every keystroke does not start another walk.
+  const [contentQuery, setContentQuery] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setContentQuery(filter.trim()), 180);
+    return () => window.clearTimeout(timer);
+  }, [filter]);
   // The backend already walks the tree with the project's .gitignore rules;
   // reusing it keeps search results identical to what the agent can read.
   const search = useQuery({
     queryKey: ["workspace_files", root, deferredFilter],
     queryFn: () => api.findWorkspaceFiles(root!, deferredFilter, 80),
-    enabled: !!root && deferredFilter.length > 0,
+    enabled: !!root && deferredFilter.length > 0 && searchMode === "files",
+    staleTime: 10_000,
+  });
+  const contentSearch = useQuery({
+    queryKey: ["workspace_content_search", root, contentQuery],
+    queryFn: () => api.searchWorkspaceContent(root!, contentQuery, 200),
+    enabled: !!root && contentQuery.length > 0 && searchMode === "content",
     staleTime: 10_000,
   });
   // Only persist after a user toggle, otherwise the mount-time effect would
@@ -469,22 +485,85 @@ export function FileTreePane({ cap = null }: { cap?: number | null }) {
         />
 
         {root && (
-          <div className="shrink-0 px-2 pb-1.5">
+          <div className="flex shrink-0 flex-col gap-1 px-2 pb-1.5">
             <SearchField
               icon={<Search size={12} />}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder={t("ファイルを検索")}
-              aria-label={t("ファイルを検索")}
+              placeholder={
+                searchMode === "files"
+                  ? t("ファイルを検索")
+                  : t("ファイル内容を検索")
+              }
+              aria-label={
+                searchMode === "files"
+                  ? t("ファイルを検索")
+                  : t("ファイル内容を検索")
+              }
               {...(filter
                 ? { onClear: () => setFilter(""), clearLabel: t("クリア") }
                 : {})}
             />
+            <Segmented aria-label={t("検索モード")}>
+              <SegmentedOption
+                value="files"
+                selected={searchMode === "files"}
+                onSelect={setSearchMode}
+                icon={<File size={11} />}
+              >
+                {t("ファイル名")}
+              </SegmentedOption>
+              <SegmentedOption
+                value="content"
+                selected={searchMode === "content"}
+                onSelect={setSearchMode}
+                icon={<Search size={11} />}
+              >
+                {t("内容")}
+              </SegmentedOption>
+            </Segmented>
           </div>
         )}
 
         {root ? (
-          deferredFilter ? (
+          deferredFilter && searchMode === "content" ? (
+            <div
+              aria-label={t("検索結果")}
+              className="stable-scroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5"
+            >
+              {contentSearch.isPending ? (
+                <ListSkeleton rows={3} />
+              ) : contentSearch.isError ? (
+                <ErrorAlert error={contentSearch.error} />
+              ) : (contentSearch.data ?? []).length === 0 ? (
+                <EmptyState compact title={t("一致する内容がありません")} />
+              ) : (
+                (contentSearch.data ?? []).map((match, index) => (
+                  <button
+                    key={`${match.path}:${match.line}:${index}`}
+                    type="button"
+                    onClick={() => openFilePreview(match.path, match.line)}
+                    title={`${match.path}:${match.line}`}
+                    className={cn(
+                      rowClass,
+                      "flex-col items-start gap-0.5 py-1 text-start",
+                    )}
+                  >
+                    <span className="flex w-full min-w-0 items-center gap-1">
+                      <File size={12} className="shrink-0 text-faint" />
+                      <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted">
+                        {match.path}
+                        <span className="text-faint">:{match.line}</span>
+                      </span>
+                    </span>
+                    <span className="line-clamp-2 w-full pl-4 font-mono text-2xs break-all text-fg">
+                      {match.preview.trim()}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          ) : deferredFilter ? (
             // Keyboard travel is delegated from the container to its native
             // buttons, the same pattern the thread sidebar uses.
             // eslint-disable-next-line jsx-a11y/no-static-element-interactions

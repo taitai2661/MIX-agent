@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setLanguage } from "@/lib/i18n";
 import { createTimeline } from "@/lib/runEvents";
@@ -66,6 +66,26 @@ vi.mock("@/lib/api", () => ({
       message_count: 1,
       project_id: null,
       workspace_id: null,
+    })),
+    usageSummary: vi.fn(async () => ({
+      days: 30,
+      requests: 2,
+      inputTokens: 100,
+      outputTokens: 50,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalTokens: 150,
+      costUsd: 0.01,
+      pricedRequests: 2,
+      unpricedRequests: 0,
+      models: [
+        {
+          modelId: "p:gpt-4o",
+          totalTokens: 150,
+          costUsd: 0.01,
+          unpriced: false,
+        },
+      ],
     })),
   },
 }));
@@ -148,5 +168,50 @@ describe("UsagePanel", () => {
     expect(await screen.findByText("モデル詳細")).toBeInTheDocument();
     expect(await screen.findByText("GPT-4o")).toBeInTheDocument();
     expect(screen.getByText("128K")).toBeInTheDocument();
+  });
+
+  it("shows the local usage summary and refreshes it on demand", async () => {
+    useUi.setState({ conversationId: "conv-1", activityRunId: null });
+    vi.mocked(api.listRuns).mockResolvedValueOnce([]);
+    vi.mocked(api.usageSummary)
+      .mockResolvedValueOnce({
+        days: 30,
+        requests: 2,
+        inputTokens: 100,
+        outputTokens: 50,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: 150,
+        costUsd: 0.01,
+        pricedRequests: 2,
+        unpricedRequests: 0,
+        models: [],
+      })
+      .mockResolvedValueOnce({
+        days: 30,
+        requests: 5,
+        inputTokens: 200,
+        outputTokens: 80,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: 280,
+        costUsd: 0.02,
+        pricedRequests: 5,
+        unpricedRequests: 0,
+        models: [],
+      });
+
+    const before = vi.mocked(api.usageSummary).mock.calls.length;
+    renderPanel();
+
+    expect(
+      await screen.findByText("ローカル利用統計（30日）"),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("2 リクエスト")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "更新" }));
+    await waitFor(() =>
+      expect(vi.mocked(api.usageSummary)).toHaveBeenCalledTimes(before + 2),
+    );
+    expect(await screen.findByText("5 リクエスト")).toBeInTheDocument();
   });
 });

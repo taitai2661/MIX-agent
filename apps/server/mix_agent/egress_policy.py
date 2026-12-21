@@ -18,20 +18,29 @@ from mix_agent.api.error_codes import APIError
 LOGGER = logging.getLogger(__name__)
 
 
-def write_policy(domains, mode=None) -> Path:
-    """Write ``{mode, allowed_domains}`` atomically and return the path.
+def write_policy(domains, mode=None, dns_filter=None) -> Path:
+    """Write ``{mode, allowed_domains, dns?}`` atomically and return the path.
 
     An empty allow-list keeps the historical "any public host" behaviour, but it
     is now recorded as ``mode: public_web`` rather than inferred from the empty
     list. A single entry switches the proxy to exact-match ``restricted``.
     ``mode="none"`` can be passed explicitly by settings to deny all egress;
     the proxy still treats it as authoritative even when domains are present.
+
+    ``dns_filter`` is written only when it is enabled. Omitting the key keeps
+    policy files byte-compatible with older deployments and makes "off" the
+    implicit default for readers that predate DNS filtering.
     """
     domains = [str(domain) for domain in domains]
     if mode is None:
         mode = "restricted" if domains else "public_web"
     if mode not in ("public_web", "restricted", "none"):
         raise ValueError("Invalid egress mode")
+    if dns_filter is not None and dns_filter not in ("off", "cloudflare_malware", "cloudflare_family"):
+        raise ValueError("Invalid DNS filter")
+    document = {"mode": mode, "allowed_domains": domains}
+    if dns_filter and dns_filter != "off":
+        document["dns"] = {"filter": dns_filter}
     directory = config.DATA / "egress"
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / "policy.json"
@@ -54,10 +63,7 @@ def write_policy(domains, mode=None) -> Path:
         # readability instead of NamedTemporaryFile's 0600.
         os.chmod(temp, 0o644)
         with handle:
-            json.dump(
-                {"mode": mode, "allowed_domains": domains},
-                handle,
-            )
+            json.dump(document, handle)
             handle.flush()
             os.fsync(handle.fileno())
         temp.replace(target)
@@ -66,19 +72,21 @@ def write_policy(domains, mode=None) -> Path:
     return target
 
 
-def write_policy_or_503(domains, mode=None) -> Path:
+def write_policy_or_503(domains, mode=None, dns_filter=None) -> Path:
     """Write the policy, translating a storage failure into an API error.
 
     The settings row is already committed at this point; reporting the failure
     is safer than claiming success while container egress stays stale.
     """
     try:
-        return write_policy(domains) if mode is None else write_policy(domains, mode)
+        if dns_filter is None:
+            return write_policy(domains) if mode is None else write_policy(domains, mode)
+        return write_policy(domains, mode, dns_filter)
     except (OSError, ValueError) as exc:
         raise APIError(503, "egress.policy_write_failed") from exc
 
 
-def write_policy_best_effort(domains, mode=None) -> bool:
+def write_policy_best_effort(domains, mode=None, dns_filter=None) -> bool:
     """Write the policy without raising when the durable state is already saved.
 
     A restore commits the database before this runs. A failed file write must
@@ -87,10 +95,13 @@ def write_policy_best_effort(domains, mode=None) -> bool:
     the file from the database.
     """
     try:
-        if mode is None:
-            write_policy(domains)
+        if dns_filter is None:
+            if mode is None:
+                write_policy(domains)
+            else:
+                write_policy(domains, mode)
         else:
-            write_policy(domains, mode)
+            write_policy(domains, mode, dns_filter)
     except (OSError, ValueError):
         LOGGER.exception("egress policy could not be written; it will be reconciled on the next start")
         return False
@@ -113,7 +124,11 @@ def reconcile_from_db() -> bool:
             row = db.get(Settings, "settings")
             if row is None:
                 return False
-            return write_policy_best_effort(row.data.get("allowed_domains", []), row.data.get("network_mode"))
+            return write_policy_best_effort(
+                row.data.get("allowed_domains", []),
+                row.data.get("network_mode"),
+                row.data.get("dns_filter"),
+            )
     except Exception:  # noqa: BLE001 - startup must not fail because policy repair failed
         LOGGER.exception("could not reconcile the egress policy from settings")
         return False

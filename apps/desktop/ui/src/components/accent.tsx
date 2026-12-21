@@ -1,7 +1,27 @@
-import { ACCENTS } from "@/lib/accent";
+import { useSyncExternalStore } from "react";
+import { ACCENTS, type AccentTheme } from "@/lib/accent";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/lib/ui";
+
+/** `system` theme changes only mutate `data-theme` (see lib/theme.ts), so the
+ *  swatches have to follow that attribute rather than snapshot it at render. */
+function subscribeTheme(listener: () => void): () => void {
+  if (typeof document === "undefined") return () => {};
+  const observer = new MutationObserver(listener);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+  return () => observer.disconnect();
+}
+
+function themeSnapshot(): AccentTheme {
+  return typeof document !== "undefined" &&
+    document.documentElement.dataset.theme === "dark"
+    ? "dark"
+    : "light";
+}
 
 /**
  * A row of colour swatches for the accent ramp.
@@ -14,11 +34,11 @@ import { useUi } from "@/lib/ui";
 export function AccentPicker() {
   const accent = useUi((state) => state.accent);
   const setAccent = useUi((state) => state.setAccent);
-  const theme =
-    typeof document !== "undefined" &&
-    document.documentElement.dataset.theme === "dark"
-      ? "dark"
-      : "light";
+  const theme = useSyncExternalStore<AccentTheme>(
+    subscribeTheme,
+    themeSnapshot,
+    () => "light",
+  );
 
   return (
     <div
@@ -38,7 +58,7 @@ export function AccentPicker() {
             onClick={() => setAccent(option.id)}
             className={cn(
               "size-7 shrink-0 cursor-pointer rounded-full border border-line",
-              "transition-[transform,box-shadow] duration-100",
+              "transition-[transform,box-shadow] duration-(--duration-feedback)",
               "hover:scale-105 active:scale-95",
               selected && "ring-2 ring-brand ring-offset-2 ring-offset-surface",
             )}

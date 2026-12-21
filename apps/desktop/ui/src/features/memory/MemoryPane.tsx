@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Brain, CheckCircle2, History, Link2, Search, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { t, tf } from "@/lib/i18n";
+import { prefersReducedMotion } from "@/lib/motion";
 import { useSearch } from "@/lib/useSearch";
 import { Card, Field, Row, Section } from "@/components/layout";
 import {
@@ -93,9 +94,10 @@ export function MemoryPane() {
   // rather than as a link that leads nowhere.
   useEffect(() => {
     if (!focusId) return;
-    document
-      .getElementById(`memory-${focusId}`)
-      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    document.getElementById(`memory-${focusId}`)?.scrollIntoView({
+      block: "center",
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
     const timer = window.setTimeout(() => setFocusId(null), 1600);
     return () => window.clearTimeout(timer);
   }, [focusId]);

@@ -235,9 +235,18 @@ Desktop 版は Chromium を起動しません。メインウィンドウに Taur
 子 WebView を追加し、ページ本体は OS の WebView が描画します。React は
 タブ列・オムニボックス・パネルの矩形だけを所有し、ページの入力はすべて
 ネイティブです。screencast / JPEG / 座標クリック / 手動入力バーはありません。
+タブ列は右パネル専用の固定タブではなく `UnifiedTabStrip` に一本化されており、
+右パネルの最上部に配置されるためチャット列まで伸びません。ブラウザの
+ページタブ・ターミナル・レビューが並びます。
+ブラウザタブだけが Rust の子 WebView と 1:1 で対応し、それ以外のタブは UI が
+所有して `localStorage` に保存します。ブラウザの接続（`useWebviewBrowser`）は
+シェル全体で 1 つだけを `BrowserProvider` が保持するため、別タブへ切り替えて
+子 WebView が破棄されることはありません。
 
-- **タブ**: 1タブ = 1子 WebView。`tabs` / `new_tab` / `switch_tab` /
-  `close_tab` は子 WebView の生成・表示切替・破棄に対応します。
+- **タブ**: ブラウザの1ページタブ = 1子 WebView。`tabs` / `new_tab` /
+  `switch_tab` / `close_tab` は子 WebView の生成・表示切替・破棄に対応します。
+  統合タブバーに並ぶターミナル・レビュー等のタブは UI 側の記録で、Rust の
+  タブ id は持ちません。
 - **入力**: スクロール、IME、ホバー、コピー＆ペースト、ファイル選択は
   OS WebView のネイティブ動作です。エージェントの `click` / `type` は
   `eval_with_callback` で DOM イベントを発火します。
@@ -269,9 +278,9 @@ Desktop 版は Chromium を起動しません。メインウィンドウに Taur
   sticky 要素はタイルごとに重複し、横方向のはみ出しは未対応です。
   Windows / Linux はキャプチャ自体が未実装で、フルページも未対応です。
 - **データ**: Cookie / localStorage はアプリ専用の WebView データに保存されます。
-  Windows / Linux は `data_directory` でワークスペース単位に分離し、
-  macOS は WKWebView の共有データストアを使います（macOS 14+ で
-  data store identifier を使う拡張が可能）。`browser_clear_data` で
+  Windows / Linux は `data_directory`、macOS 14+ はワークスペース UUID 由来の
+  data store identifier でワークスペース単位に分離します（macOS 13 以前は
+  WKWebView の共有データストアにフォールバック）。`browser_clear_data` で
   閲覧データを削除できます。
 - **復元**: タブ URL をワークスペース単位で `localStorage` に保存し、
   バックエンドに意味のあるページが無いときだけ自動復元します。
@@ -327,6 +336,24 @@ private 宛先だけを免除し、公開ホストには引き続き許可リス
 - 推論リクエストは `Accept: text/event-stream` を明示し、一時的な 5xx / 接続断 /
   クォータ未達の 429 はバックオフ付きで再試行する。
 
+## APIキー Provider の使用枠とローカル利用統計
+
+- `providers/src/quota.rs` は Docker 版と同じ `QuotaSnapshot` へ正規化する
+  API キー Provider 用の取得層。OpenCode Go / OpenCode Zen（`<base>/usage`）と
+  OpenRouter（`/key` + `/credits`）に対応し、60 秒 TTL・一時障害時の
+  直前値フォールバック・認証エラー（401/403）の即時表面化を行う。
+- `providers.rs::register_adapter` は対象 preset の Provider を `QuotaProvider`
+  で包み、`provider_quota` Tauri コマンド（`force` でキャッシュ無視）から
+  任意 Provider の使用枠を取得する。既存の `chatgpt_quota` は ChatGPT 専用の
+  まま維持する。
+- 汎用の Provider 一覧では、AI Providers の各行に `KeyQuotaCard` が使用枠
+  （OpenCode は残量％、OpenRouter は使用額とクレジット残高）を表示する。
+- `get_usage_summary(days)` は端末内の `runs` に保存された `usage` を期間集計し、
+  使用状況パネルの「ローカル利用統計（30日）」カードで入力/出力/合計トークン、
+  推定コスト、モデル別上位を表示する。プロンプト本文は集計に含めない。
+- 汎用 quota エラーは `localErrors.ts` の `quota_auth_failed` /
+  `quota_rate_limited` / `quota_unavailable` / `quota_failed` として UI で翻訳する。
+
 ## macOS Spotlight 索引
 
 macOS の **Core Spotlight**（`CSSearchableIndex`）へ、会話・プロジェクト・
@@ -359,7 +386,6 @@ no-op になる。
   バイナリを最小 `.app` に包んで実行する。
 - **設定**: macOS のみ「設定 ▸ Spotlight」タブ。有効化 / 本文索引 /
   索引済み・未処理件数 / 最終同期 / 最終エラー / 再構築 / 索引から削除。
-- **設計経緯**: 削除済み（現行仕様に集約）。
 
 ## セキュリティ
 
@@ -432,6 +458,71 @@ day-of-week の両方指定時は OR」 semantics を再現する。
 
 UI は cron 式を入力中に `preview_cron` で次回5回を表示し、誤記は登録時に拒否する。
 
+## システムトレイとエージェント進捗
+
+ウィンドウを閉じても Run はバックグラウンドで継続するため、トレイは「いま何が
+動いていて、何が自分の対応を待っているか」を確認する常設の面になっている。
+
+### 状態の単一情報源
+
+- `core/src/agent_status.rs` の `AgentStatusReducer` が Run イベント
+  （`status` / `model_started` / `tool_*` / `tool_approval_*` / `question_*` /
+  `budget_extension_*` / `todo_list` / `usage` / `error`）を
+  `AgentStatusSnapshot` に畳み込む。Tauri 非依存で単体テスト可能。
+- フェーズは `queued` / `thinking` / `generating` / `running_tool` /
+  `waiting_approval` / `waiting_question` / `budget_extension_pending` と終了状態。
+  DB の `waiting_approval` は承認と質問の両方を含むため、表示フェーズは必ず
+  イベントから導出する。
+- `RunEngine` はトークン差分を含まない `milestones` ブロードキャストを別に持ち、
+  `app/src/agent_status.rs` の watcher だけが購読する。トークンごとにトレイを
+  再描画しないため、`text` / `reasoning` はフェーズ遷移時だけ変化を返す。
+- watcher は初出の `run_id` と終了時に DB からスレッド名・モード・使用量を解決
+  する。起動時と `Lagged` 時はアクティブ Run・未解決の承認・未回答の質問を DB と
+  `ToolExecutor::list_pending()` から再構築する。15 秒ごとのティックで承認期限切れ
+  と「最近の完了」（5 分保持）を掃除する。
+- スナップショットは `AgentStatusState` に保持し、トレイ描画、パネルへの
+  `agent_status://changed` 配信、OS 通知の判定がすべて同じ値を見る。
+
+### 表示（`app/src/tray.rs` / `tray_icons.rs`）
+
+- アイコンは idle / running / attention の 3 状態を実行時に RGBA 生成する。
+  macOS はテンプレート画像＋メニューバーの件数タイトル（`⚠ n` / `● n`）、
+  Windows / Linux は色付きアイコン差し替え。全 OS でツールチップに集約と
+  先頭 Run のフェーズを出す。
+- メニューはヘッダ、実行中/要対応 Run のサブメニュー（進捗・ツール・Todo・
+  残り時間と「開く」「停止」）、最近の完了、パネルを開く、開く/新規ウィンドウ/終了。
+  描画テキストの署名が変わったときだけ `set_menu` するので、開いているメニューを
+  不要に閉じない。承認はメニューからワンクリック承認させず「開いて確認」に留める。
+- macOS/Linux は Dock / タスクバーのバッジ件数、Windows はタスクバーの
+  オーバーレイアイコンにも集約状態を反映する。
+- 左クリックはトレイ直下のポップオーバーパネルを開閉する。Linux の
+  AppIndicator はクリックイベントを通知しないため、メニュー先頭の
+  「エージェント状況を開く」が同じパネルを開く。
+
+### ポップオーバーパネル（`app/src/tray_panel.rs` / `ui/src/features/tray/`）
+
+- ラベル `tray-panel` のフレームレス WebView を初回クリック時に生成し（起動 1.2 秒
+  後に非表示でウォームアップ）、フォーカス喪失・Esc・アクション実行で隠す。
+  トレイアイコンの矩形からモニタの作業領域内へ配置し、画面端でクランプする。
+- `ui/src/main.tsx` は `?window=tray-panel` を検出すると同じバンドルの
+  遅延チャンクとして `TrayPanel` を描画する（メインシェルの初期チャンクは不変）。
+- 実行中カードはフェーズ・経過時間・Todo 進捗バー・トークン/コストを表示し、
+  承認は引数プレビュー（エンジンで redact 済み）と危険コマンドの明示チェックを
+  備える。質問は選択肢（単一/複数）と自由入力に回答できる。停止は
+  `cancel_run_by_id` を共有するためメイン画面と同じ遷移になる。
+- パネルの capability は `app/capabilities/tray-panel.toml` で
+  `webviews = ["tray-panel"]` に限定し、`core:event:default` と `core:app:default`
+  だけを許可する。ウィンドウ操作は Rust コマンド経由。
+
+### 通知とクリック遷移
+
+- OS 通知は `app/src/push.rs` の文言ヘルパーと watcher に一本化し、承認・質問・
+  予算延長待ち・完了・失敗をスレッド名つきで通知する（フロント側の重複通知は削除）。
+  いずれかのウィンドウがフォーカス中なら通知しない。
+- トレイや通知からスレッドを開くときは、メインウィンドウを前面化して
+  `tray://open-run`（`OpenTarget`）を emit し、WebView 未マウントでも届くよう
+  `pending_open` に保持する。通知クリックは次のウィンドウフォーカスで同じ経路に乗る。
+
 ## フェーズ
 
 | Phase | 内容 | 状態 |
@@ -447,9 +538,6 @@ UI は cron 式を入力中に `preview_cron` で次回5回を表示し、誤記
 | 8 | コーディングエージェント化（編集・検証・探索・git・UI 証跡） | ✅（8.1〜8.4） |
 | 9 | 洗練 & パリティ（Server ツール parity / `@` 補完 / モノレポ整備） | ✅（`@` 補完 / Server ツール parity 実装） |
 | 10 | コーディングエージェントの信頼性（ツール契約・評価・計画承認・ロールバック） | 10.0 完了 |
-
-Phase 6 で Tauri updater を再有効化しました。`desktop-release.yml` は Apple Silicon／Intel macOS の ad-hoc 署名済み DMG、Windows x64 の未署名 NSIS/MSI、Linux x64 の AppImage/deb に加え、署名済みアップデータ（`.app.tar.gz` / `-setup.exe` / `.AppImage` と各 `.sig`）と `latest.json` を Release へ添付します。秘密鍵は GitHub Actions の Repository Secrets のみに置きます。
-Phase 7 は v0.5.1 / v0.5.2 で配布まで到達しました。
 
 ## 空チャットの挨拶（2026-10-01）
 
@@ -475,30 +563,6 @@ Docker 版と同じ方式ですが、
 Desktop が実際に持つ機能（差分・テスト・ブラウザ・プロジェクト）に寄せています。
 既存のクイックプロンプト 4 件は提案プールに吸収したので `i18n.keys.test.ts` の
 孤立キーは増えていません。
-
-### 確認した項目
-
-- UI の vitest（`pnpm ui:test` で件数を確認）が成功。うち greeting 配下が 7 ファイル。
-- 二十四節気 24 種が、国立天文台「暦要項 令和 8 年 (2026)」の中央標準時表記と一致。
-  分点瞬間は既知値（1990 / 2000 / 2026 年の春分）と 3〜8 分の差。
-- 祝日 16 件（固定祝日・ハッピーマンデー・2026-05-06 の振替休日・2026-09-22 の
-  国民の休日）を固定日付でアサート。
-- 2 年分の 6570 通り（730 日 × 9 時間帯）の走査で、見出し 2205 通りと
-  疑問符の連続・末尾記号・空白混入・英語訳の欠落がないことを確認。
-  `desktop-agent` サーフェスでも同じ走査を別に実施しています。
-- `pnpm ui:lint`（`--max-warnings 0`）と `pnpm ui:build` が成功。
-  バンドルサイズは `pnpm ui:build` の出力で確認してください（初期 chunk の予算は
-  520 kB、実測 515.6 kB を `scripts/check-desktop-bundle.mjs` が検査します）。
-
-### 未確認の項目
-
-- 実機（Tauri / WebView）での画面表示、スクリーンリーダー、macOS 以外の OS での確認。
-- 提案チップのクリックで送信欄が埋まる動作の実機確認。
-- 英語表示での文の連結の品質確認。英訳は文単位へ対応させており、ネイティブ話者による
-  レビューは未実施です。
-- Rust 側のテスト（`cargo test` / `clippy` / `fmt`）は UI のみの変更のため
-  実行していません。
-- `localStorage` を保存できないプライベートモードでの実挙動は未確認です。
 
 ## 自律性・記憶・ツール実行の強化（2026-10-05）
 
@@ -532,10 +596,10 @@ Phase 3〜5 の実装に対する、コード監査で確定した欠陥の修�
   web_search の件数と snippet を制限、browser の `navigate` に egress を適用、
   `files.search` の 1 行を 500 字に制限。
 
-### 今回も未実装のもの
+### 実装済みの補足
 
 - **Knowledge の embedding 検索**。Knowledge は FTS5（trigram）の語彙検索に加え、`data` ブロブの `embedding` / `embedding_model` を使った hybrid 検索に対応した。ingest 後に `embed_doc` がバックグラウンドで埋め込みを書き、起動時は `backfill_embeddings` が未生成分を補う。語彙一致のないチャンクもベクトル候補として最大 256 件まで拾うが、コサイン類似度が下限未満の候補は語彙扱いに落とし、候補の並びは決定的にする。embedding が使えない場合は従来の語彙スコアへ完全にフォールバックする。埋め込みの書き込みは `core/src/embeddings.rs` に集約し、ページング・バッチトランザクション・同時実行制限・重複排除を行う。ベクトル変更だけでは FTS を再構築しない（schema 11）。
-- PTY の対話 terminal は `terminal` の `action: "send"`（実行中シェルへの stdin 送出 + 新規出力の取得）に対応。`send` は待ち時間だけ出力を集める方式で、専用の対話 UI は未実装。
+- PTY の対話 terminal は `terminal` の `action: "send"`（実行中シェルへの stdin 送出 + 新規出力の取得）に対応。右パネルの「ターミナル」タブは xterm.js + タブごとの独立 PTY セッション（`app/src/commands/pty.rs`）で、TUI や REPL をそのまま操作できる。
 - `browser` の `evaluate` は静的ゲート + 実行中の同一オリジン限定でページ内
   `fetch` によるローカル資源到達を塞いだ。ただし JS ラッパーはベストエフォート
   で、CONNECT プロキシが無い限り DNS rebinding / リダイレクト、
@@ -577,8 +641,9 @@ Phase 3〜5 の実装に対する、コード監査で確定した欠陥の修�
   （`messages` は削除しません）。`PRAGMA optimize` と passive checkpoint を
   起動後に実行します。
 - **リリース最適化**。`profile.release` は `opt-level = 3`（速度優先）。
-- **バンドル予算**。`scripts/check-desktop-bundle.mjs` が初期 chunk 520 kB
-  （実測 515.6 kB）/ JS 合計 1.5MB を CI で検査します。
+- **バンドル予算**。`scripts/check-desktop-bundle.mjs` が初期 chunk 580 kB
+  （実測 533.9 kB）/ JS 合計 1.5MB を CI で検査します。統合タブバーを右パネル
+  上部に置き、ブラウザ接続をシェル共有にした分だけ初期 chunk が増えました。
 
 ## LSP / worktree / ロールバック / 大規模履歴（2026-11）
 
@@ -627,19 +692,20 @@ Phase 3〜5 の実装に対する、コード監査で確定した欠陥の修�
   キャップを測る `MutationObserver` が、ストリーミング中に増えるノードごとに
   `getBoundingClientRect` を呼んでいた。1 フレームに 1 回へ間引く。
 
-### 確認した項目
+## デスクトップ強化（Phase A/B）
 
-- `pnpm ui:typecheck` / `pnpm ui:lint`（`--max-warnings 0`）/ `pnpm ui:test`
-  が成功（件数は `pnpm ui:test` で確認すること）。
-- `pnpm --filter mix-agent-desktop-ui format:check`（prettier）が成功。
-  既存ツリー全体への適用は未実施のため CI ゲートには未追加。新規ファイルは
-  追加時に整形すること。
-- モック IPC で Tauri を介さず dev プレビューを起動し、フィルター切替でエージェント 2 件 /
-  チャット 4 件に絞られること、`?` で一覧が開き入力欄では開かないこと、
-  1440 / 1024 / 820px で横スクロールが出ないことを DOM で確認。
-- 実機（Tauri / WebView）での目視とスクリーンリーダーは未確認。
+- **対話ターミナル**（`app/src/commands/pty.rs`, `ui/src/features/terminal/TerminalPane.tsx`）。xterm.js を遅延読込し、タブIDごとに raw PTY を1本起動。出力は 256 KiB のリングバッファをバイトオフセットで差分ポーリング（base64）。リサイズ・Ctrl-C・再接続・表示クリアに対応し、サンドボックス設定（`sandbox_terminal` 系）を適用する。ターミナルタブは追加のたびに新規セッションを作る。PTY の寿命はタブに紐づき、右パネルの別タブへ切り替えて `TerminalPane` が unmount されてもシェルは終了しない（再マウント時にリングバッファから再開）。PTY を閉じるのはタブを閉じたとき・再接続・プロジェクト削除・アプリ終了時だけ。
+- **コードエディタと本文検索**（`workspace.rs::write_workspace_file` / `search_workspace_content`、`ui/src/features/files/CodeEditor.tsx`）。CodeMirror 6 を遅延読込し、`⌘S`/`Ctrl+S` で保存（認証情報パスは拒否、2 MB 上限）。保存は mtime による楽観的排他で、エージェント等が外部から変更したファイルは上書きせず再読み込みを促す。未保存の下書きは path ごとに保持し、パネルを切り替えても消えず、閉じるときは破棄確認を出す。書き込みは `files::atomic_write_bytes` による原子的置換で既存のパーミッションを保つ。ファイルツリーは「ファイル名 / 内容」検索を切り替えられ、内容検索は180msデバウンス・走査全体32 MB上限・Unicodeセーフなカラム計算を行う。
+- **Live LSP Problems**（`workspace.rs::workspace_diagnostics`, `tools/src/lsp.rs::diagnostics_for_paths`）。エディタで開いているファイルを最優先し、対応拡張子の最近更新されたファイル（最大12件、候補一覧は30秒キャッシュ）を言語サーバーへ問い合わせ、15秒ごと・フォーカス時に更新（各ファイルの待ちは最大1.2秒）。診断パスはワークスペース相対で返す。言語サーバーが1つも導入されていない場合は `available: false` を返し、問題パネルは会話履歴の `lsp` 結果へフォールバックする。
+- **Git ブランチ / 履歴 / PR**（`workspace.rs::git_branches|git_checkout_branch|git_checkout_remote_branch|git_create_branch|git_log|git_push|git_fetch|git_pull|git_stash_push|git_stash_pop|git_create_pr`, `ui/src/features/files/GitMenu.tsx`）。ローカル全ブランチとリモート追跡ブランチの切替・作成、fetch、fast-forward のみの pull、stash push/pop、直近20コミット、プッシュ、ベースブランチを指定した `gh pr create` による PR 作成（本文は `--body-file -` で stdin 渡し）。認証失敗時は credential helper / SSH キーの確認を案内する。
+- **メッセージ単位ロールバック**（`conversations::rollback_to_message`）。指定メッセージ以降のメッセージとRunを削除し、影響するRunのうち最も古いもののGitベースライン（なければエンジンのファイルcheckpoint）へワークスペースを戻す。実行中のRunがある会話では拒否する。ワークスペース復元に1件でも失敗した場合は会話履歴を削除せずエラーを返す。
+- **差分レビュー（review_edits）**。設定 `review_edits` がONのとき、`edit`、`files` の write/delete/append、および `terminal`（シェル経由のファイル変更を防ぐため）は保存済み許可ルールより優先して承認待ち（Ask）になる。MCP ツールは各接続の承認ルールに従う。設定変更と起動時に `ToolExecutor` へ反映される。
+- **worktree 変更の取り込みUI**。`agent` ツール結果の `results[].diff` を会話内で折りたたみ表示し、ファイル一覧・競合注意・確認ダイアログ付きの「変更を取り込む」で `git_apply_patch` を実行する。取り込み済み状態は root ごとに localStorage へ保存され、逆適用による取り消しもできる。
+- **対話ターミナルの堅牢化**。PTY セッションは同じタブIDでもワークスペースが変われば旧シェルを終了して新しい root で起動し直す。プロジェクト削除時とアプリ終了時にセッションを明示的にクローズし、24タブ上限で溢れたタブの PTY も閉じる。読み出しの一時失敗は指数バックオフで再試行し、書き込みタイムアウト時はそのセッションを破棄して次回に新規起動する。プロセスグループ終了は SIGHUP/SIGTERM の短い猶予後に SIGKILL し、回収済み PID へは signal しない。読み出しはリングの取りこぼしバイト数を返して UI に警告し、バックログは1ティック内で連続ドレインする。ターミナルタブ名は既存の最大番号+1で採番し、i18n 対応する。`⌘⇧\`` / Command Palette「新しいターミナル」から新規タブを開ける。
+- **バンドル予算**。xterm.js / CodeMirror は遅延チャンク。合計 gzip 予算は 820 kB、初期 chunk は 580 kB に再設定（`thresholds.yaml` と各スクリプトを同期）。
+- **未実施（外部環境・プラットフォーム作業）**: macOS Developer ID 署名/公証と Windows コード署名、`.deb` のアプリ内更新、SQLCipher 接続、Windows の OS レベル書き込み隔離、Windows/Linux のブラウザスクリーンショット、実機スクリーンリーダー確認。証明書や各 OS 実機が必要なため、コード変更のみでは完結しません。
 
-## 既知の残タスク
+## 既知の制約・補足
 
 - Knowledge は FTS5（trigram）の語彙検索に加え、埋め込みが利用できる場合は hybrid 検索に対応（チャンクの `data` に `embedding` / `embedding_model` を保持）。ingest 後のバックグラウンド生成と起動時バックフィルを備える。
 - Memory の自動生成（Run 後の抽出）は Phase 2 で実装済みだが、抽出品質の改善は継続課題。
@@ -664,13 +730,52 @@ Desktop 側も `apps/desktop/LICENSE` と `apps/desktop/Cargo.toml` の `license
 変更する場合はルート `LICENSE` / `NOTICE` / `apps/desktop/NOTICE` と
 `apps/desktop/Cargo.toml` の `license` を同時に書き換えること。
 
+## macOS Live Activities
+
+macOS 27.3 以降では、実行中の Run の集約状態を 1 件の Live Activity として
+メニューバー（Dynamic Island 対応 Mac ではそちらも）に表示します。
+
+- **データ源**: トレイ・通知と同じ `mixd_core::agent_status::AgentStatusSnapshot`。
+  `app/src/live_activity/model.rs` が実行中の Run（最大 3 件、要注意を先頭）を
+  4 KB 以下の JSON に変換します。既定ではスレッド名・質問文・エラー文などの
+  自由文を表示せず、フェーズと進捗だけを送ります。`live_activities_show_details`
+  をオンにした場合のみタイトルと詳細を含めます（ツール引数や本文は常に含めません）。
+- **ライフサイクル**: `app/src/live_activity/mod.rs` が開始・更新・終了を判断します。
+  0 件で終了、非アクティブ時の開始は保留して次のアクティブ化／15 秒 tick で再試行、
+  ユーザーが閉じた Activity は実行中 Run の集合が変わるまで再作成しません。
+  更新は状態が変わったときだけ送り、stale date は 180 秒ごとに更新します。
+- **ネイティブ層**: `app/macos/` に Swift の共有 Attributes、ActivityKit を呼ぶ
+  静的ライブラリ（`build.rs` が `swiftc` でコンパイルしてリンク）、WidgetKit
+  拡張（`build-extension.sh` が `.appex` を生成）があります。Tauri の
+  `tauri.macos.conf.json` が拡張を `Contents/PlugIns/` に同梱し、
+  `NSSupportsLiveActivities` を Info.plist にマージします。他 OS では no-op です。
+  `build.rs` は macOS SDK 27.3+ と `swiftc` が無い環境では警告を出して
+  Live Activity なしの no-op ホストにフォールバックするため、`cargo test` や
+  通常の開発ビルドは古い Xcode でも通ります。強制無効化は
+  `MIX_DISABLE_LIVE_ACTIVITY=1`。拡張バンドルは universal 指定でも両アーキを
+  lipo して生成します。Rust と Swift の JSON 契約は
+  `macos/shared/content-state.example.json` を両側で検証し、
+  `bash apps/desktop/app/macos/check-contract.sh` で確認できます。
+- **操作**: クリックで `mix-agent-desktop://run/<uuid>` を開き、既存の
+  `agent_status::open_target` が該当 Run を表示します。
+- **設定**: `live_activities_enabled`（既定オン、`Settings > Live Activities`）と
+  `live_activities_show_details`（既定オフ）。オフ・セーフモード・システム設定で
+  無効の場合は即終了します。設定のタイトル/詳細トグルや OS の許可状態は
+  `live_activity_status`（非同期コマンド）で取得し、メインスレッドをブロックしません。
+- **制限**: `tauri dev` には `.appex` がないため動作しません。バンドル版を
+  `/Applications` に置いて検証してください。macOS 27.3 未満では実行時に無効化されます。
+  拡張の同梱には Xcode 27.3 以降（macOS SDK 27.3+）が必要です。`desktop-release.yml` は対応する Xcode を自動選択してからビルドし、`MIX_DISABLE_LIVE_ACTIVITY=1` は `cargo` のソースビルド向けのフォールバックです（`.appex` を同梱するバンドルビルドでは無効化されません）。生成物 `macos/build/` は git 管理外です。
+
 ## 関連ドキュメント
 
 - [`../README.md`](../README.md) — ドキュメント索引と役割の一覧
 - [`../architecture.md`](../architecture.md) — プロジェクト全体と Docker 版の構成
+- [`../auto-routing-spec.md`](../auto-routing-spec.md) — Auto モデル選択の共通契約
 - [`../memory-spec.md`](../memory-spec.md) — 両エディション共通の Memory 契約
+- [`../policy-spec.md`](../policy-spec.md) — 監査ログ・`.mix/policy.toml` ポリシー契約
 - [`api-mapping.md`](api-mapping.md) — Docker 版 REST と Tauri コマンドの対応表
 - [`ui-conventions.md`](ui-conventions.md) — UI プリミティブと表記の基準
+- [`ui-glossary.md`](ui-glossary.md) — 日本語 UI の用語・表記ガイド
 - [`update-signing.md`](update-signing.md) — アップデート署名鍵の運用
 - [`coding-eval.md`](coding-eval.md) — コーディングエージェントの評価ハーネス
 - [`../../apps/desktop/README.md`](../../apps/desktop/README.md) — Desktop 版の入口・セットアップ・開発手順

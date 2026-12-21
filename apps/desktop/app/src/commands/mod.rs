@@ -5,6 +5,7 @@
 //! is denied direct access to `fs`, `shell`, and `http` plugins.
 
 pub mod access;
+pub mod agent_status;
 pub mod agents;
 pub mod approvals;
 pub mod auto;
@@ -18,6 +19,7 @@ pub mod discovery;
 pub mod fs;
 pub mod health;
 pub mod knowledge;
+pub mod live_activity;
 pub mod local_runtime;
 pub mod mcp;
 pub mod memories;
@@ -26,6 +28,7 @@ pub mod models;
 pub mod picker;
 pub mod projects;
 pub mod providers;
+pub mod pty;
 pub mod runs;
 pub mod schedules;
 pub mod settings;

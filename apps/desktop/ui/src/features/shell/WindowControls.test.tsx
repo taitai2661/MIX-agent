@@ -69,7 +69,7 @@ describe("WindowControls", () => {
     await flushWindowQuery();
 
     expect(
-      screen.getByRole("toolbar", { name: /ウィンドウ操作|window controls/i }),
+      screen.getByRole("group", { name: /ウィンドウ操作|window controls/i }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /最小化|minimize/i }),
@@ -92,6 +92,6 @@ describe("WindowControls", () => {
     await flushWindowQuery();
 
     expect(container.firstChild).toBeNull();
-    expect(screen.queryByRole("toolbar")).toBeNull();
+    expect(screen.queryByRole("group")).toBeNull();
   });
 });

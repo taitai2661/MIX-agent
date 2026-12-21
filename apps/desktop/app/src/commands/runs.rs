@@ -394,7 +394,15 @@ pub async fn fetch_run_events(
 
 #[tauri::command]
 pub async fn cancel_run(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let run_id = Uuid::parse_str(&id).map_err(crate::error::cmd_err)?;
+    cancel_run_by_id(&state, &id).await
+}
+
+/// Cancel a Run and persist the transition.
+///
+/// Shared by the `cancel_run` command and the tray menu's Stop action so both
+/// paths emit the same terminal event and update `runs.status` the same way.
+pub async fn cancel_run_by_id(state: &AppState, id: &str) -> Result<(), String> {
+    let run_id = Uuid::parse_str(id).map_err(crate::error::cmd_err)?;
     // A caller cancelling a nonexistent id must hear about it: the old code
     // always returned `Ok`, so a typo looked like a successful cancel.
     let exists: Option<String> = sqlx::query_scalar("SELECT id FROM runs WHERE id = ?")

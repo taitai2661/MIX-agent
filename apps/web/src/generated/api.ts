@@ -3017,6 +3017,12 @@ export interface components {
             window_seconds: number;
             /** Resets At */
             resets_at: number;
+            /** Used Amount */
+            used_amount?: number | null;
+            /** Limit Amount */
+            limit_amount?: number | null;
+            /** Currency */
+            currency?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -3239,6 +3245,12 @@ export interface components {
             allowed_domains?: string[];
             /** Network Mode */
             network_mode?: ("public_web" | "restricted" | "none") | null;
+            /**
+             * Dns Filter
+             * @default off
+             * @enum {string}
+             */
+            dns_filter: "off" | "cloudflare_malware" | "cloudflare_family";
             /**
              * Browser Enabled
              * @default true
@@ -3562,6 +3574,11 @@ export interface components {
             pricing_source: string;
             /** Unpriced */
             unpriced: boolean;
+            /**
+             * Subscription
+             * @default false
+             */
+            subscription: boolean;
             /** Provider Name */
             provider_name?: string | null;
         };
@@ -3585,6 +3602,11 @@ export interface components {
             cost_usd?: number | null;
             /** Unpriced */
             unpriced: boolean;
+            /**
+             * Subscription
+             * @default false
+             */
+            subscription: boolean;
         };
         /** UsageSummaryView */
         UsageSummaryView: {
@@ -3606,6 +3628,11 @@ export interface components {
             unpriced_requests: number;
             /** Estimated Requests */
             estimated_requests: number;
+            /**
+             * Subscription Requests
+             * @default 0
+             */
+            subscription_requests: number;
         };
         /** UsageView */
         UsageView: {

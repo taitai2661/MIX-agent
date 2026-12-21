@@ -31,6 +31,7 @@ def preset(
     extra_config_schema=(),
     model_transports=None,
     session_header=None,
+    billing_mode=None,
 ):
     transport_id = (
         transport_id
@@ -70,6 +71,9 @@ def preset(
         "extra_config_schema": list(extra_config_schema),
         "model_transports": dict(model_transports or {}),
         "session_header": session_header,
+        # Only a flat-rate plan is unmetered per token; pay-as-you-go
+        # presets keep the default metered accounting.
+        "billing_mode": billing_mode,
     }
 
 
@@ -181,6 +185,7 @@ PRESETS = (
         False,
         transport_id="chatgpt_responses",
         discovery_id="chatgpt_models",
+        billing_mode="subscription",
     ),
     preset("ollama", "Ollama", "ローカル", "ollama", "http://host.docker.internal:11434/v1", False, True),
     preset(
@@ -302,6 +307,7 @@ PRESETS = (
         "https://opencode.ai/zen/go/v1",
         model_transports=OPENCODE_GO_MODEL_TRANSPORTS,
         session_header="x-opencode-session",
+        billing_mode="subscription",
     ),
     preset("custom", "カスタム", "カスタム", "compatible"),
 )

@@ -20,7 +20,8 @@ function ToastRow({ toast }: { toast: ToastItem }) {
 
   return (
     <div
-      className="pointer-events-auto flex w-full max-w-sm items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-fg shadow-pop"
+      data-testid="toast-row"
+      className="pointer-events-auto flex w-full max-w-sm animate-rise items-center gap-2 rounded-lg bg-surface px-3 py-2 text-xs text-fg shadow-float"
       onPointerEnter={() => setPaused(true)}
       onPointerLeave={() => setPaused(false)}
       onFocusCapture={() => setPaused(true)}
@@ -30,21 +31,12 @@ function ToastRow({ toast }: { toast: ToastItem }) {
         }
       }}
     >
-      {/* The live region contains only text. A button inside `role="status"`
-          made screen readers announce the control as part of the message. */}
-      <span
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="min-w-0 flex-1 break-words"
-      >
-        {toast.message}
-      </span>
+      <span className="min-w-0 flex-1 break-words">{toast.message}</span>
       {toast.action && (
         <Button
           variant="ghost"
           size="xs"
-          className="shrink-0 font-medium text-brand"
+          className="shrink-0 font-medium text-brand-text"
           onClick={() => {
             try {
               toast.action?.onClick();
@@ -72,15 +64,35 @@ function ToastRow({ toast }: { toast: ToastItem }) {
   );
 }
 
-/** Mount once at the app root; renders the queue bottom-centre above content. */
+/**
+ * Mounted once at the app root; renders the queue bottom-centre above content.
+ *
+ * The live region is *always* in the DOM: a region created at the same moment
+ * as its first message is frequently missed by screen readers. Only the plain
+ * message text is written into it — a button nested inside `role="status"` gets
+ * announced as part of the message, which made undo toasts read like a control
+ * instead of a notification.
+ */
 export function Toaster() {
   const toasts = useToasts((s) => s.toasts);
-  if (toasts.length === 0) return null;
+  const message = toasts[toasts.length - 1]?.message ?? "";
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4">
-      {toasts.map((toast) => (
-        <ToastRow key={`${toast.id}:${toast.seq}`} toast={toast} />
-      ))}
-    </div>
+    <>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+      >
+        {message}
+      </div>
+      {toasts.length > 0 && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4">
+          {toasts.map((toast) => (
+            <ToastRow key={`${toast.id}:${toast.seq}`} toast={toast} />
+          ))}
+        </div>
+      )}
+    </>
   );
 }

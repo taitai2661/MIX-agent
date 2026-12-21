@@ -62,11 +62,15 @@ export const Reasoning = memo(function Reasoning({
           <ChevronRight
             size={12}
             aria-hidden="true"
-            className="shrink-0 transition-transform duration-150 group-open:rotate-90"
+            className="shrink-0 transition-transform duration-(--duration-enter) ease-(--ease) group-open:rotate-90"
           />
           <Brain
             size={12}
-            className={cn("shrink-0", streaming && "text-brand animate-pulse")}
+            className={cn(
+              "shrink-0",
+              streaming &&
+                "text-brand animate-mix-pulse motion-reduce:animate-none",
+            )}
             aria-hidden="true"
           />
           <span>{t("思考プロセス")}</span>
@@ -122,7 +126,7 @@ const InlineTodoList = memo(function InlineTodoList({
     <details className="group overflow-hidden rounded-lg border border-line bg-surface text-xs shadow-xs">
       <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-1.5 transition-colors hover:bg-hover">
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <ListChecks size={13} className="shrink-0 text-brand" />
+          <ListChecks size={13} className="shrink-0 text-muted" />
           <span className="font-medium text-fg">{t("計画")}</span>
           <Badge tone={done === todos.length ? "success" : "brand"} size="sm">
             {done}/{todos.length}

@@ -100,7 +100,10 @@ export function WindowControls() {
   return (
     <div
       className="flex h-titlebar shrink-0 items-center -me-3 ms-1"
-      role="toolbar"
+      // Three native-style buttons are a labelled group, not a `toolbar`:
+      // `toolbar` promises arrow-key roving focus, which these OS chrome
+      // equivalents do not implement.
+      role="group"
       aria-label={t("ウィンドウ操作")}
     >
       <button

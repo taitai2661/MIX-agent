@@ -1,8 +1,14 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { Activity, ShieldAlert, Square } from "lucide-react";
+import {
+  Activity,
+  MessageCircleQuestion,
+  ShieldAlert,
+  Square,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { t, tf } from "@/lib/i18n";
+import { prefersReducedMotion } from "@/lib/motion";
 import { useToasts } from "@/lib/toast";
 import { isBusy, type ToolActivity } from "@/lib/runEvents";
 import { useRunEvents } from "@/lib/runStore";
@@ -56,6 +62,14 @@ export const RunStatusBar = memo(function RunStatusBar({
       ? (s.byConversation[conversationId]?.timeline.budgetRequest ?? null)
       : null,
   );
+  // A structured question blocks the run just like an approval. Without this
+  // subscription the bar kept saying "実行中…" while the user was expected
+  // to answer a card further up the transcript.
+  const question = useRunEvents((s) =>
+    conversationId
+      ? (s.byConversation[conversationId]?.timeline.question ?? null)
+      : null,
+  );
   // Subscribe to booleans, not the text itself: the selector result only
   // changes on the empty → non-empty transition, so streaming tokens do not
   // re-render this bar 16×/s.
@@ -94,23 +108,26 @@ export const RunStatusBar = memo(function RunStatusBar({
     .reverse()
     .find((tool) => tool.status === "running");
   const waitingApproval = !!approval || status === "waiting_approval";
+  const waitingQuestion = !!question || status === "waiting_question";
   const budgetPending =
     !!budgetRequest || status === "budget_extension_pending";
   // Order matters: a blocked run must say what it is waiting for, even while
   // an earlier tool is still marked "running" in the timeline.
   const label = waitingApproval
     ? t("承認待ち")
-    : budgetPending
-      ? t("予算延長待ち")
-      : activeTool
-        ? tf("{tool} を実行中…", { tool: activeTool.name })
-        : status === "queued"
-          ? t("待機中…")
-          : hasText
-            ? t("応答を生成中…")
-            : hasReasoning
-              ? t("考え中…")
-              : t("実行中…");
+    : waitingQuestion
+      ? t("質問があります")
+      : budgetPending
+        ? t("予算延長待ち")
+        : activeTool
+          ? tf("{tool} を実行中…", { tool: activeTool.name })
+          : status === "queued"
+            ? t("待機中…")
+            : hasText
+              ? t("応答を生成中…")
+              : hasReasoning
+                ? t("考え中…")
+                : t("実行中…");
 
   const persistedStart = startedAt ? Date.parse(startedAt) : Number.NaN;
   const elapsedFrom =
@@ -127,12 +144,19 @@ export const RunStatusBar = memo(function RunStatusBar({
       className={cn(
         "flex shrink-0 items-center gap-2 border-t border-line bg-surface px-4 py-1.5",
         "text-xs text-muted backdrop-blur-sm",
-        (waitingApproval || budgetPending) && "bg-warning-soft text-warning",
+        (waitingApproval || waitingQuestion || budgetPending) &&
+          "bg-warning-soft text-warning",
       )}
       data-run-status={status}
     >
       {waitingApproval ? (
         <ShieldAlert size={13} className="shrink-0" aria-hidden="true" />
+      ) : waitingQuestion ? (
+        <MessageCircleQuestion
+          size={13}
+          className="shrink-0"
+          aria-hidden="true"
+        />
       ) : (
         <Spinner size={12} />
       )}
@@ -160,6 +184,26 @@ export const RunStatusBar = memo(function RunStatusBar({
         >
           <ShieldAlert size={11} aria-hidden="true" />
           {t("承認一覧を開く")}
+        </Button>
+      )}
+      {waitingQuestion && (
+        <Button
+          size="xs"
+          variant="default"
+          onClick={() => {
+            // The card is mounted in the transcript; move the viewport to it
+            // without stealing focus from the composer.
+            const card = document.querySelector<HTMLElement>(
+              "[data-question-card]",
+            );
+            card?.scrollIntoView?.({
+              block: "center",
+              behavior: prefersReducedMotion() ? "auto" : "smooth",
+            });
+          }}
+        >
+          <MessageCircleQuestion size={11} aria-hidden="true" />
+          {tf("{name} を開く", { name: t("質問があります") })}
         </Button>
       )}
       <Button

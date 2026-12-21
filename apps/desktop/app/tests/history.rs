@@ -5,8 +5,8 @@
 use mix_agent_desktop::commands::conversations::{
     fetch_conversation_stats, fetch_conversation_summaries, fetch_conversation_summaries_page,
     fetch_conversation_summary, fetch_messages, fetch_messages_before, fork_conversation_with,
-    purge_temporary_run, search_conversation_summaries, search_messages_with,
-    truncate_messages_from,
+    plan_rollback, purge_temporary_run, search_conversation_summaries, search_messages_with,
+    truncate_messages_from, truncate_rollback,
 };
 use mix_agent_desktop::commands::runs::{
     fetch_run_events, import_run_events_rows, render_run_markdown, search_run_events_with,
@@ -1074,4 +1074,137 @@ async fn conversation_lookup_search_and_stats_see_every_thread() {
         .expect("search");
     assert_eq!(literal.len(), 1);
     assert_eq!(literal[0].id, "conv-c");
+}
+
+#[tokio::test]
+async fn rollback_truncation_refuses_a_tail_that_changed_after_planning() {
+    let storage = temp_storage().await;
+    let pool = storage.pool();
+    insert_conversation(pool, "conv-rb", "Rollback").await;
+    for index in 0..3 {
+        let run = format!("run-rb-{index}");
+        sqlx::query(
+            "INSERT INTO runs (id, owner_id, data, conversation_id, status, request_key) \
+             VALUES (?, ?, '{}', 'conv-rb', 'completed', ?)",
+        )
+        .bind(&run)
+        .bind(SINGLE_USER_ID)
+        .bind(format!("rk-rb-{index}"))
+        .execute(pool)
+        .await
+        .expect("insert run");
+        insert_message(
+            pool,
+            &format!("m-rb-{index}"),
+            "conv-rb",
+            serde_json::json!({
+                "role": "user",
+                "content": format!("turn {index}"),
+                "runId": run,
+                "kind": "user",
+            }),
+        )
+        .await;
+        sqlx::query("UPDATE messages SET created_at = ? WHERE id = ?")
+            .bind(format!("2026-01-01T00:00:0{index}.000Z"))
+            .bind(format!("m-rb-{index}"))
+            .execute(pool)
+            .await
+            .expect("stamp");
+    }
+
+    let plan = plan_rollback(pool, "conv-rb", "m-rb-1")
+        .await
+        .expect("plan rollback");
+    assert_eq!(plan.removed_messages, 2);
+    assert_eq!(plan.run_ids, vec!["run-rb-1", "run-rb-2"]);
+
+    // A new turn lands while the workspace revert is in flight.
+    sqlx::query(
+        "INSERT INTO runs (id, owner_id, data, conversation_id, status, request_key) \
+         VALUES ('run-rb-3', ?, '{}', 'conv-rb', 'completed', 'rk-rb-3')",
+    )
+    .bind(SINGLE_USER_ID)
+    .execute(pool)
+    .await
+    .expect("insert new run");
+    insert_message(
+        pool,
+        "m-rb-3",
+        "conv-rb",
+        serde_json::json!({
+            "role": "user",
+            "content": "late turn",
+            "runId": "run-rb-3",
+            "kind": "user",
+        }),
+    )
+    .await;
+    sqlx::query("UPDATE messages SET created_at = '2026-01-01T00:00:03.000Z' WHERE id = 'm-rb-3'")
+        .execute(pool)
+        .await
+        .expect("stamp late message");
+
+    let err = truncate_rollback(pool, "conv-rb", &plan)
+        .await
+        .expect_err("a changed tail must not be truncated with the stale plan");
+    assert!(err.contains("更新"), "unexpected error: {err}");
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM messages")
+        .fetch_one(pool)
+        .await
+        .expect("count messages");
+    assert_eq!(messages, 4, "nothing may be deleted on a stale plan");
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM runs")
+        .fetch_one(pool)
+        .await
+        .expect("count runs");
+    assert_eq!(runs, 4, "no run may be dropped un-reverted");
+
+    // Re-planning sees the late turn and truncates everything from the target.
+    let fresh = plan_rollback(pool, "conv-rb", "m-rb-1")
+        .await
+        .expect("fresh plan");
+    assert_eq!(fresh.removed_messages, 3);
+    assert_eq!(fresh.run_ids, vec!["run-rb-1", "run-rb-2", "run-rb-3"]);
+    truncate_rollback(pool, "conv-rb", &fresh)
+        .await
+        .expect("truncate");
+    let remaining: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM messages WHERE conversation_id = 'conv-rb'")
+            .fetch_all(pool)
+            .await
+            .expect("remaining messages");
+    assert_eq!(remaining, vec!["m-rb-0".to_string()]);
+    let runs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM runs WHERE conversation_id = 'conv-rb'")
+            .fetch_one(pool)
+            .await
+            .expect("count runs");
+    assert_eq!(runs, 1, "only the untouched earlier run survives");
+}
+
+#[tokio::test]
+async fn rollback_plan_refuses_while_a_run_is_live() {
+    let storage = temp_storage().await;
+    let pool = storage.pool();
+    insert_conversation(pool, "conv-live", "Live").await;
+    sqlx::query(
+        "INSERT INTO runs (id, owner_id, data, conversation_id, status, request_key) \
+         VALUES ('run-live', ?, '{}', 'conv-live', 'running', 'rk-live')",
+    )
+    .bind(SINGLE_USER_ID)
+    .execute(pool)
+    .await
+    .expect("insert live run");
+    insert_message(
+        pool,
+        "m-live",
+        "conv-live",
+        serde_json::json!({ "role": "user", "content": "hi", "kind": "user" }),
+    )
+    .await;
+    let err = plan_rollback(pool, "conv-live", "m-live")
+        .await
+        .expect_err("live run must block rollback");
+    assert!(err.contains("実行中"), "unexpected error: {err}");
 }

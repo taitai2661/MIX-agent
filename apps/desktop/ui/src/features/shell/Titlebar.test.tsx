@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import { setLanguage } from "@/lib/i18n";
 import { useUi } from "@/lib/ui";
 import { BrowserPanel } from "@/features/browser/BrowserPanel";
+import { BrowserProvider } from "@/features/browser/BrowserProvider";
 import { Titlebar } from "./Titlebar";
 
 // The titlebar's neighbours are not under test; stubbing them keeps the
@@ -53,7 +54,7 @@ vi.mock("@/lib/api", () => ({
 
 const mockedApi = vi.mocked(api);
 const WORKSPACE = "11111111-1111-4111-8111-111111111111";
-const BROWSER_BUTTON = "ブラウザ · 新しいタブ";
+const BROWSER_BUTTON = "ブラウザを新しいタブで開く";
 
 function titlebar(agentSurface: boolean) {
   return (
@@ -113,10 +114,14 @@ describe("Titlebar browser shortcut", () => {
     const { rerender } = render(
       <>
         {titlebar(true)}
-        <BrowserPanel />
+        <BrowserProvider>
+          <BrowserPanel />
+        </BrowserProvider>
       </>,
     );
-    await screen.findAllByText("Example");
+    // The address bar is focused (and therefore in edit mode) in this test, so
+    // wait for the open-external affordance, which only appears with a page URL.
+    await screen.findByLabelText("システムのブラウザで開く");
 
     // The close animation keeps the pane painted briefly, then lazy loading
     // unmounts it. A request made in that gap must survive until remount.
@@ -132,7 +137,9 @@ describe("Titlebar browser shortcut", () => {
     rerender(
       <>
         {titlebar(true)}
-        <BrowserPanel />
+        <BrowserProvider>
+          <BrowserPanel />
+        </BrowserProvider>
       </>,
     );
     await waitFor(() =>

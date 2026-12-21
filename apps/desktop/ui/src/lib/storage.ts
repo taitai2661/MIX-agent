@@ -37,18 +37,20 @@ export function getString(
   }
 }
 
-/** Write a raw string. Never throws. */
+/** Write a raw string. Never throws; returns whether the write succeeded. */
 export function setString(
   key: string,
   value: string,
   store?: Storage | null,
-): void {
+): boolean {
   const s = resolveStore(store);
-  if (!s) return;
+  if (!s) return false;
   try {
     s.setItem(key, value);
+    return true;
   } catch {
     // Persisting UI state is best-effort; the in-memory state still applies.
+    return false;
   }
 }
 
@@ -123,16 +125,17 @@ export function getJSON<T>(
   }
 }
 
-/** Write a JSON value. Never throws. */
+/** Write a JSON value. Never throws; returns whether the write succeeded. */
 export function setJSON(
   key: string,
   value: unknown,
   store?: Storage | null,
-): void {
+): boolean {
   try {
-    setString(key, JSON.stringify(value), store);
+    return setString(key, JSON.stringify(value), store);
   } catch {
     // `JSON.stringify` on cyclic input throws synchronously — still best-effort.
+    return false;
   }
 }
 

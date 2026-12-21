@@ -51,6 +51,47 @@ pub struct AppState {
     pub grants: Arc<path_grants::PathGrants>,
     /// macOS Spotlight index queue and routing. No-op on other platforms.
     pub spotlight: Arc<spotlight::SpotlightService>,
+    /// Per-conversation serialisation for transcript-wide mutations: new-run
+    /// insertion/edits (`dispatch`), rollback, delete, fork snapshots and
+    /// temporary-run purges. A rollback can therefore collect a transcript
+    /// snapshot and truncate it without a concurrent writer slipping a message
+    /// or Run in between. Weak entries are pruned as callers drop their guards.
+    pub(crate) conversation_locks: ConversationLocks,
+}
+
+pub(crate) type ConversationLocks = Arc<
+    tokio::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+>;
+
+impl AppState {
+    /// Serialise transcript-mutating work for one conversation. Held across
+    /// the transaction in `dispatch`, across the whole rollback (reverts
+    /// included) in `rollback_to_message`, and by delete/fork/purge.
+    pub(crate) async fn lock_conversation(
+        &self,
+        conversation_id: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        Self::lock_conversation_with(&self.conversation_locks, conversation_id).await
+    }
+
+    /// Same lock for a background task that only kept the lock map alive.
+    pub(crate) async fn lock_conversation_with(
+        locks: &ConversationLocks,
+        conversation_id: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut map = locks.lock().await;
+            map.retain(|_, weak| weak.strong_count() > 0);
+            if let Some(existing) = map.get(conversation_id).and_then(std::sync::Weak::upgrade) {
+                existing
+            } else {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                map.insert(conversation_id.to_string(), Arc::downgrade(&lock));
+                lock
+            }
+        };
+        lock.lock_owned().await
+    }
 }
 
 /// Rebuild the engine's Tool Registry from the live parts.
@@ -294,7 +335,11 @@ pub async fn build_app_state(
     // registry, so pushing the specs when the connections settle is enough;
     // no registry rebuild (and no re-read of settings) is needed here.
     let (mcp_ready_tx, mcp_ready_rx) = tokio::sync::watch::channel(false);
-    {
+    if mcp.is_empty().await {
+        // No configured servers: nothing to connect, so do not briefly hold
+        // the first Run behind a background task that has no work to do.
+        let _ = mcp_ready_tx.send(true);
+    } else {
         let mcp = mcp.clone();
         let engine = engine.clone();
         tauri::async_runtime::spawn(async move {
@@ -331,12 +376,13 @@ pub async fn build_app_state(
     // spawned. A corrupt row leaves the safe default (off) in place.
     {
         // A setting saved on another machine (or before bwrap was removed)
-        // must not claim an isolation this host cannot enforce.
-        let sandbox = settings.sandbox_terminal && mixd_tools::terminal::os_sandbox_available();
+        // must not claim an isolation this host cannot enforce, and the
+        // developer escape hatch must beat an earlier opt-in.
+        let sandbox = mixd_tools::terminal::effective_sandbox_enabled(settings.sandbox_terminal);
         if settings.sandbox_terminal && !sandbox {
             tracing::warn!(
                 reason = mixd_tools::terminal::os_sandbox_unavailable_reason().unwrap_or(""),
-                "terminal sandbox setting ignored because the host cannot enforce it"
+                "terminal sandbox setting ignored: host cannot enforce it or escape hatch is set"
             );
         }
         engine.set_terminal_sandbox(sandbox).await;
@@ -347,9 +393,13 @@ pub async fn build_app_state(
                     && cfg!(any(target_os = "macos", target_os = "linux")),
             )
             .await;
+        engine
+            .set_terminal_sandbox_strict(sandbox && settings.sandbox_terminal_strict)
+            .await;
         // A 15-minute default used to deny prompts while the user was in
         // another app. Apply the stored lifetime before the first turn.
         engine.set_approval_ttl_secs(i64::from(settings.approval_ttl_minutes) * 60);
+        engine.set_review_edits(settings.review_edits);
     }
     // Close the cycle now that the engine exists.
     agent_runner.attach(&engine, &secrets, "");
@@ -455,6 +505,7 @@ pub async fn build_app_state(
         local_runtime,
         grants,
         spotlight,
+        conversation_locks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
     })
 }
 

@@ -33,6 +33,13 @@ export interface ComposerProps {
    *  open that happened before the query settled. */
   modelsPending?: boolean;
   projectsPending?: boolean;
+  /** Failed list reads. Without these a query error renders as "no models
+   *  configured" and the user has no way to retry from the composer. */
+  modelsError?: unknown;
+  providersError?: unknown;
+  projectsError?: unknown;
+  /** Refetch the failed lists (wired by ChatComposerProvider). */
+  onDataRetry?: () => void;
   busy: boolean;
   onSend: (
     content: string,

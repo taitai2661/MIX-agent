@@ -5,7 +5,7 @@
 /// in the title instead of failing silently on click.
 
 import { useEffect, useRef, useState } from "react";
-import { getLanguage } from "@/lib/i18n";
+import { getLanguage, t, tf } from "@/lib/i18n";
 
 type Recognition = {
   lang: string;
@@ -18,7 +18,8 @@ type Recognition = {
       }) => void)
     | null;
   onend: (() => void) | null;
-  onerror: (() => void) | null;
+  /** Web Speech reports the reason as `event.error` (e.g. `not-allowed`). */
+  onerror: ((event: { error?: string }) => void) | null;
   start: () => void;
   stop: () => void;
   abort: () => void;
@@ -36,8 +37,11 @@ export function useVoiceInput(
   listening: boolean;
   toggleVoiceInput: () => void;
   speechSupported: boolean;
+  /** Last recognition failure, shown by the composer's Alert. */
+  voiceError: string | null;
 } {
   const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const speechRef = useRef<{ stop: () => void; abort: () => void } | null>(
     null,
   );
@@ -66,6 +70,9 @@ export function useVoiceInput(
     if (!RecognitionCtor) return;
 
     const recognition = new RecognitionCtor();
+    // A new attempt clears the previous error; otherwise a successful retry
+    // would keep showing "voice input failed" next to a working microphone.
+    setVoiceError(null);
     const base = draft.trimEnd();
     // Dictation only owns the segment it appended. Rebuilding the whole draft
     // from the snapshot taken at start() would silently delete anything the
@@ -106,17 +113,25 @@ export function useVoiceInput(
       speechRef.current = null;
       setListening(false);
     };
-    recognition.onerror = () => {
+    recognition.onerror = (event) => {
       // An error does not guarantee the microphone was released; abort so the
       // capture indicator and recognizer are cleaned up before retrying.
       recognition.abort();
       speechRef.current = null;
       setListening(false);
+      // Keep the raw code (not-allowed, no-speech, …): permission denials must
+      // not silently end dictation with no explanation.
+      setVoiceError(
+        tf("{program} が失敗しました: {detail}", {
+          program: t("音声入力"),
+          detail: event?.error ?? t("エラー"),
+        }),
+      );
     };
     speechRef.current = recognition;
     setListening(true);
     recognition.start();
   };
 
-  return { listening, toggleVoiceInput, speechSupported };
+  return { listening, toggleVoiceInput, speechSupported, voiceError };
 }

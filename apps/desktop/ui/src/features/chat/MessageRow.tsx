@@ -23,6 +23,7 @@ import {
   AlertTriangle,
   FileText,
   GitFork,
+  Undo2,
   ListChecks,
   MessageSquare,
   Pencil,
@@ -64,6 +65,8 @@ export interface MessageRowProps {
   onRetry?: () => Promise<void> | void;
   /** Copy the conversation prefix up to this message into a new thread. */
   onFork?: (messageId: string) => Promise<void> | void;
+  /** Roll the workspace and transcript back to just before this message. */
+  onRollback?: (messageId: string) => Promise<void> | void;
   editDisabled?: boolean;
   retryDisabled?: boolean;
   /** Render this Run's failure under this (its last assistant) message. */
@@ -83,6 +86,7 @@ export const MessageRow = memo(function MessageRow({
   onEdit,
   onRetry,
   onFork,
+  onRollback,
   editDisabled = false,
   retryDisabled = false,
   showRunError = false,
@@ -101,6 +105,7 @@ export const MessageRow = memo(function MessageRow({
         onEdit={onEdit}
         onRetry={onRetry}
         onFork={onFork}
+        onRollback={onRollback}
         editDisabled={editDisabled}
         retryDisabled={retryDisabled}
         showRunError={showRunError}
@@ -215,6 +220,18 @@ export const MessageRow = memo(function MessageRow({
                 aria-label={t("このメッセージから分岐")}
               >
                 <GitFork size={13} aria-hidden="true" />
+              </Button>
+            )}
+            {onRollback && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={editDisabled}
+                onClick={() => void onRollback(message.id)}
+                title={t("このメッセージまで巻き戻す")}
+                aria-label={t("このメッセージまで巻き戻す")}
+              >
+                <Undo2 size={13} aria-hidden="true" />
               </Button>
             )}
             <CopyButton value={message.content} />
@@ -344,7 +361,7 @@ function MessageToolsAccordion({ runId }: { runId: string }) {
       {todos.length > 0 && (
         <div className="flex flex-col gap-1 rounded-md border border-line bg-inset p-2">
           <div className="flex items-center gap-1.5 font-medium text-fg">
-            <ListChecks size={13} className="text-brand" />
+            <ListChecks size={13} className="text-muted" />
             <span>{t("計画")}</span>
             <span className="text-faint text-2xs">
               ({completedCount}/{todos.length})
@@ -367,6 +384,7 @@ function UserMessage({
   onEdit,
   onRetry,
   onFork,
+  onRollback,
   editDisabled,
   retryDisabled = false,
   showRunError,
@@ -378,6 +396,7 @@ function UserMessage({
   onEdit?: (messageId: string, content: string) => Promise<void>;
   onRetry?: () => Promise<void> | void;
   onFork?: (messageId: string) => Promise<void> | void;
+  onRollback?: (messageId: string) => Promise<void> | void;
   editDisabled: boolean;
   retryDisabled?: boolean;
   showRunError: boolean;
@@ -487,7 +506,7 @@ function UserMessage({
             }}
             rows={Math.min(8, draft.split("\n").length)}
             aria-label={t("メッセージを編集")}
-            className="max-h-56 w-full resize-none rounded-2xl rounded-br-md border border-brand/40 bg-surface px-3.5 py-2.5 text-sm leading-6 text-fg outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+            className="max-h-56 w-full resize-none rounded-2xl rounded-br-md border border-line-strong bg-surface px-3.5 py-2.5 text-sm leading-6 text-fg outline-none focus:border-brand focus:ring-2 focus:ring-focus-solid/70"
           />
           <div className="flex items-center gap-1.5 px-1">
             <span className="text-xs text-faint">
@@ -538,7 +557,7 @@ function UserMessage({
         </div>
       ) : (
         <>
-          <div className="min-w-0 max-w-[85%] rounded-2xl rounded-br-md border border-brand/25 bg-brand-soft px-3.5 py-2.5 text-sm leading-6 whitespace-pre-wrap break-words text-fg shadow-xs">
+          <div className="min-w-0 max-w-[85%] rounded-2xl rounded-br-md border border-line bg-inset px-3.5 py-2.5 text-sm leading-6 whitespace-pre-wrap break-words text-fg">
             {message.content}
           </div>
           <div className="flex items-center gap-1 px-1 text-xs text-faint">
@@ -560,6 +579,23 @@ function UserMessage({
                 className="text-faint hover:text-fg [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/msg:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
               >
                 <GitFork size={13} aria-hidden="true" />
+              </Button>
+            )}
+            {onRollback && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => void onRollback(message.id)}
+                disabled={editDisabled}
+                aria-label={t("このメッセージまで巻き戻す")}
+                title={
+                  editDisabled
+                    ? t("実行中は巻き戻せません")
+                    : t("このメッセージまで巻き戻す")
+                }
+                className="text-faint hover:text-fg [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/msg:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+              >
+                <Undo2 size={13} aria-hidden="true" />
               </Button>
             )}
             {onEdit && (

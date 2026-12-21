@@ -7,7 +7,8 @@ export type RightPanelTab =
   | "changes"
   | "problems"
   | "browser"
-  | "terminal";
+  | "terminal"
+  | "review";
 
 export interface RightPanelTabDefinition {
   value: RightPanelTab;
@@ -21,8 +22,8 @@ export interface RightPanelTabDefinition {
  * Single source of truth for the tab strip.
  *
  * `App` (full-view eligibility), `RightPanel` (chrome visibility) and
- * `PanelTabStrip` (the strip itself) all derive from this list, so adding a tab
- * cannot leave one of them behind.
+ * `UnifiedTabStrip` all derive from this list, so adding a tab cannot leave one
+ * of them behind.
  */
 export const RIGHT_PANEL_TABS: readonly RightPanelTabDefinition[] = [
   { value: "activity", label: "アクティビティ" },
@@ -31,6 +32,7 @@ export const RIGHT_PANEL_TABS: readonly RightPanelTabDefinition[] = [
   { value: "problems", label: "問題", agentOnly: true },
   { value: "browser", label: "ブラウザ", agentOnly: true },
   { value: "terminal", label: "ターミナル", agentOnly: true },
+  { value: "review", label: "レビュー", agentOnly: true },
 ];
 
 const TAB_VALUES = new Set<string>(RIGHT_PANEL_TABS.map((tab) => tab.value));

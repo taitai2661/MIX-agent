@@ -2,7 +2,11 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PENDING_APPROVALS_POLL_MS } from "@/lib/settings";
 import { useUi } from "@/lib/ui";
-import type { ProjectView, SpotlightStatus } from "@/lib/types";
+import type {
+  LiveActivityStatus,
+  ProjectView,
+  SpotlightStatus,
+} from "@/lib/types";
 
 /** How long a project list is considered fresh.
  *
@@ -37,6 +41,7 @@ export const MODELS_QUERY_KEY = ["models"] as const;
 export const LOCAL_RUNTIMES_QUERY_KEY = ["local_runtimes"] as const;
 export const LOCAL_JOBS_QUERY_KEY = ["local_jobs"] as const;
 export const SPOTLIGHT_STATUS_QUERY_KEY = ["spotlight_status"] as const;
+export const LIVE_ACTIVITY_STATUS_QUERY_KEY = ["live_activity_status"] as const;
 
 export const gitStatusKey = (root: string, allUntracked = false) =>
   ["git_status", root, allUntracked] as const;
@@ -254,6 +259,17 @@ export function useSpotlightStatus(enabled = true) {
   return useQuery<SpotlightStatus>({
     queryKey: SPOTLIGHT_STATUS_QUERY_KEY,
     queryFn: api.spotlightStatus,
+    enabled,
+    refetchInterval: visiblePoll(5_000),
+  });
+}
+
+/** Live Activity availability for Settings. Polls briefly so a dismissal or
+ *  a change in System Settings shows up without reopening the pane. */
+export function useLiveActivityStatus(enabled = true) {
+  return useQuery<LiveActivityStatus>({
+    queryKey: LIVE_ACTIVITY_STATUS_QUERY_KEY,
+    queryFn: api.liveActivityStatus,
     enabled,
     refetchInterval: visiblePoll(5_000),
   });

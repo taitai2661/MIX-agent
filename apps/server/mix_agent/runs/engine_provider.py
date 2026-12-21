@@ -17,9 +17,10 @@ from mix_agent.runs.engine_support import (
     agent_completion_issues,
     agent_interruption_reason,
     answer_fallback,
+    buffer_stream_fragment,
     emit,
     finish,
-    flush_stream_text,
+    flush_stream_events,
     is_user_facing_answer,
     update,
     wait_for_provider_slot,
@@ -66,8 +67,18 @@ async def _handle_provider_stream(
     seconds_limit = snapshot.get("max_seconds", 900)
     provider_started_at = now()
     first_output_at = None
-    buffered_text = []
-    last_text_flush_at = asyncio.get_running_loop().time()
+    # One ordered buffer for every streamed fragment kind. Text used to be
+    # batched while reasoning/activity were committed per delta, which made a
+    # thinking model a database-throughput problem. Keeping all kinds in the
+    # same buffer preserves their arrival order across the batch boundary.
+    pending_stream: list[tuple[str, list[str]]] = []
+    last_flush = [asyncio.get_running_loop().time()]
+
+    def flush_stream() -> bool:
+        flushed = flush_stream_events(db, run.id, pending_stream)
+        if flushed:
+            last_flush[0] = asyncio.get_running_loop().time()
+        return flushed
 
     model_settings = {
         k: v for k, v in snapshot.get("model_settings", {}).items() if k != "_resolved_reasoning"
@@ -103,11 +114,10 @@ async def _handle_provider_stream(
                 model_settings,
             ):
                 if event["kind"] == "response":
-                    if flush_stream_text(db, run.id, buffered_text):
-                        last_text_flush_at = asyncio.get_running_loop().time()
+                    flush_stream()
                     response = event
-                elif event["kind"] == "text":
-                    if event.get("text") and first_output_at is None:
+                else:
+                    if event["kind"] == "text" and event.get("text") and first_output_at is None:
                         first_output_at = now()
                         if state is not None:
                             # Hand the visible-output state to the caller: a
@@ -115,27 +125,22 @@ async def _handle_provider_stream(
                             # already shown the user something, and that must
                             # survive the exception.
                             state["first_output_at"] = first_output_at
-                    buffered_text.append(event.get("text", ""))
-                    if asyncio.get_running_loop().time() - last_text_flush_at >= STREAM_TEXT_FLUSH_SECONDS:
-                        flush_stream_text(db, run.id, buffered_text)
-                        last_text_flush_at = asyncio.get_running_loop().time()
-                else:
-                    # Do not let a reasoning/activity event overtake
-                    # already received text in the durable stream.
-                    if flush_stream_text(db, run.id, buffered_text):
-                        last_text_flush_at = asyncio.get_running_loop().time()
-                    emit(db, run.id, event["kind"], {"text": event.get("text", "")})
-                    db.commit()
-            flush_stream_text(db, run.id, buffered_text)
+                    # All fragments share one ordered buffer: a reasoning delta
+                    # can no longer overtake text that arrived before it, and
+                    # one commit now covers the whole flush window.
+                    buffer_stream_fragment(pending_stream, event["kind"], event.get("text", ""))
+                    if asyncio.get_running_loop().time() - last_flush[0] >= STREAM_TEXT_FLUSH_SECONDS:
+                        flush_stream()
+            flush_stream()
             if response is None:
                 raise ProviderIncompleteResponseError("Provider stream ended without a final response")
     except asyncio.CancelledError:
-        flush_stream_text(db, run.id, buffered_text)
+        flush_stream()
         raise
     except Exception:
         # A failed stream must still expose every fragment the
         # provider already produced before reporting its outcome.
-        flush_stream_text(db, run.id, buffered_text)
+        flush_stream()
         raise
 
     return response, response, first_output_at, provider_started_at

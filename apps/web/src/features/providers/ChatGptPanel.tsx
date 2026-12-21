@@ -24,6 +24,10 @@ export type QuotaWindow = {
   window_minutes: number;
   window_seconds: number;
   resets_at: number;
+  /** Spend-based windows (OpenRouter) carry USD amounts instead of a cap. */
+  used_amount?: number | null;
+  limit_amount?: number | null;
+  currency?: string | null;
 };
 
 export type Quota = {
@@ -223,12 +227,118 @@ export function ChatGptLoginCard({
   );
 }
 
+/** Presets whose usage windows can be read through a provider API key. */
+export const QUOTA_PRESET_NAMES: Record<string, string> = {
+  "opencode-go": "OpenCode Go",
+  "opencode-zen": "OpenCode Zen",
+  openrouter: "OpenRouter",
+};
+
+export function quotaSupported(presetId: unknown): presetId is string {
+  return typeof presetId === "string" && presetId in QUOTA_PRESET_NAMES;
+}
+
 function windowLabel(window: QuotaWindow): string {
-  if (window.id === "5h") return t("5時間枠");
-  if (window.id === "week") return t("週次枠");
-  return window.window_minutes
-    ? `${Math.round(window.window_minutes / 60)}h`
-    : t("使用枠");
+  switch (window.id) {
+    case "5h":
+      return t("5時間枠");
+    case "week":
+    case "weekly":
+      return t("週次枠");
+    case "rolling":
+      return t("ローリング枠");
+    case "monthly":
+      return t("月次枠");
+    case "daily":
+      return t("日次枠");
+    case "key":
+      return t("キー上限");
+    default:
+      return window.window_minutes
+        ? `${Math.round(window.window_minutes / 60)}h`
+        : t("使用枠");
+  }
+}
+
+function amountLabel(value: number, currency?: string | null): string {
+  const symbol = !currency || currency === "USD" ? "$" : `${currency} `;
+  return `${symbol}${value.toFixed(2)}`;
+}
+
+/** The quota windows, credits and reset hints shared by every quota card. */
+export function QuotaDetails({ quota }: { quota: Quota }) {
+  return (
+    <>
+      {isStale(quota) ? (
+        <p className="provider-quota-hint">{t("15 分以上前の情報です。")}</p>
+      ) : null}
+      <div className="quota-grid">
+        {quota.windows.map((window, index) => {
+          const hasCap = window.limit_amount != null;
+          const hasAmount = window.used_amount != null;
+          const usedPercent = Math.max(0, Math.min(100, window.used_percent));
+          return (
+            <div className="quota-row" key={`${window.id}-${index}`}>
+              <div className="quota-label">
+                <span>{windowLabel(window)}</span>
+                <strong>
+                  {hasCap
+                    ? `${Math.max(0, 100 - Math.round(usedPercent))}% ${t("残り")}`
+                    : hasAmount
+                      ? amountLabel(window.used_amount ?? 0, window.currency)
+                      : `${Math.max(0, 100 - Math.round(usedPercent))}% ${t("残り")}`}
+                </strong>
+              </div>
+              {hasCap || !hasAmount ? (
+                <div
+                  className="quota-bar"
+                  role="progressbar"
+                  aria-label={windowLabel(window)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(usedPercent)}
+                  aria-valuetext={`${Math.round(usedPercent)}% ${t("使用済み")}`}
+                >
+                  <span style={{ width: `${usedPercent}%` }} />
+                </div>
+              ) : null}
+              {hasAmount ? (
+                <small className="provider-quota-amount">
+                  {hasCap
+                    ? `${amountLabel(window.used_amount ?? 0, window.currency)} / ${amountLabel(window.limit_amount ?? 0, window.currency)}`
+                    : t("この期間の使用額")}
+                </small>
+              ) : null}
+              {window.resets_at ? (
+                <small>
+                  {t("リセット:")} {resetTimeLabel(window.resets_at)}
+                </small>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      {quota.credits ? (
+        <p className="provider-quota-credits">
+          {quota.credits.unlimited
+            ? t("クレジット: 無制限")
+            : quota.credits.has_credits
+              ? `${t("クレジット残高:")} ${quota.credits.balance || "—"}`
+              : t("クレジットなし")}
+        </p>
+      ) : null}
+      {quota.limit_reached ? (
+        <p className="provider-quota-error">
+          {t("使用枠に達しています。")}
+          <br />
+          {t("リセットを待つか、APIキー方式のProviderに切り替えてください。")}
+        </p>
+      ) : null}
+      <small className="provider-quota-captured">
+        {t("取得:")} {new Date(quota.captured_at).toLocaleTimeString()}
+      </small>
+    </>
+  );
 }
 
 export function ChatGptQuotaCard({
@@ -336,65 +446,7 @@ export function ChatGptQuotaCard({
           ) : null}
         </div>
       ) : quota.data ? (
-        <>
-          {isStale(quota.data) ? (
-            <p className="provider-quota-hint">
-              {t("15 分以上前の情報です。")}
-            </p>
-          ) : null}
-          <div className="quota-grid">
-            {quota.data.windows.map((window, index) => (
-              <div className="quota-row" key={`${window.id}-${index}`}>
-                <div className="quota-label">
-                  <span>{windowLabel(window)}</span>
-                  <strong>
-                    {Math.max(0, 100 - Math.round(window.used_percent))}%{" "}
-                    {t("残り")}
-                  </strong>
-                </div>
-                <div
-                  className="quota-bar"
-                  role="progressbar"
-                  aria-label={windowLabel(window)}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(window.used_percent)}
-                  aria-valuetext={`${Math.round(window.used_percent)}% ${t("使用済み")}`}
-                >
-                  <span
-                    style={{ width: `${Math.min(100, window.used_percent)}%` }}
-                  />
-                </div>
-                {window.resets_at ? (
-                  <small>
-                    {t("リセット:")} {resetTimeLabel(window.resets_at)}
-                  </small>
-                ) : null}
-              </div>
-            ))}
-          </div>
-          {quota.data.credits ? (
-            <p className="provider-quota-credits">
-              {quota.data.credits.unlimited
-                ? t("クレジット: 無制限")
-                : quota.data.credits.has_credits
-                  ? `${t("クレジット残高:")} ${quota.data.credits.balance || "—"}`
-                  : t("クレジットなし")}
-            </p>
-          ) : null}
-          {quota.data.limit_reached ? (
-            <p className="provider-quota-error">
-              {t("使用枠に達しています。")}
-              <br />
-              {t(
-                "リセットを待つか、APIキー方式のProviderに切り替えてください。",
-              )}
-            </p>
-          ) : null}
-          <small className="provider-quota-captured">
-            {t("取得:")} {new Date(quota.data.captured_at).toLocaleTimeString()}
-          </small>
-        </>
+        <QuotaDetails quota={quota.data} />
       ) : null}
       {actionError ? (
         <p className="provider-quota-error" role="alert">

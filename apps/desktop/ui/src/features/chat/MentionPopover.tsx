@@ -15,7 +15,9 @@ import {
   type MentionKind,
 } from "@/lib/mention";
 import { useThrottledValue } from "@/lib/useThrottledValue";
+import { FloatingCard } from "@/components/ui/floating-card";
 import { Spinner } from "@/components/ui/spinner";
+import { ErrorBox } from "@/components/shared";
 
 interface MentionPopoverProps {
   rootPath: string | null;
@@ -95,6 +97,22 @@ export const MentionPopover = memo(function MentionPopover({
     skillsQuery.isFetching ||
     agentsQuery.isFetching ||
     memoriesQuery.isFetching;
+  const hasError =
+    filesQuery.isError ||
+    skillsQuery.isError ||
+    agentsQuery.isError ||
+    memoriesQuery.isError;
+  const queryError =
+    filesQuery.error ??
+    skillsQuery.error ??
+    agentsQuery.error ??
+    memoriesQuery.error;
+  const retryQueries = () => {
+    if (filesQuery.isError) void filesQuery.refetch();
+    if (skillsQuery.isError) void skillsQuery.refetch();
+    if (agentsQuery.isError) void agentsQuery.refetch();
+    if (memoriesQuery.isError) void memoriesQuery.refetch();
+  };
 
   useEffect(() => {
     // Reset selection index when query changes
@@ -114,75 +132,83 @@ export const MentionPopover = memo(function MentionPopover({
   // No `rootPath` early return: skills, agents and memories are referenceable
   // even before a project is selected. Only the file group is project-scoped.
   return (
-    <div
-      ref={containerRef}
-      className="absolute bottom-full left-4 z-40 mb-2 max-h-60 w-80 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pop animate-fade"
-      role="listbox"
-      aria-label={t("ファイルメンション")}
-    >
-      <div className="flex items-center justify-between px-2.5 py-1.5 text-2xs font-medium text-faint border-b border-line">
-        <span>
-          {[t("ファイル"), t("スキル"), t("エージェント"), t("メモリ")].join(
-            " / ",
-          )}
-        </span>
-        {fetching && <Spinner size={10} />}
-      </div>
-
-      {candidates.length === 0 && !fetching ? (
-        <div className="px-3 py-2 text-xs text-faint">
-          {t("一致する項目がありません")}
+    <FloatingCard className="absolute bottom-full left-4 mb-2 max-h-60 w-80 overflow-y-auto">
+      <div
+        ref={containerRef}
+        role="listbox"
+        aria-label={t("ファイルメンション")}
+      >
+        <div className="flex items-center justify-between border-b border-line px-2.5 py-1.5 text-2xs font-medium text-faint">
+          <span>
+            {[t("ファイル"), t("スキル"), t("エージェント"), t("メモリ")].join(
+              " / ",
+            )}
+          </span>
+          {fetching && <Spinner size={10} />}
         </div>
-      ) : (
-        <div className="flex flex-col gap-0.5 pt-1">
-          {candidates.map((candidate, idx) => {
-            const isSelected = idx === selectedIndex;
-            const Icon =
-              candidate.kind === "file"
-                ? FileCode
-                : candidate.kind === "skill"
-                  ? Sparkles
-                  : candidate.kind === "agent"
-                    ? Bot
-                    : Brain;
 
-            return (
-              <button
-                key={candidate.key}
-                type="button"
-                data-mention-item
-                role="option"
-                aria-selected={isSelected}
-                onMouseEnter={() => setSelectedIndex(idx)}
-                onClick={() => onSelect(candidate)}
-                className={cn(
-                  "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-start transition-colors",
-                  isSelected
-                    ? "bg-hover text-fg font-medium"
-                    : "text-muted hover:bg-hover hover:text-fg",
-                )}
-              >
-                <Icon
-                  size={13}
-                  className="shrink-0 text-brand"
-                  aria-hidden="true"
-                />
-                <span className="shrink-0 text-2xs text-faint">
-                  {candidate.prefix.slice(1, -1)}
-                </span>
-                <span className="truncate flex-1 font-mono">
-                  {candidate.label}
-                </span>
-                {candidate.detail && (
-                  <span className="truncate max-w-28 text-2xs font-mono text-faint">
-                    {candidate.detail}
+        {hasError ? (
+          <ErrorBox
+            error={queryError}
+            action={t("再試行")}
+            onAction={retryQueries}
+            className="m-1 text-xs"
+          />
+        ) : candidates.length === 0 && !fetching ? (
+          <div className="px-3 py-2 text-xs text-faint">
+            {t("一致する項目がありません")}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-0.5 pt-1">
+            {candidates.map((candidate, idx) => {
+              const isSelected = idx === selectedIndex;
+              const Icon =
+                candidate.kind === "file"
+                  ? FileCode
+                  : candidate.kind === "skill"
+                    ? Sparkles
+                    : candidate.kind === "agent"
+                      ? Bot
+                      : Brain;
+
+              return (
+                <button
+                  key={candidate.key}
+                  type="button"
+                  data-mention-item
+                  role="option"
+                  aria-selected={isSelected}
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onClick={() => onSelect(candidate)}
+                  className={cn(
+                    "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-start transition-colors",
+                    isSelected
+                      ? "bg-hover text-fg font-medium"
+                      : "text-muted hover:bg-hover hover:text-fg",
+                  )}
+                >
+                  <Icon
+                    size={13}
+                    className="shrink-0 text-brand"
+                    aria-hidden="true"
+                  />
+                  <span className="shrink-0 text-2xs text-faint">
+                    {candidate.prefix.slice(1, -1)}
                   </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
+                  <span className="truncate flex-1 font-mono">
+                    {candidate.label}
+                  </span>
+                  {candidate.detail && (
+                    <span className="truncate max-w-28 text-2xs font-mono text-faint">
+                      {candidate.detail}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </FloatingCard>
   );
 });

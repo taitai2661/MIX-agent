@@ -37,7 +37,7 @@ pub const BASE_AGENT_INSTRUCTIONS: &str = r#"You are a coding agent working insi
 
 /// Appended only in `plan` mode, where every mutating call is refused.
 const PLAN_MODE_INSTRUCTIONS: &str = r#"## Plan mode
-Every change is refused in this mode. Read, search and reason only. When you have a plan, present it with the `user_plan` tool and stop."#;
+Every change is refused in this mode. Read, search and reason only. When you have a plan, present it with the `user_plan` tool and stop. Include `steps` and a `done` list of measurable completion criteria (tests to pass, files to change, checks to run); approving the plan makes those criteria the Run's definition of done."#;
 
 /// Light tool-use guidance for `chat` runs that carry tools (Docker parity).
 ///
@@ -141,6 +141,15 @@ mod tests {
         assert!(compose_system(None, Mode::Plan)
             .expect("system")
             .contains("Plan mode"));
+    }
+
+    #[test]
+    fn plan_mode_asks_for_measurable_completion_criteria() {
+        let system = compose_system(None, Mode::Plan).expect("a system prompt");
+        assert!(
+            system.contains("`done` list"),
+            "plan hand-off must carry a definition of done"
+        );
     }
 
     #[test]

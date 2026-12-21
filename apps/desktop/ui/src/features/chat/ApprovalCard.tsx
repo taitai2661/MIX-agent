@@ -140,7 +140,7 @@ export const ApprovalCard = memo(function ApprovalCard({
         <code className="rounded-sm bg-inset px-1 py-0.5 font-mono text-xs">
           {approval.name}
         </code>
-        <ApprovalCountdown expiresAt={approval.expiresAt} className="ms-auto" />
+        <ApprovalCountdown expiresAt={expiresAt} className="ms-auto" />
       </div>
       {expired && (
         <p

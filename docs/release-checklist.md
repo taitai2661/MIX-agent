@@ -6,7 +6,7 @@
 2. 実機または検証用Docker環境で新規導入を試し、管理者作成、Provider接続、Runner、MCPを確認する。
 3. 既存データの暗号化バックアップを取得し、検証環境へ復元する。DB migration後の会話と設定を確認する。
 4. 公開リポジトリのmainへ反映し、必須CIが成功したことを確認する。
-5. `desktop-release` をmain refで手動実行し、`tag=main`、`dry_run=true` を指定する。Apple Silicon／Intel macOSのDMG、Windows x64のNSIS／MSI、Linux x64のAppImage／debがbuildされ、6ファイル分の`SHA256SUMS`と署名済みペイロードから生成した`latest.json`が作成されることを確認する。`TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` がRepository Secretsに登録済みであること。macOS `.app` は既定ではDeveloper ID署名・公証なしだが、必ずad-hoc署名され、`Verify macOS signature and bundle architecture` が成功すること（`codesign --verify --deep --strict` とアプリ本体のCPUアーキテクチャ一致）。`APPLE_*` Secretsを登録した場合は、同ジョブがDeveloper ID署名・公証・stapleまで検証する。ブラウザはOSのネイティブWebView（WindowsはWebView2、macOSはWKWebView、LinuxはWebKitGTK）を使用するため、Chromiumの同梱・初回ダウンロード・固定ピンは不要。
+5. `desktop-release` をmain refで手動実行し、`tag=main`、`dry_run=true` を指定する。Apple Silicon／Intel macOSのDMG、Windows x64のNSIS／MSI、Linux x64のAppImage／debがbuildされ、6ファイル分の`SHA256SUMS`と署名済みペイロードから生成した`latest.json`が作成されることを確認する。`TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` がRepository Secretsに登録済みであること。macOS `.app` は既定ではDeveloper ID署名・公証なしだが、必ずad-hoc署名され、`Verify macOS signature and bundle architecture` が成功すること（`codesign --verify --deep --strict` とアプリ本体のCPUアーキテクチャ一致）。 macOSのLive Activity拡張を同梱するため、`desktop-release`の`Select macOS SDK 27.3+ for Live Activity extension`がSDK 27.3以上のXcodeを選択し、バンドル後に`Contents/PlugIns/MIXAgentLiveActivityExtension.appex`が含まれること。`APPLE_*` Secretsを登録した場合は、同ジョブがDeveloper ID署名・公証・stapleまで検証する。ブラウザはOSのネイティブWebView（WindowsはWebView2、macOSはWKWebView、LinuxはWebKitGTK）を使用するため、Chromiumの同梱・初回ダウンロード・固定ピンは不要。
 6. `vX.Y.Z` タグを作成し、`Release MIX-agent` が8種類のAMD64イメージをGHCRへ配布した後、ZimaOSストア公開が自動で続くことを確認する。
 7. 初回公開時はGitHub Packagesで8種類のパッケージをPublicにし、匿名で各イメージをpull/manifest参照できることを確認する。
 8. `gh-pages` に `store.json`、`index.json`、`store/main.zip` があり、対象バージョンが一致していることを確認する。
@@ -39,6 +39,7 @@
 - `latest.json`の4プラットフォーム（`darwin-aarch64` / `darwin-x86_64` / `windows-x86_64` / `linux-x86_64`）すべてにURLと`.sig`の内容が入っていることを確認する。1つでも欠けるとTauriはマニフェスト全体を無効とみなす。
 - `desktop-release`の`Verify tag matches app version`が成功し、タグと各manifestのバージョンが一致している。
 - `Release notes are present and publishable`（`scripts/check-release-notes.mjs`）が成功している。`docs/release-notes-vX.Y.Z.md` が無い、または「未公開ドラフト」と書かれたままのタグは公開できません。
+- `desktop-rust (macos-latest)`の`Live Activity Rust/Swift contract check`が成功する（macOS SDK 27.3未満のランナーではスクリプトがskipする）。
 - `desktop-rust (windows-latest)`と`desktop-package-windows`が成功し、NSIS/MSIのビルドが通っている。WindowsのPTYテストの一部は既知のConPTY制約として`#[cfg_attr(windows, ignore)]`でスキップされるため、Windows実機で手動確認する。
 - Codex 使用枠（非公式連携）を利用する場合、`python3 scripts/check-chatgpt-parity.py` と `python3 scripts/sync-chatgpt-contract.py --check` が成功すること。`packages/tool_contracts/chatgpt.json` の `CODEX_CLIENT_VERSION` が唯一の管理元で、両版の定数は `python3 scripts/sync-chatgpt-contract.py` から生成される。Codex CLI 側のカタログ仕様が変わった場合は contract の値だけを更新して両版へ反映する（3ファイル同時編集は不要）。更新漏れするとモデル一覧が空になる。
 - ブラウザはTauriのネイティブ子WebViewを使用する。`apps/desktop/browser/src/chromium-manifest.json`、`pnpm chromium:pin`、`desktop-release` の `verify-chromium-pin` は廃止済みで、リリース前に確認する固定ピンやダウンロード手順は存在しない（存在しないステップをチェックしないこと）。

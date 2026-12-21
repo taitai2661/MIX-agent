@@ -72,11 +72,11 @@ fn sandbox_default_is_off_until_the_user_opts_in() {
     let tool = TerminalTool::default();
     assert_eq!(tool.sandbox_enabled(), sandbox_default_enabled());
     assert!(
-        !sandbox_default_enabled_with(true),
+        !sandbox_default_enabled_with(true, true),
         "MIXD_UNSANDBOXED_TERMINAL must force the default off on every platform"
     );
     assert!(
-        !sandbox_default_enabled_with(false),
+        !sandbox_default_enabled_with(false, true),
         "OS sandbox availability must never enable the terminal sandbox implicitly"
     );
     assert!(!sandbox_default_enabled());
@@ -84,6 +84,17 @@ fn sandbox_default_is_off_until_the_user_opts_in() {
     if cfg!(any(target_os = "macos", target_os = "linux")) && os_sandbox_available() {
         assert!(!sandbox_default_enabled());
     }
+}
+
+#[test]
+fn escape_hatch_overrides_a_stored_sandbox_setting() {
+    // The decision is pure over the two inputs so CI can cover both branches
+    // without touching the process environment.
+    // (stored, escape_hatch, os_available)
+    assert!(effective_sandbox_enabled_with(true, false, true));
+    assert!(!effective_sandbox_enabled_with(true, true, true));
+    assert!(!effective_sandbox_enabled_with(true, false, false));
+    assert!(!effective_sandbox_enabled_with(false, false, true));
 }
 
 #[test]
@@ -972,6 +983,24 @@ async fn the_direct_exec_path_bypasses_the_shell() {
         .unwrap_or_default()
         .contains("hello from argv"));
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn pane_shell_config_without_sandbox_returns_some() {
+    let root = std::env::temp_dir();
+    let config = pane_shell_config(&root, false, false, false)
+        .expect("an unsandboxed pane shell must always have a launch config");
+    assert!(!config.program.as_os_str().is_empty());
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn pane_shell_config_refuses_sandbox_on_windows() {
+    let root = std::env::temp_dir();
+    assert!(
+        pane_shell_config(&root, true, false, false).is_none(),
+        "Windows has no pane sandbox; sandbox=true must fail closed"
+    );
 }
 
 #[test]

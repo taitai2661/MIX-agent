@@ -34,12 +34,12 @@ describe("SurfaceSwitcher", () => {
   it("keeps both workspaces visible and marks the active one", () => {
     render(<SurfaceSwitcher />);
     expect(screen.getByTestId("surface-switcher-item-chat")).toHaveAttribute(
-      "aria-checked",
+      "aria-pressed",
       "true",
     );
     expect(
       screen.getByTestId("surface-switcher-item-desktop-agent"),
-    ).toHaveAttribute("aria-checked", "false");
+    ).toHaveAttribute("aria-pressed", "false");
   });
 
   it("reflects a switch to the desktop-agent surface", () => {
@@ -49,9 +49,9 @@ describe("SurfaceSwitcher", () => {
     render(<SurfaceSwitcher />);
     expect(
       screen.getByTestId("surface-switcher-item-desktop-agent"),
-    ).toHaveAttribute("aria-checked", "true");
+    ).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("surface-switcher-item-chat")).toHaveAttribute(
-      "aria-checked",
+      "aria-pressed",
       "false",
     );
   });

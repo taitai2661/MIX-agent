@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   ArrowLeft,
   Folder,
   MessageSquare,
   Plug,
   ShieldCheck,
+  SkipForward,
   SquareTerminal,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import { t, tf } from "@/lib/i18n";
@@ -96,6 +96,17 @@ export function Onboarding({
   // The folder is chosen in step 2 but summarised in step 3, and step 3 has no
   // back button that would re-run the pick, so the result is held here.
   const [projectName, setProjectName] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+
+  // A step change replaces the task surface, which used to drop focus onto
+  // <body>. Move it to the incoming heading so keyboard and screen-reader
+  // users land on the new step; the live region below announces its number.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() =>
+      headingRef.current?.focus({ preventScroll: true }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [step]);
 
   // Reaching a step is a consequence of the previous one having succeeded, so
   // the rail only lets the user go back, never skip ahead.
@@ -106,13 +117,16 @@ export function Onboarding({
 
   const aside = step === WELCOME ? WELCOME_ASIDE : STEPS[step];
   const AsideIcon = aside.Icon;
-  const eyebrow = step === WELCOME ? "LOCAL-FIRST" : `STEP 0${step + 1}`;
+  const eyebrow =
+    step === WELCOME
+      ? t("初回セットアップ")
+      : tf("ステップ {n} / {total}", { n: step + 1, total: STEPS.length });
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-bg">
       <header
         data-tauri-drag-region
-        className="app-titlebar relative z-20 flex h-titlebar shrink-0 items-center gap-2 border-b border-line bg-bg/85 px-3 backdrop-blur-md"
+        className="app-titlebar relative z-20 flex h-titlebar shrink-0 items-center gap-2 border-b border-line bg-bg-veil px-3 backdrop-blur-md"
       >
         <span
           data-tauri-drag-region
@@ -137,16 +151,21 @@ export function Onboarding({
             })}
           </span>
         )}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onDefer}
-          title={t("あとで設定する")}
-          aria-label={t("あとで設定する")}
-        >
-          <X size={12} />
-          <span className="hidden sm:inline">{t("あとで設定する")}</span>
-        </Button>
+        {/* Welcome already has a full "あとで設定する" button at the foot of
+            the page. Showing the header one too was a second, ✕-shaped route
+            to the same action that lost its meaning on narrow windows. */}
+        {step > WELCOME && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onDefer}
+            title={t("あとで設定する")}
+            aria-label={t("あとで設定する")}
+          >
+            <SkipForward size={12} aria-hidden="true" />
+            <span className="hidden sm:inline">{t("あとで設定する")}</span>
+          </Button>
+        )}
         <WindowControls />
       </header>
 
@@ -154,7 +173,7 @@ export function Onboarding({
         {/* The rail is deliberately not visible on narrow windows: the step
             surface already says where you are, and the progress belongs beside
             the task rather than above it. */}
-        <aside className="relative hidden w-[348px] shrink-0 flex-col overflow-hidden border-e border-line bg-sidebar lg:flex xl:w-[392px]">
+        <aside className="relative hidden w-(--onboarding-rail) shrink-0 flex-col overflow-hidden border-e border-line bg-sidebar lg:flex">
           <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-8">
             <div className="flex items-center gap-3">
               <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand text-on-solid">
@@ -219,15 +238,29 @@ export function Onboarding({
         </aside>
 
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* Kept outside the keyed step surface so its text actually changes
+              between steps instead of remounting a fresh live region. */}
+          <div role="status" aria-live="polite" className="sr-only">
+            {step > WELCOME
+              ? tf("ステップ {n} / {total}", {
+                  n: step + 1,
+                  total: STEPS.length,
+                })
+              : ""}
+          </div>
           <div className="relative min-h-0 flex-1 overflow-y-auto stable-scroll">
             <div className="mx-auto flex w-full max-w-2xl flex-col px-6 py-8 sm:px-8 lg:px-12 lg:py-12">
               {step === WELCOME && (
-                <StepWelcome onDone={() => setStep(0)} onDefer={onDefer} />
+                <StepWelcome
+                  headingRef={headingRef}
+                  onDone={() => setStep(0)}
+                  onDefer={onDefer}
+                />
               )}
 
               {step > WELCOME && (
                 <div key={step} className="animate-rise flex flex-col gap-6">
-                  <StepIntro step={step} />
+                  <StepIntro step={step} headingRef={headingRef} />
 
                   <div className="rounded-2xl border border-line bg-surface p-5 shadow-sm sm:p-6">
                     {step === 0 && <StepProvider onDone={() => setStep(1)} />}
@@ -258,7 +291,7 @@ export function Onboarding({
           </div>
 
           {step > WELCOME && (
-            <footer className="relative shrink-0 border-t border-line bg-bg/85 px-6 py-3 backdrop-blur-md">
+            <footer className="relative shrink-0 border-t border-line bg-bg-veil px-6 py-3 backdrop-blur-md">
               <div className="mx-auto flex w-full max-w-2xl items-center gap-3">
                 <Button
                   variant="ghost"
@@ -287,7 +320,13 @@ export function Onboarding({
 
 /** Shared heading for the three task screens. Keeping the eyebrow, title and
  *  description here means the steps themselves stay focused on their fields. */
-function StepIntro({ step }: { step: number }) {
+function StepIntro({
+  step,
+  headingRef,
+}: {
+  step: number;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) {
   const meta = STEPS[step];
   const Icon = meta.Icon;
   return (
@@ -302,7 +341,11 @@ function StepIntro({ step }: { step: number }) {
             total: STEPS.length,
           })}
         </span>
-        <h2 className="mt-1 text-2xl font-semibold tracking-tight text-fg [word-break:keep-all]">
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          className="mt-1 text-2xl font-semibold tracking-tight text-fg [word-break:keep-all]"
+        >
           {t(meta.heading)}
         </h2>
         <p className="mt-1.5 text-sm leading-6 text-muted">

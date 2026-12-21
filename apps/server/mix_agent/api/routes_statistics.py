@@ -15,7 +15,7 @@ from mix_agent.db.models import (
     PerformanceEvent,
     Provider,
 )
-from sqlalchemy import Float, case, cast, func, select
+from sqlalchemy import Float, and_, case, cast, func, select
 
 router = APIRouter(prefix="/api/v1")
 
@@ -221,8 +221,15 @@ def settings_usage(days: int = 30, ctx=Depends(context)):
     provider_id = ModelUsageEvent.data["provider_id"].astext
     mode = func.coalesce(ModelUsageEvent.data["mode"].astext, "chat")
     source = func.coalesce(ModelUsageEvent.data["pricing_source"].astext, "unknown")
-    manual_flag = func.max(case((source == "manual", 1), else_=0))
-    priced_source_flag = func.max(case((source != "unknown", 1), else_=0))
+    # Count per source instead of collapsing each group with max(): a group can
+    # contain both subscription and metered/unpriced calls when a provider's
+    # preset or pricing changed during the reporting window.
+    subscription_count = func.coalesce(func.sum(case((source == "subscription", 1), else_=0)), 0)
+    manual_count = func.coalesce(func.sum(case((source == "manual", 1), else_=0)), 0)
+    known_source_count = func.coalesce(
+        func.sum(case((and_(source != "unknown", source != "subscription"), 1), else_=0)),
+        0,
+    )
 
     group_rows = db.execute(
         select(
@@ -237,14 +244,25 @@ def settings_usage(days: int = 30, ctx=Depends(context)):
             cost_sum,
             priced,
             estimated,
-            manual_flag,
-            priced_source_flag,
+            manual_count,
+            known_source_count,
+            subscription_count,
         )
         .where(ModelUsageEvent.owner_id == s.owner_id, ModelUsageEvent.created_at >= since)
         .group_by(model_id, provider_id, mode)
     ).all()
     provider_rows = db.execute(
-        select(provider_id, requests, input_sum, output_sum, cached_sum, total_sum, cost_sum, priced)
+        select(
+            provider_id,
+            requests,
+            input_sum,
+            output_sum,
+            cached_sum,
+            total_sum,
+            cost_sum,
+            priced,
+            subscription_count,
+        )
         .where(ModelUsageEvent.owner_id == s.owner_id, ModelUsageEvent.created_at >= since)
         .group_by(provider_id)
     ).all()
@@ -273,6 +291,7 @@ def settings_usage(days: int = 30, ctx=Depends(context)):
         "priced_requests": 0,
         "unpriced_requests": 0,
         "estimated_requests": 0,
+        "subscription_requests": 0,
     }
     groups = []
     for (
@@ -287,12 +306,25 @@ def settings_usage(days: int = 30, ctx=Depends(context)):
         cost_value,
         priced_count,
         estimated_count,
-        has_manual,
-        has_known,
+        manual_events,
+        known_source_events,
+        subscription_events,
     ) in group_rows:
         model_key, provider_key = model_key or "unknown", provider_key or "unknown"
-        known = bool(priced_count)
-        source_name = "manual" if has_manual else ("models_dev" if has_known else "unknown")
+        request_count = int(count)
+        priced_requests = int(priced_count)
+        subscription_events = int(subscription_events)
+        # A row is only "subscription" when all of its calls are unmetered; a
+        # mixed group stays metered so its cost/unpriced status is not hidden.
+        subscription = subscription_events == request_count
+        if subscription:
+            source_name = "subscription"
+        elif int(manual_events):
+            source_name = "manual"
+        elif int(known_source_events):
+            source_name = "models_dev"
+        else:
+            source_name = "unknown"
         groups.append(
             {
                 "key": f"{model_key}:{provider_key}:{mode_key}",
@@ -303,24 +335,26 @@ def settings_usage(days: int = 30, ctx=Depends(context)):
                 or models.get(model_key, {}).get("model_id")
                 or model_key,
                 "provider_name": providers.get(provider_key, {}).get("name"),
-                "requests": int(count),
+                "requests": request_count,
                 "input_tokens": int(input_count),
                 "output_tokens": int(output_count),
                 "cached_tokens": int(cached_count),
                 "total_tokens": int(total_count),
-                "cost_usd": round(float(cost_value), 6) if known else None,
+                "cost_usd": round(float(cost_value), 6) if priced_requests else None,
                 "pricing_source": source_name,
-                "unpriced": not known,
+                "unpriced": priced_requests < request_count,
+                "subscription": subscription,
             }
         )
-        totals["requests"] += int(count)
+        totals["requests"] += request_count
         totals["input_tokens"] += int(input_count)
         totals["output_tokens"] += int(output_count)
         totals["cached_tokens"] += int(cached_count)
         totals["total_tokens"] += int(total_count)
         totals["cost_usd"] += float(cost_value)
-        totals["priced_requests"] += int(priced_count)
+        totals["priced_requests"] += priced_requests
         totals["estimated_requests"] += int(estimated_count)
+        totals["subscription_requests"] += subscription_events
     totals["unpriced_requests"] = totals["requests"] - totals["priced_requests"]
     totals["cost_usd"] = round(totals["cost_usd"], 6) if totals["priced_requests"] else None
     provider_view = []
@@ -333,19 +367,23 @@ def settings_usage(days: int = 30, ctx=Depends(context)):
         total_count,
         cost_value,
         priced_count,
+        subscription_events,
     ) in provider_rows:
         provider_key = provider_key or "unknown"
+        request_count = int(count)
+        priced_requests = int(priced_count)
         provider_view.append(
             {
                 "provider_id": provider_key,
                 "provider_name": providers.get(provider_key, {}).get("name"),
-                "requests": int(count),
+                "requests": request_count,
                 "input_tokens": int(input_count),
                 "output_tokens": int(output_count),
                 "cached_tokens": int(cached_count),
                 "total_tokens": int(total_count),
-                "cost_usd": round(float(cost_value), 6) if priced_count else None,
-                "unpriced": not bool(priced_count),
+                "cost_usd": round(float(cost_value), 6) if priced_requests else None,
+                "unpriced": priced_requests < request_count,
+                "subscription": int(subscription_events) == request_count,
             }
         )
     series = [

@@ -25,6 +25,8 @@ from mix_agent.providers.adapter_errors import (
 from mix_agent.providers.capability_probe import VISION_DATA_URL
 from mix_agent.providers.catalog import get_preset
 from mix_agent.providers.chatgpt_config import CODEX_CLIENT_VERSION
+from mix_agent.providers.defaults import CAPABILITIES, DEFAULT_URLS, EMBEDDING_DEFAULT_MODELS
+from mix_agent.providers.http_transport import provider_http_client as _provider_http_client
 from mix_agent.providers.metadata import context_limit, resolve
 from mix_agent.providers.model_roles import chat_capability
 from mix_agent.providers.reasoning import request_options, show_summary
@@ -38,9 +40,7 @@ from openai import (
 
 PROVIDER_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 
-# Raw provider items are persisted in run history so a tool turn can replay the
-# reasoning item. An oversized blob is dropped rather than bloating every
-# checkpoint; losing it only costs reasoning continuity, not the turn.
+# Raw items replay reasoning across tool turns; oversized blobs are dropped.
 NATIVE_HISTORY_MAX_BYTES = 256 * 1024
 
 LOGGER = logging.getLogger(__name__)
@@ -65,12 +65,9 @@ def _bounded_native(items) -> list:
 
 
 def _chatgpt_quota_exhausted(headers) -> bool:
-    """Whether a 429 means "subscription window exhausted" or a transient limit.
+    """Whether a 429 means "window exhausted" (only then is the header set).
 
-    The Codex backend sets ``x-codex-rate-limit-reached-type`` only for the
-    former. Treating every 429 as exhausted hid a momentary rate limit behind a
-    misleading "usage limit reached" error and skipped the retry that would have
-    recovered it.
+    Treating every 429 as exhausted hid momentary rate limits and skipped retries.
     """
     value = str((headers or {}).get("x-codex-rate-limit-reached-type") or "")
     return value.strip().lower() not in {"", "none", "false", "0"}
@@ -84,32 +81,6 @@ def _retry_after_seconds(headers) -> float:
         return min(20.0, max(0.5, float(value)))
     except (TypeError, ValueError):
         return 0.0
-
-
-DEFAULT_URLS = {
-    "openai": "https://api.openai.com/v1",
-    "anthropic": "https://api.anthropic.com",
-    "gemini": "https://generativelanguage.googleapis.com",
-    "openrouter": "https://openrouter.ai/api/v1",
-    "ollama": "http://host.docker.internal:11434/v1",
-    "lmstudio": "http://host.docker.internal:1234/v1",
-    "compatible": "",
-}
-CAPABILITIES = ("chat", "tools", "vision", "reasoning", "structured_output")
-
-
-# Default embedding model per provider kind (memory spec §5). A provider record
-# may override it with ``embedding_model``. A kind with no entry — Anthropic
-# above all — reports "unsupported" instead of guessing an id that will 404, so
-# recall degrades to lexical ranking rather than failing the request.
-EMBEDDING_DEFAULT_MODELS = {
-    "openai": "text-embedding-3-small",
-    "openrouter": "text-embedding-3-small",
-    "ollama": "nomic-embed-text",
-    "lmstudio": "text-embedding-nomic-embed-text-v1.5",
-    "gemini": "text-embedding-004",
-    "compatible": "text-embedding-3-small",
-}
 
 
 # Re-exported from adapter_errors.py (split 2026-12); kept here for
@@ -137,10 +108,10 @@ class Adapter:
         self.provider = provider
         self.key = key
         self.kind = provider["kind"]
+        self.allow_private = bool(provider.get("allow_private"))
         self.url = provider.get("base_url") or DEFAULT_URLS[self.kind]
-        # Gateways that route on a session header need one even when no
-        # conversation exists (probes, memory jobs); a config-derived value
-        # keeps those requests on the same routing path across restarts.
+        # Session-header gateways need one even without a conversation (probes,
+        # memory jobs); derive it from config to keep the routing path stable.
         self.session_id = hashlib.sha256(self.url.encode()).hexdigest()[:32]
         preset = get_preset(provider.get("preset_id"))
         # Records created before presets retain a deliberate legacy mapping.
@@ -214,7 +185,7 @@ class Adapter:
             root = self.url.rstrip("/")
             url = root + ("/models" if root.endswith("/v1beta") else "/v1beta/models")
         headers = {**headers, **self.gateway_headers()}
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+        async with _provider_http_client(self.allow_private, timeout=20, follow_redirects=False) as client:
             if self.discovery_id == "ollama_tags":
                 root = self.url.rstrip("/").removesuffix("/v1")
                 response = await client.get(root + "/api/tags", headers=headers)
@@ -303,7 +274,7 @@ class Adapter:
             raise ProviderConfigurationError("ChatGPT transport is not configured")
         url = self.url.rstrip("/") + "/models?client_version=" + CODEX_CLIENT_VERSION
         headers = chatgpt.headers()
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
+        async with _provider_http_client(self.allow_private, timeout=20, follow_redirects=False) as client:
             response = await client.get(url, headers=headers)
             if response.status_code in {401, 403}:
                 # The server just rejected the access token, so force the
@@ -358,10 +329,10 @@ class Adapter:
         return result
 
     async def quota(self, force: bool = False):
-        """Current ChatGPT subscription usage, or ``None`` for other providers."""
-        if self.chatgpt is None:
-            return None
-        return await self.chatgpt.quota(force=force)
+        """Current usage snapshot, or ``None`` for providers without a quota."""
+        from mix_agent.providers.quota import adapter_quota as dispatch
+
+        return await dispatch(self, force=force)
 
     async def test_connection(self):
         return {"ok": True, "model_count": len(await self.list_models())}
@@ -424,19 +395,39 @@ class Adapter:
 
     async def _embed_openai(self, model, texts):
         """OpenAI / OpenAI-compatible / Ollama / LM Studio: ``POST {base}/embeddings``."""
-        async with AsyncOpenAI(
-            api_key=self.key or "local", base_url=self.url, max_retries=0, timeout=PROVIDER_TIMEOUT
-        ) as client:
+        async with (
+            _provider_http_client(self.allow_private, timeout=PROVIDER_TIMEOUT) as http_client,
+            AsyncOpenAI(
+                api_key=self.key or "local",
+                base_url=self.url,
+                max_retries=0,
+                timeout=PROVIDER_TIMEOUT,
+                http_client=http_client,
+            ) as client,
+        ):
             response = await client.embeddings.create(model=model, input=texts)
         return self._vectors([list(item.embedding or []) for item in response.data])
 
     async def _embed_gemini(self, model, texts):
         name = model if model.startswith("models/") else "models/" + model
-        async with genai.Client(
-            api_key=self.key,
-            http_options={"base_url": self.url, "timeout": 120000, "headers": self.gateway_headers()},
-        ).aio as client:
-            response = await client.models.batch_embed_contents(model=name, contents=texts)
+        async with (
+            _provider_http_client(self.allow_private, timeout=PROVIDER_TIMEOUT) as http_client,
+            genai.Client(
+                api_key=self.key,
+                # google-genai accepts an AsyncClient here at runtime but its
+                # published type stubs do not include the httpx override yet.
+                http_options={  # pyright: ignore[reportArgumentType]
+                    "base_url": self.url,
+                    "timeout": 120000,
+                    "headers": self.gateway_headers(),
+                    "httpx_async_client": http_client,
+                },
+            ).aio as client,
+        ):
+            # The stub models this as the newer async batch API.
+            response = await client.models.batch_embed_contents(  # pyright: ignore[reportAttributeAccessIssue]
+                model=name, contents=texts
+            )
         return self._vectors([list(item.values or []) for item in (response.embeddings or [])])
 
     @staticmethod
@@ -475,12 +466,16 @@ class Adapter:
 
     async def _ollama(self, model, messages, tools, mode, settings):
         """Dedicated slot: Ollama's model discovery is native while its chat endpoint is compatible."""
-        async for event in self._compatible(model, messages, tools, mode, settings):
+        async for event in self._compatible(  # pyright: ignore[reportGeneralTypeIssues]
+            model, messages, tools, mode, settings
+        ):
             yield event
 
     async def _lmstudio(self, model, messages, tools, mode, settings):
         """Dedicated slot for future LM Studio extensions without implicit fallback."""
-        async for event in self._compatible(model, messages, tools, mode, settings):
+        async for event in self._compatible(  # pyright: ignore[reportGeneralTypeIssues]
+            model, messages, tools, mode, settings
+        ):
             yield event
 
     async def probe_tools(self, model):
@@ -605,13 +600,17 @@ class Adapter:
             async for event in self._chatgpt_responses(args, mode, settings):
                 yield event
             return
-        async with AsyncOpenAI(
-            api_key=self.key,
-            base_url=self.url,
-            max_retries=0,
-            timeout=PROVIDER_TIMEOUT,
-            default_headers=self.gateway_headers(settings.get("_session_id")),
-        ) as client:
+        async with (
+            _provider_http_client(self.allow_private, timeout=PROVIDER_TIMEOUT) as http_client,
+            AsyncOpenAI(
+                api_key=self.key,
+                base_url=self.url,
+                max_retries=0,
+                timeout=PROVIDER_TIMEOUT,
+                default_headers=self.gateway_headers(settings.get("_session_id")),
+                http_client=http_client,
+            ) as client,
+        ):
             stream = await client.responses.create(**args)
             async for event in self._consume_responses(stream, mode, settings):
                 yield event
@@ -633,13 +632,17 @@ class Adapter:
             token = await self.chatgpt.token(force_refresh=force_refresh)
             force_refresh = False
             headers = self.chatgpt.headers(settings.get("_session_id"))
-            async with AsyncOpenAI(
-                api_key=token,
-                base_url=self.url,
-                max_retries=0,
-                timeout=PROVIDER_TIMEOUT,
-                default_headers=headers,
-            ) as client:
+            async with (
+                _provider_http_client(self.allow_private, timeout=PROVIDER_TIMEOUT) as http_client,
+                AsyncOpenAI(
+                    api_key=token,
+                    base_url=self.url,
+                    max_retries=0,
+                    timeout=PROVIDER_TIMEOUT,
+                    default_headers=headers,
+                    http_client=http_client,
+                ) as client,
+            ):
                 try:
                     stream = await client.responses.create(**args)
                 except APIStatusError as exc:
@@ -761,13 +764,17 @@ class Adapter:
         content, calls, finished = "", {}, False
         reasoning_details, raw_reasoning = {}, ""
         usage = None
-        async with AsyncOpenAI(
-            api_key=self.key or "local",
-            base_url=self.url,
-            max_retries=0,
-            timeout=PROVIDER_TIMEOUT,
-            default_headers=self.gateway_headers(settings.get("_session_id")),
-        ) as client:
+        async with (
+            _provider_http_client(self.allow_private, timeout=PROVIDER_TIMEOUT) as http_client,
+            AsyncOpenAI(
+                api_key=self.key or "local",
+                base_url=self.url,
+                max_retries=0,
+                timeout=PROVIDER_TIMEOUT,
+                default_headers=self.gateway_headers(settings.get("_session_id")),
+                http_client=http_client,
+            ) as client,
+        ):
             stream = await self._compatible_create(client, args)
             async for chunk in stream:
                 # The usage-bearing final chunk carries no choices; capture it
@@ -911,12 +918,14 @@ class Adapter:
         if settings.get("_tool_probe"):
             args["tool_choice"] = {"type": "tool", "name": "mix_tool_probe"}
         async with (
+            _provider_http_client(self.allow_private, timeout=PROVIDER_TIMEOUT) as http_client,
             AsyncAnthropic(
                 api_key=self.key,
                 base_url=anthropic_base_url(self.url),
                 max_retries=0,
                 timeout=PROVIDER_TIMEOUT,
                 default_headers=self.gateway_headers(settings.get("_session_id")),
+                http_client=http_client,
             ) as client,
             client.messages.stream(**args) as stream,
         ):
@@ -991,25 +1000,35 @@ class Adapter:
             }
         native, calls, text, finished = [], [], "", False
         usage = None
-        async with genai.Client(
-            api_key=self.key,
-            http_options={
-                "base_url": self.url,
-                "timeout": 120000,
-                "headers": self.gateway_headers(settings.get("_session_id")),
-            },
-        ).aio as client:
+        async with (
+            _provider_http_client(self.allow_private, timeout=PROVIDER_TIMEOUT) as http_client,
+            genai.Client(
+                api_key=self.key,
+                # Same httpx-client stub gap as the embedding call above.
+                http_options={  # pyright: ignore[reportArgumentType]
+                    "base_url": self.url,
+                    "timeout": 120000,
+                    "headers": self.gateway_headers(settings.get("_session_id")),
+                    "httpx_async_client": http_client,
+                },
+            ).aio as client,
+        ):
             async for chunk in await client.models.generate_content_stream(
-                model=model, contents=wire, config=cfg
+                model=model,
+                contents=wire,
+                config=cfg,  # pyright: ignore[reportArgumentType]
             ):
                 if getattr(chunk, "usage_metadata", None) is not None:
-                    usage = chunk.usage_metadata.model_dump(exclude_none=True)
+                    usage = chunk.usage_metadata.model_dump(  # pyright: ignore[reportOptionalMemberAccess]
+                        exclude_none=True
+                    )
                 for candidate in chunk.candidates or []:
                     if candidate.finish_reason:
                         if str(candidate.finish_reason) not in ("FinishReason.STOP", "STOP"):
                             raise RuntimeError("Provider stopped before completion")
                         finished = True
-                    for part in candidate.content.parts if candidate.content else []:
+                    parts = candidate.content.parts if candidate.content else []
+                    for part in parts or []:
                         native.append(part.model_dump(mode="json", exclude_none=True))
                         if part.text:
                             if part.thought:

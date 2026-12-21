@@ -79,6 +79,9 @@ describe("applyTheme", () => {
     expect(
       document.documentElement.style.getPropertyValue("--color-brand"),
     ).toBe("#7c3aed");
+    expect(
+      document.documentElement.style.getPropertyValue("--color-brand-text"),
+    ).toBe("#6d28d9");
 
     applyTheme("dark");
     expect(

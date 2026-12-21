@@ -20,9 +20,10 @@ const assetsDir = join(here, "..", "ui", "dist", "assets");
 // `chunkSizeWarningLimit` と同じ 600 kB: これを超える単一チャンクは
 // 初回描画のブロッカーになるため、遅延チャンクへの分割が必須。
 const PER_CHUNK_RAW_BUDGET = 600_000;
-// 実測の合計 gzip（2026-11 時点で約 410 kB）に余裕を持たせた上限。
+// 実測の合計 gzip（2026-12 時点で約 792 kB。xterm.js と CodeMirror の
+// 言語パックを遅延チャンクとして追加した分を含む）に余裕を持たせた上限。
 // 依存追加でじわじわ膨らむのをここで検知する。
-const TOTAL_GZIP_BUDGET = 460_000;
+const TOTAL_GZIP_BUDGET = 820_000;
 
 if (!existsSync(assetsDir)) {
   console.error(

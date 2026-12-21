@@ -23,7 +23,8 @@ from mix_agent.api.schemas import (
 from mix_agent.auth.security import read_secret
 from mix_agent.db.models import Provider, Settings
 from mix_agent.providers import chatgpt
-from mix_agent.providers.adapters import Adapter
+from mix_agent.providers import quota as quota_fetcher
+from mix_agent.providers.adapters import Adapter, ProviderConfigurationError
 from sqlalchemy import select
 
 router = APIRouter(prefix="/api/v1")
@@ -153,18 +154,43 @@ def chatgpt_device_cancel(login_id: str, ctx=Depends(context)):
     return {"ok": True}
 
 
+def _key_quota_http_error(exc: quota_fetcher.QuotaError) -> APIError:
+    match exc.code:
+        case "quota_auth_failed":
+            # 401 is reserved for an expired web session: the frontend logs the
+            # user out on any non-login 401. A rejected provider key is a 403.
+            return APIError(403, "provider.quota_auth_failed")
+        case "quota_rate_limited":
+            return APIError(429, "provider.quota_rate_limited")
+        case "quota_unavailable":
+            return APIError(422, "provider.quota_unavailable")
+        case "quota_failed":
+            return APIError(502, "provider.quota_failed")
+        case _:
+            return APIError(502, "provider.quota_failed")
+
+
 async def _quota_for(db, row, force: bool) -> dict:
-    _require_chatgpt(row)
-    adapter = Adapter(
-        {**row.data, "id": row.id},
-        read_secret(db, row.data.get("secret_id")),
-    )
+    preset_id = row.data.get("preset_id")
+    if preset_id != "chatgpt" and preset_id not in quota_fetcher.KEY_PRESETS:
+        raise APIError(422, "provider.quota_unavailable")
+    try:
+        adapter = Adapter(
+            {**row.data, "id": row.id},
+            read_secret(db, row.data.get("secret_id")),
+        )
+    except (ProviderConfigurationError, ValueError, KeyError) as exc:
+        raise APIError(422, "provider.quota_unavailable") from exc
     try:
         quota = await adapter.quota(force=force)
     except chatgpt.ChatGptError as exc:
         raise _chatgpt_http_error(exc) from exc
+    except quota_fetcher.QuotaError as exc:
+        raise _key_quota_http_error(exc) from exc
     if quota is None:
-        raise HTTPException(400, "ChatGPT の使用枠を取得できませんでした。")
+        if row.data.get("preset_id") == "chatgpt":
+            raise APIError(422, "provider.chatgpt_quota_unavailable")
+        raise APIError(422, "provider.quota_unavailable")
     return quota
 
 

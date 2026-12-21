@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import time
+from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -18,7 +19,7 @@ from mix_agent.memory import embeddings as mem_embeddings
 from mix_agent.memory import tools as memory_tools
 from mix_agent.memory.service import RESULT_LIMIT_DEFAULT
 from mix_agent.skills import service as skills
-from mix_agent.tools.network import fetch_public, fetch_public_bytes, request_public
+from mix_agent.tools.network import fetch_public, fetch_public_bytes, public_address, request_public
 from sqlalchemy import select
 
 LOGGER = logging.getLogger(__name__)
@@ -73,7 +74,9 @@ def _fetch_allowed_domains(db, owner_id):
 
 def _page_text(html):
     """Extract title, headings, links, and body text from HTML."""
-    soup = BeautifulSoup(html, "html.parser")
+    # bs4's stubs model node lookups as narrow unions; the runtime nodes are
+    # far more dynamic, so keep this parser local to `Any`.
+    soup: Any = BeautifulSoup(html, "html.parser")
     title = (soup.title.string or "").strip() if soup.title and soup.title.string else ""
     description = ""
     meta = soup.find("meta", attrs={"name": "description"}) or soup.find(
@@ -103,10 +106,10 @@ def _page_text(html):
 
 def _page_markdown(html):
     """Convert HTML to a compact markdown-ish representation."""
-    soup = BeautifulSoup(html, "html.parser")
+    soup: Any = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "header", "footer"]):
         tag.decompose()
-    root = soup.find("main") or soup.find("article") or soup.body or soup
+    root: Any = soup.find("main") or soup.find("article") or soup.body or soup
     lines = []
     for element in root.descendants:
         name = getattr(element, "name", None)
@@ -496,6 +499,16 @@ async def execute(db, run, tool, args):
                     f"Browserはまだ利用できません（現在の状態: {install_status}）。"
                     "設定画面から導入を完了してください。"
                 )
+            if name == "browser_open":
+                # The runner navigates through the egress proxy, which resolves
+                # the host itself. Resolve here too so a DNS-policy block is
+                # reported to the model with its domain and filter instead of
+                # a generic browser navigation failure.
+                parsed = urlsplit(str(args.get("url", "")))
+                if parsed.scheme in ("http", "https") and parsed.hostname:
+                    await public_address(
+                        parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+                    )
         result = await runner_request(
             "browser" if name.startswith("browser_") else "execution",
             "/execute",

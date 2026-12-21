@@ -64,6 +64,27 @@ fn scripted_deletes_are_dangerous() {
 }
 
 #[test]
+fn wrapper_programs_are_graded_by_what_they_run() {
+    for command in [
+        "sh -c 'rm -rf /'",
+        "bash -c \"rm -rf ~\"",
+        "bash -lc 'rm -rf src'",
+        "python3 -c \"import os; os.system('rm -rf /')\"",
+        "node -e \"require('child_process').execSync('rm -rf /')\"",
+    ] {
+        assert_eq!(level(command), RiskLevel::Dangerous, "{command}");
+    }
+    for command in [
+        "sh -c 'cargo test'",
+        "bash -c 'echo rm -rf /'",
+        "python3 -c 'print(1)'",
+        "node -e 'console.log(1)'",
+    ] {
+        assert_eq!(level(command), RiskLevel::Safe, "{command}");
+    }
+}
+
+#[test]
 fn find_exec_rm_is_dangerous() {
     for command in [
         "find . -name '*.tmp' -exec rm {} +",

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { FloatingCard } from "@/components/ui/floating-card";
 import type { ComposerMode } from "./composerTypes";
 
 export interface SlashCommand {
@@ -121,47 +122,47 @@ export const SlashCommandPopover = memo(function SlashCommandPopover({
     active?.scrollIntoView?.({ block: "nearest" });
   }, [selectedIndex]);
 
-  if (filtered.length === 0) return null;
-
   return (
-    <div
-      ref={containerRef}
-      className="absolute inset-x-0 bottom-full z-40 mb-2 flex max-h-[min(26rem,70vh)] flex-col overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-pop animate-fade"
-      role="listbox"
-      aria-label={t("クイックコマンド")}
-    >
-      {filtered.map((cmd, idx) => {
-        const isSelected = idx === selectedIndex;
-        const Icon = cmd.icon;
+    <FloatingCard className="absolute inset-x-0 bottom-full mb-2 flex max-h-[min(26rem,70vh)] flex-col overflow-y-auto">
+      <div ref={containerRef} role="listbox" aria-label={t("クイックコマンド")}>
+        {filtered.length === 0 && (
+          <div className="px-3 py-2 text-xs text-faint">
+            {t("一致する項目がありません")}
+          </div>
+        )}
+        {filtered.map((cmd, idx) => {
+          const isSelected = idx === selectedIndex;
+          const Icon = cmd.icon;
 
-        return (
-          <button
-            key={cmd.id}
-            type="button"
-            data-slash-item
-            role="option"
-            aria-selected={isSelected}
-            onMouseEnter={() => setSelectedIndex(idx)}
-            onClick={() => onSelect(cmd)}
-            className={cn(
-              "flex h-11 w-full shrink-0 cursor-pointer items-center gap-3 rounded-xl px-3 text-start transition-colors duration-100",
-              isSelected ? "bg-hover" : "hover:bg-hover/60",
-            )}
-          >
-            <Icon
-              size={16}
-              className="shrink-0 text-muted"
-              aria-hidden="true"
-            />
-            <span className="shrink-0 text-sm font-medium text-fg">
-              {cmd.name}
-            </span>
-            <span className="min-w-0 truncate text-xs text-muted">
-              {t(cmd.description)}
-            </span>
-          </button>
-        );
-      })}
-    </div>
+          return (
+            <button
+              key={cmd.id}
+              type="button"
+              data-slash-item
+              role="option"
+              aria-selected={isSelected}
+              onMouseEnter={() => setSelectedIndex(idx)}
+              onClick={() => onSelect(cmd)}
+              className={cn(
+                "flex h-11 w-full shrink-0 cursor-pointer items-center gap-3 rounded-xl px-3 text-start transition-colors duration-(--duration-feedback) ease-(--ease)",
+                isSelected ? "bg-hover" : "hover:bg-hover-subtle",
+              )}
+            >
+              <Icon
+                size={16}
+                className="shrink-0 text-muted"
+                aria-hidden="true"
+              />
+              <span className="shrink-0 text-sm font-medium text-fg">
+                {cmd.name}
+              </span>
+              <span className="min-w-0 truncate text-xs text-muted">
+                {t(cmd.description)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </FloatingCard>
   );
 });

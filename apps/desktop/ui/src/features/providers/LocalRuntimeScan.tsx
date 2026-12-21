@@ -176,6 +176,7 @@ export function LocalRuntimeScan({
 
       {rows.length > 0 && (
         <DataTable
+          caption={t("ローカルランタイム")}
           columns={[t("ランタイム"), "Base URL", t("状態"), t("モデル"), ""]}
           rows={rows}
           rowKey={rowKey}

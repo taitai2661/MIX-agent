@@ -170,7 +170,7 @@ export function BrowserToolbar({
       <div
         className={cn(
           "group flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-full border px-3 transition-colors",
-          "focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15",
+          "focus-within:border-brand focus-within:ring-2 focus-within:ring-focus-solid/70",
           editing
             ? "border-line-strong bg-surface"
             : "border-line bg-inset hover:border-line-strong",

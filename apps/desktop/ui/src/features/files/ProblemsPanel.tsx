@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   CircleAlert,
   Info,
@@ -109,6 +109,41 @@ export function extractProblems(calls: readonly unknown[]): Problem[] {
   );
 }
 
+function parseLiveProblems(raw: readonly unknown[]): Problem[] {
+  const out: Problem[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const path = typeof item.path === "string" ? item.path : "";
+    if (!path) continue;
+    const rawMessage = item.message;
+    const message =
+      typeof rawMessage === "string"
+        ? rawMessage
+        : rawMessage
+          ? JSON.stringify(rawMessage)
+          : "";
+    if (!message) continue;
+    out.push({
+      path,
+      line: typeof item.line === "number" ? item.line : null,
+      column: typeof item.column === "number" ? item.column : null,
+      severity: asSeverity(item.severity),
+      message,
+      source: typeof item.source === "string" ? item.source : null,
+      code:
+        typeof item.code === "string" || typeof item.code === "number"
+          ? String(item.code)
+          : null,
+    });
+  }
+  return out.sort(
+    (a, b) =>
+      SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+      a.path.localeCompare(b.path) ||
+      (a.line ?? 0) - (b.line ?? 0),
+  );
+}
+
 function relativePath(root: string | null, path: string): string {
   if (!root) return path;
   const normalized = root.replace(/[\\/]+$/, "");
@@ -123,6 +158,7 @@ export function ProblemsPanel() {
   const conversationId = useUi((s) => s.conversationId);
   const openFilePreview = useUi((s) => s.openFilePreview);
   const closeRightPanel = useUi((s) => s.closeRightPanel);
+  const previewPath = useUi((s) => s.filePreviewPath);
   const root = useActiveRoot();
 
   const history = useQuery({
@@ -132,10 +168,33 @@ export function ProblemsPanel() {
     staleTime: 10_000,
   });
 
-  const problems = useMemo(
-    () => extractProblems(history.data?.calls ?? []),
-    [history.data?.calls],
-  );
+  // Live language-server diagnostics for the open workspace. Polls while the
+  // panel is visible and refreshes on window focus. The file currently open
+  // in the editor is always queried first even if it is not among the most
+  // recently modified files; when no language server is installed we fall
+  // back to the latest lsp tool results from the conversation.
+  const live = useQuery({
+    queryKey: ["workspace_diagnostics", root, previewPath],
+    queryFn: () =>
+      api.workspaceDiagnostics(root!, previewPath ? [previewPath] : null, 1200),
+    enabled: !!root,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+    staleTime: 5_000,
+    retry: false,
+    // Keep the previous file's diagnostics on screen while the next query
+    // loads instead of flashing the skeleton on every editor switch.
+    placeholderData: keepPreviousData,
+  });
+
+  const liveAvailable = Boolean(live.data?.available);
+  const problems = useMemo(() => {
+    if (root && live.data?.available) {
+      return parseLiveProblems(live.data.diagnostics);
+    }
+    return extractProblems(history.data?.calls ?? []);
+  }, [root, live.data, history.data?.calls]);
+  const refreshing = live.isFetching || history.isFetching;
 
   const byFile = useMemo(() => {
     const map = new Map<string, Problem[]>();
@@ -157,30 +216,49 @@ export function ProblemsPanel() {
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={() => void history.refetch()}
-            disabled={history.isFetching || !conversationId}
+            onClick={() => {
+              if (root) void live.refetch();
+              if (conversationId) void history.refetch();
+            }}
+            disabled={refreshing || (!conversationId && !root)}
             title={t("更新")}
             aria-label={t("更新")}
           >
             <RefreshCw
               size={12}
-              className={history.isFetching ? "animate-spin" : undefined}
+              className={refreshing ? "animate-spin" : undefined}
             />
           </Button>
         }
       />
       <div className={PANEL_BODY}>
-        {history.isPending ? (
+        {root && live.isPending && !live.data ? (
           <ListSkeleton rows={2} />
-        ) : history.isError ? (
+        ) : root && live.isError ? (
+          <ErrorBox error={live.error} />
+        ) : history.isError && !live.data ? (
           <ErrorBox error={history.error} />
         ) : problems.length === 0 ? (
-          <EmptyState
-            title={t("診断はまだありません")}
-            sub={t(
-              "エージェントが lsp ツールで診断を実行すると、ここに結果が表示されます。",
-            )}
-          />
+          root && live.data && !liveAvailable ? (
+            <EmptyState
+              title={t("言語サーバーが見つかりません")}
+              sub={t(
+                "対応する言語サーバー（rust-analyzer / typescript-language-server / pyright・pylsp / gopls）をインストールすると、保存済みファイルの診断がここに表示されます。",
+              )}
+            />
+          ) : root && liveAvailable ? (
+            <EmptyState
+              title={t("問題はありません")}
+              sub={t("保存済みファイルの診断は最新です。")}
+            />
+          ) : (
+            <EmptyState
+              title={t("診断はまだありません")}
+              sub={t(
+                "対応する言語サーバー（rust-analyzer / typescript-language-server / pyright・pylsp / gopls）が見つかると、保存済みファイルの診断がここに表示されます。",
+              )}
+            />
+          )
         ) : (
           <>
             <div className="flex items-center justify-between px-0.5 text-2xs text-faint">

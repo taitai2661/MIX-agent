@@ -502,6 +502,11 @@ pub async fn delete_project(state: State<'_, AppState>, id: String) -> Result<()
             .fetch_all(pool)
             .await
             .map_err(crate::error::cmd_err)?;
+    // Close any interactive terminals owned by this project's workspace before
+    // the project row disappears.
+    if let Some(data) = load_data(pool, &id).await? {
+        crate::commands::pty::close_sessions_for_root(std::path::Path::new(&data.root_path));
+    }
     // Unlink conversations so their chats survive the project (Docker edition parity).
     sqlx::query(
         "UPDATE conversations SET data = json_set(data, '$.projectId', NULL) \

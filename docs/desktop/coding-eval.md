@@ -96,3 +96,28 @@ Unix 限定です（`#![cfg(unix)]`）。
   何も変更していない Run が `verification_failed` で終わっていた
 
 どちらも `core/src/runs/verification.rs` / `runs/engine/execute.rs` で修正済み。
+
+## フェーズ別タイミング（ボトルネック特定）
+
+`#![cfg(unix)]` のハーネス自体は `tracing` subscriber を初期化しないため、
+ステップ内訳を見るには Desktop アプリを `RUST_LOG=perf.run=info` 付きで起動します。
+`startup.rs` の EnvFilter がこのターゲットを有効にし、1ステップごとに
+`steering` / `compact` / `provider` / `tools` / `checkpoint` の所要時間（ms）が
+`run_id` と `step` 付きで出ます。
+
+```sh
+RUST_LOG=perf.run=info pnpm desktop:dev
+```
+
+pinned モデルのターン計測（TTFT・生成時間・トークン数）は Auto 時だけ
+`auto_model_stats` に反映されていましたが、全Runの各ターンが
+`performance_events` にも保存されるようになりました。テーブルは Desktop の
+SQLite にあるため、比較は次のように読めます。
+
+```sh
+sqlite3 ~/Library/Application\ Support/<MIX-agentのデータディレクトリ>/<db-file> \
+  "SELECT json_extract(data,'$.modelId') AS model, \
+          json_extract(data,'$.ttftMs') AS ttft_ms, \
+          json_extract(data,'$.durationMs') AS duration_ms \
+   FROM performance_events ORDER BY created_at DESC LIMIT 20;"
+```

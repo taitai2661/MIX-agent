@@ -512,8 +512,16 @@ async fn execute(args: Args) -> anyhow::Result<()> {
     ));
     agent_runner.attach(&engine, &secrets, "");
     state::register_providers_from_storage(&engine.providers, &storage, &secrets).await?;
-    let sandbox = settings.sandbox_terminal && mixd_tools::terminal::os_sandbox_available();
+    let sandbox = mixd_tools::terminal::effective_sandbox_enabled(settings.sandbox_terminal);
     engine.set_terminal_sandbox(sandbox).await;
+    engine
+        .set_terminal_sandbox_network(sandbox && settings.sandbox_terminal_network)
+        .await;
+    engine
+        .set_terminal_sandbox_strict(sandbox && settings.sandbox_terminal_strict)
+        .await;
+    engine.set_approval_ttl_secs(i64::from(settings.approval_ttl_minutes) * 60);
+    engine.set_review_edits(settings.review_edits);
     // Leave `headless_approval` unset on purpose: tool calls must park in
     // `waiting_approval` so the phone PWA can resolve them. See module docs.
 

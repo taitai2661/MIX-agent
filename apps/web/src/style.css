@@ -147,9 +147,9 @@
   --line: rgba(28, 25, 23, 0.08);
   --line-strong: rgba(28, 25, 23, 0.15);
   --scrim: rgba(28, 25, 23, 0.45);
-  --accent: #3b6ef0;
+  --accent: #3a6ceb;
   --accent-strong: #2749a8;
-  --accent-soft: rgba(59, 110, 240, 0.1);
+  --accent-soft: rgba(58, 108, 235, 0.1);
   --on-accent: #ffffff;
   --on-solid: #ffffff;
   --success: #15803d;
@@ -183,17 +183,18 @@
   --shadow-lg: 0 28px 72px rgba(28, 25, 23, 0.18);
   --shadow: var(--shadow-md);
 
-  /* type scale — 12px floor for Japanese labels */
-  --text-3xs: 10px;
-  --text-2xs: 12px;
-  --text-xs: 13px;
-  --text-sm: 14px;
-  --text-base: 15px;
-  --text-lg: 16px;
-  --text-xl: 19px;
-  --text-2xl: 24px;
-  --text-display-sm: 22px;
-  --text-display: 28px;
+  /* type scale — 12px floor for Japanese labels. rem-based so the user's
+     default font size is respected; values match the desktop edition. */
+  --text-3xs: 0.625rem;
+  --text-2xs: 0.75rem;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1rem;
+  --text-xl: 1.1875rem;
+  --text-2xl: 1.5rem;
+  --text-display-sm: 1.375rem;
+  --text-display: 1.75rem;
   --font-sans:
     Inter, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo,
     ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Noto Sans JP",

@@ -41,6 +41,7 @@ const GROUPS: ShortcutGroup[] = [
       { keys: ["Mod", ","], label: "設定を開く" },
       { keys: ["Mod", "Shift", "E"], label: "ファイルツリー" },
       { keys: ["Mod", "Shift", "B"], label: "ブラウザ" },
+      { keys: ["Mod", "Shift", "`"], label: "新しいターミナル" },
       { keys: ["Mod", "Shift", "C"], label: "チャットモードに切り替え" },
       { keys: ["Mod", "Shift", "D"], label: "エージェントモードに切り替え" },
       { keys: ["?"], label: "この一覧を表示" },

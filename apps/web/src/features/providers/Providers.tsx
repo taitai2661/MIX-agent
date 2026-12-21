@@ -12,8 +12,10 @@ import {
   ChatGptLoginCard,
   ChatGptQuotaCard,
   ChatGptWarning,
+  quotaSupported,
   type ChatGptLogin,
 } from "./ChatGptPanel";
+import { ProviderQuotaCard } from "./ProviderQuotaCard";
 
 export type ProviderPreset = {
   id: string;
@@ -756,6 +758,8 @@ export function Providers() {
                 onLogin={() => void startChatGptLogin(row.id)}
                 onLogout={() => void logout(row)}
               />
+            ) : quotaSupported(row.data.preset_id) ? (
+              <ProviderQuotaCard row={row} />
             ) : null}
           </div>
         );

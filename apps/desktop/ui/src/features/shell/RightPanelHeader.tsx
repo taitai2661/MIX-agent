@@ -8,7 +8,9 @@ import {
   Shrink,
   X,
 } from "lucide-react";
+import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { isPanelAvailable, RIGHT_PANEL_TABS } from "@/lib/panelTabs";
 import { useUi, WIDE_RIGHT_PANEL_WIDTH } from "@/lib/ui";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,17 +21,25 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+/** The observation surfaces that belong to the sidebar, not to the top tab
+ *  strip (DSH keeps these as one docking surface per session). */
+const PANEL_SURFACES = ["activity", "usage", "changes", "problems"] as const;
+
 /**
- * Right-panel chrome: full/split, width preset, docked/overlay and close.
+ * Right-panel chrome: docked observation surfaces plus full/split, width
+ * preset, docked/overlay and close.
  *
- * Panel destinations live in the always-visible `PanelTabStrip` below the
- * titlebar, so this bar owns state controls only — it no longer duplicates the
- * tab strip. One tablist in the app keeps selection, focus and ARIA state in a
- * single place.
+ * Browser/terminal/review tabs live in the `UnifiedTabStrip` docked directly
+ * above this header; these four are buttons with `aria-pressed`, not a second
+ * tablist, so focus and ARIA state remain unambiguous when the panel is an
+ * overlay dialog.
  */
 export function RightPanelHeader() {
   const closeRightPanel = useUi((s) => s.closeRightPanel);
+  const setRightPanel = useUi((s) => s.setRightPanel);
+  const rightPanel = useUi((s) => s.rightPanel);
   const sidePanelMode = useUi((s) => s.sidePanelMode);
+  const surface = useUi((s) => s.surface);
   const toggleSidePanelMode = useUi((s) => s.toggleSidePanelMode);
   const toggleDocked = useUi((s) => s.toggleRightPanelDocked);
   const isDocked = useUi((s) => s.rightPanelDocked);
@@ -38,12 +48,39 @@ export function RightPanelHeader() {
 
   const isFull = sidePanelMode === "full";
   const isWide = rightPanelWidth >= WIDE_RIGHT_PANEL_WIDTH;
+  const isAgentSurface = surface === "desktop-agent";
+  const surfaces = PANEL_SURFACES.filter((value) =>
+    isPanelAvailable(value, isAgentSurface),
+  );
+  const labelOf = (value: string) =>
+    RIGHT_PANEL_TABS.find((tab) => tab.value === value)?.label ?? value;
 
   return (
     <header
       data-right-panel-chrome
-      className="flex h-titlebar shrink-0 items-center justify-end gap-0.5 border-b border-line bg-bg/85 px-2 backdrop-blur-md"
+      className="flex h-titlebar shrink-0 items-center gap-1 border-b border-line bg-bg-veil px-2 backdrop-blur-md"
     >
+      <div
+        role="group"
+        aria-label={t("パネルを切り替え")}
+        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {surfaces.map((value) => (
+          <Button
+            key={value}
+            size="sm"
+            variant="ghost"
+            aria-pressed={rightPanel === value}
+            onClick={() => setRightPanel(value)}
+            className={cn(
+              "shrink-0 text-2xs",
+              rightPanel === value && "bg-active text-fg",
+            )}
+          >
+            {t(labelOf(value))}
+          </Button>
+        ))}
+      </div>
       <Button
         variant="ghost"
         size="icon-sm"
@@ -80,7 +117,7 @@ export function RightPanelHeader() {
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={toggleDocked}>
               {isDocked ? (
-                <PanelRight size={13} className="text-brand" />
+                <PanelRight size={13} className="text-muted" />
               ) : (
                 <Columns2 size={13} className="text-muted" />
               )}

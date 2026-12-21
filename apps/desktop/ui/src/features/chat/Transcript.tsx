@@ -9,25 +9,26 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
-  Bot,
   ChevronDown,
+  CircleAlert,
   ChevronUp,
-  CornerDownLeft,
+  Clock3,
+  Database,
   Search,
   ShieldCheck,
   Sparkles,
-  SquareTerminal,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
+import { isImeConfirm } from "@/lib/ime";
 import { t, tf } from "@/lib/i18n";
 import { chord } from "@/lib/platform";
 import { useNow } from "@/lib/clock";
-import { dayKey, dayLabel } from "@/lib/format";
+import { dayKey, dayLabel, formatDuration } from "@/lib/format";
 import { prefersReducedMotion } from "@/lib/motion";
 import {
   promptDetail,
-  welcomeTitle,
   welcomeNote,
   greetingText,
   suggestionLabelId,
@@ -59,6 +60,60 @@ const VIRTUALIZE_AFTER = 40;
  *  and the old code always reopened a thread at the bottom. */
 const scrollPositions = new Map<string, { top: number; stuck: boolean }>();
 
+/** DSH-style compact turn summary. Only exact, persisted numbers are shown:
+ *  a partial or contradictory accounting is hidden rather than guessed. */
+function TurnStats({ run }: { run: RunView }) {
+  const usage = run.usage;
+  const tokens =
+    usage != null
+      ? usage.input_tokens +
+        usage.output_tokens +
+        usage.cache_read_tokens +
+        usage.cache_write_tokens
+      : null;
+  const elapsedMs =
+    run.status === "running"
+      ? null
+      : new Date(run.updated_at).getTime() - new Date(run.started_at).getTime();
+  const elapsed =
+    elapsedMs !== null && Number.isFinite(elapsedMs) && elapsedMs >= 0
+      ? elapsedMs
+      : null;
+
+  if (
+    (tokens == null || tokens === 0) &&
+    elapsed == null &&
+    run.tool_call_count === 0
+  ) {
+    return null;
+  }
+
+  const pill =
+    "inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-1.5 font-mono text-2xs text-muted";
+
+  return (
+    <div className="ms-auto mt-1 flex w-fit flex-wrap items-center justify-end gap-1">
+      {tokens != null && tokens > 0 && (
+        <span className={pill} title={t("トークン使用量")}>
+          <Database size={11} aria-hidden="true" />
+          {tokens.toLocaleString()}
+        </span>
+      )}
+      {elapsed != null && (
+        <span className={pill} title={t("実行時間")}>
+          <Clock3 size={11} aria-hidden="true" />
+          {formatDuration(elapsed)}
+        </span>
+      )}
+      {run.tool_call_count > 0 && (
+        <span className={pill}>
+          {tf("ツール {count}", { count: run.tool_call_count })}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function Transcript({
   conversationId,
   messages,
@@ -71,6 +126,7 @@ export function Transcript({
   onEditMessage,
   onRetry,
   onFork,
+  onRollback,
   onReload,
   editDisabled = false,
   retryDisabled = false,
@@ -100,6 +156,8 @@ export function Transcript({
   onRetry?: () => Promise<void> | void;
   /** Copy the conversation prefix into a new thread from this message. */
   onFork?: (messageId: string) => Promise<void> | void;
+  /** Roll the workspace and transcript back to before this message. */
+  onRollback?: (messageId: string) => Promise<void> | void;
   /** Retry the failed history fetch. Without it a load error was a dead end:
    *  the only recovery was switching threads or restarting the app. */
   onReload?: () => void;
@@ -348,6 +406,33 @@ export function Transcript({
       savedPosition && !savedPosition.stuck ? savedPosition.top : undefined,
   });
 
+  // One mark per user turn, independent of the virtualised row window: the
+  // rail is an outline of the whole loaded log, not a scrollbar.
+  const turns = useMemo(
+    () => messages.filter((message) => message.role === "user"),
+    [messages],
+  );
+  const jumpToTurn = (id: string) => {
+    if (virtualize) {
+      const index = rows.findIndex(
+        (row) => row.kind === "message" && row.message.id === id,
+      );
+      if (index >= 0) rowVirtualizer.scrollToIndex(index, { align: "start" });
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      const element = scrollRef.current?.querySelector<HTMLElement>(
+        `[data-message-id="${id}"]`,
+      );
+      if (typeof element?.scrollIntoView === "function") {
+        element.scrollIntoView({
+          block: "start",
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+        });
+      }
+    });
+  };
+
   // Reset and clamp the highlighted match as the query or result set changes.
   useEffect(() => {
     setFindMatchIndex(0);
@@ -398,7 +483,10 @@ export function Transcript({
         );
         // jsdom has no scrollIntoView; the browser does.
         if (typeof element?.scrollIntoView === "function") {
-          element.scrollIntoView({ block: "center", behavior: "smooth" });
+          element.scrollIntoView({
+            block: "center",
+            behavior: prefersReducedMotion() ? "auto" : "smooth",
+          });
         }
       });
     }
@@ -487,7 +575,7 @@ export function Transcript({
           <div
             data-message-id={row.message.id}
             className={cn(
-              "rounded-2xl transition-shadow duration-150",
+              "rounded-2xl transition-shadow duration-(--duration-feedback) ease-(--ease)",
               flashMessageId === row.message.id &&
                 "ring-2 ring-brand/50 ring-offset-2 ring-offset-bg",
             )}
@@ -499,6 +587,7 @@ export function Transcript({
               onEdit={onEditMessage}
               onRetry={onRetry}
               onFork={onFork}
+              onRollback={onRollback}
               editDisabled={editDisabled}
               retryDisabled={retryDisabled || editDisabled}
               tailCount={messages.length - row.index - 1}
@@ -510,6 +599,11 @@ export function Transcript({
               }
               now={now}
             />
+            {row.message.role === "assistant" &&
+              row.message.run_id &&
+              runs.get(row.message.run_id) && (
+                <TurnStats run={runs.get(row.message.run_id)!} />
+              )}
           </div>
         );
       case "live":
@@ -543,6 +637,8 @@ export function Transcript({
             value={findQuery}
             onChange={(event) => setFindQuery(event.target.value)}
             onKeyDown={(event) => {
+              // Enter during conversion must not jump to another hit.
+              if (isImeConfirm(event)) return;
               if (event.key === "Enter") {
                 event.preventDefault();
                 moveFind(event.shiftKey ? -1 : 1);
@@ -649,7 +745,12 @@ export function Transcript({
                 />
               )}
               {isEmpty && !error && (
-                <Welcome welcome={welcome} hasModels={models.length > 0} />
+                <Welcome
+                  welcome={welcome}
+                  hasModels={models.length > 0}
+                  error={error}
+                  onReload={onReload}
+                />
               )}
               {loading && messages.length === 0 && !showLive && (
                 <ListSkeleton rows={2} />
@@ -661,6 +762,29 @@ export function Transcript({
           )}
         </div>
       </div>
+      {!isEmpty && turns.length > 1 && (
+        <div
+          role="group"
+          aria-label={t("ターン一覧")}
+          className="pointer-events-none absolute inset-y-0 right-0 z-20 hidden w-6 flex-col items-center justify-center gap-1 pe-1 lg:flex"
+        >
+          {turns.map((turn, index) => (
+            <button
+              key={turn.id}
+              type="button"
+              title={turn.content.slice(0, 50)}
+              aria-label={tf("ターン {n} へ移動", { n: index + 1 })}
+              onClick={() => jumpToTurn(turn.id)}
+              className={cn(
+                "pointer-events-auto h-2.5 w-1 shrink-0 rounded-full transition-colors duration-(--duration-feedback)",
+                index === turns.length - 1
+                  ? "bg-brand"
+                  : "bg-line-strong hover:bg-faint",
+              )}
+            />
+          ))}
+        </div>
+      )}
       {!stuck && (
         <Button
           variant="default"
@@ -679,7 +803,7 @@ export function Transcript({
         >
           {showLive ? (
             <span className="relative flex size-2 shrink-0">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-75" />
+              <span className="absolute inline-flex h-full w-full animate-mix-pulse rounded-full bg-brand opacity-75 motion-reduce:animate-none" />
               <span className="relative inline-flex size-2 rounded-full bg-brand" />
             </span>
           ) : (
@@ -697,42 +821,49 @@ export function Transcript({
 function Welcome({
   welcome,
   hasModels,
+  error,
+  onReload,
 }: {
   welcome: Welcome | null;
   hasModels: boolean;
+  error?: unknown;
+  onReload?: () => void;
 }) {
   const setOnboardingForcedOpen = useUi((s) => s.setOnboardingForcedOpen);
-  const surface = useUi((s) => s.surface);
-  const isAgent = surface === "desktop-agent";
 
   return (
-    <div className="relative flex flex-col items-center gap-7 text-center animate-rise">
-      <div className="grid size-[72px] place-items-center rounded-3xl border border-line bg-surface text-brand">
-        {isAgent ? (
-          <Bot size={22} aria-hidden="true" />
-        ) : (
-          <SquareTerminal size={22} aria-hidden="true" />
-        )}
-      </div>
+    <div className="relative flex w-full max-w-content flex-col items-center gap-6 px-4 text-center animate-rise">
       <div className="flex flex-col gap-3">
-        <p className="text-2xs font-medium text-brand">MIX-AGENT</p>
-        {welcome ? (
-          <h2 className="mx-auto max-w-[38rem] text-display-sm font-semibold tracking-tight text-balance text-fg sm:text-display">
-            {welcomeTitle(welcome)}
-          </h2>
-        ) : (
-          <h2 className="text-display font-semibold tracking-tight text-fg">
-            MIX-AGENT
-          </h2>
-        )}
+        <h2 className="mx-auto text-display-sm font-medium tracking-tight text-fg sm:text-display">
+          {t("何を手伝いましょうか？")}
+        </h2>
         {welcome && (
-          <p className="mx-auto flex max-w-lg flex-wrap items-center justify-center gap-1.5 text-xs text-faint">
+          <p className="mx-auto flex max-w-lg flex-wrap items-center justify-center gap-1.5 text-xs text-muted">
             <ShieldCheck size={14} aria-hidden="true" />
             {welcomeNote(welcome)}
           </p>
         )}
       </div>
-      {!hasModels ? (
+      {error != null ? (
+        // A failed history fetch used to render as "no models configured",
+        // hiding the failure behind setup advice. Show a recovery action.
+        <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 rounded-2xl border border-danger/30 bg-danger-soft p-5 text-center">
+          <div className="flex items-center gap-2 text-sm font-medium text-danger">
+            <CircleAlert size={16} aria-hidden="true" />
+            <span>
+              {tf("{program} が失敗しました: {detail}", {
+                program: t("読み込み"),
+                detail: errorMessage(error) || t("エラー"),
+              })}
+            </span>
+          </div>
+          {onReload && (
+            <Button variant="primary" size="sm" onClick={onReload}>
+              {t("再試行")}
+            </Button>
+          )}
+        </div>
+      ) : !hasModels ? (
         <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 rounded-2xl border border-warning/30 bg-warning-soft p-5 text-center">
           <div className="flex items-center gap-2 text-sm font-medium text-warning">
             <Sparkles size={16} />
@@ -776,7 +907,7 @@ function WelcomeSuggestions({
 }) {
   const insertPrompt = usePromptInsert((s) => s.insertPrompt);
   return (
-    <div className="grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
+    <div className="grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
       {suggestions.map((suggestion) => (
         <Button
           key={suggestion.id}
@@ -785,12 +916,9 @@ function WelcomeSuggestions({
             const detail = promptDetail(suggestion);
             insertPrompt(detail.text, detail.mode);
           }}
-          className="group h-auto min-h-[52px] w-full items-center justify-start gap-3 rounded-full px-3.5 py-2 text-start"
+          className="h-auto min-h-10 w-full items-center justify-start rounded-xl px-4 py-2 text-start"
         >
-          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-inset text-muted transition-colors group-hover:bg-surface group-hover:text-fg">
-            <CornerDownLeft size={14} aria-hidden="true" />
-          </span>
-          <span className="min-w-0 flex-1 pe-1.5 text-sm font-medium leading-5 text-fg">
+          <span className="min-w-0 text-sm font-normal leading-5 text-muted">
             {greetingText(suggestionLabelId(suggestion.id), suggestion.label)}
           </span>
         </Button>

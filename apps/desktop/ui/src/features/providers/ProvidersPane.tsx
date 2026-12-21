@@ -37,6 +37,7 @@ import {
   LocalRuntimeManagementCard,
 } from "./LocalDiscoveryCard";
 import { ChatGptPane } from "./ChatGptPane";
+import { isQuotaPreset, KeyQuotaCard } from "./KeyQuotaCard";
 import type { ProviderPresetView, ProviderView } from "@/lib/types";
 
 function ProviderIcon({ kind }: { kind: string }) {
@@ -477,6 +478,9 @@ export function ProvidersPane() {
                         </>
                       )}
                     </Card>
+                    {!editing && p.enabled && isQuotaPreset(p.preset) && (
+                      <KeyQuotaCard provider={p} />
+                    )}
                   </div>
                 );
               })}

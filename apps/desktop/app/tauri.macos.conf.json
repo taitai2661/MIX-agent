@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": "./app/macos/build-extension.sh"
+  },
+  "bundle": {
+    "macOS": {
+      "infoPlist": "./macos/Info.plist",
+      "files": {
+        "PlugIns/MIXAgentLiveActivityExtension.appex": "./macos/build/MIXAgentLiveActivityExtension.appex"
+      }
+    }
+  }
+}

@@ -33,25 +33,31 @@ export const DialogContent = forwardRef<
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
         data-occludes-native-browser="true"
-        className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] animate-fade"
+        className="fixed inset-0 z-50 bg-scrim backdrop-blur-(--blur-2px) animate-fade"
       />
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2",
-          "overflow-y-auto rounded-2xl border border-line bg-elevated p-5 shadow-pop animate-rise",
+          "overflow-y-auto rounded-2xl bg-elevated p-5 shadow-float animate-rise",
           className,
         )}
         {...props}
       >
         {children}
+        {/* The close affordance is a Button so it keeps the shared 24px hit
+            area and focus behaviour; `asChild` keeps Radix's close wiring. */}
         {showClose && (
-          <DialogPrimitive.Close
-            className="absolute top-2.5 right-2.5 text-faint transition-colors hover:text-fg"
-            title={t("閉じる")}
-            aria-label={t("閉じる")}
-          >
-            <X size={14} />
+          <DialogPrimitive.Close asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="absolute top-2.5 right-2.5 text-faint"
+              title={t("閉じる")}
+              aria-label={t("閉じる")}
+            >
+              <X size={14} />
+            </Button>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

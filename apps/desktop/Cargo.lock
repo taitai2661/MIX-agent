@@ -3164,7 +3164,7 @@ dependencies = [
 
 [[package]]
 name = "mix-agent-desktop"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3189,6 +3189,7 @@ dependencies = [
  "objc2-uniform-type-identifiers",
  "objc2-web-kit",
  "open",
+ "portable-pty",
  "reqwest 0.12.28",
  "semver",
  "serde",
@@ -3219,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-browser"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3234,7 +3235,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-core"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3260,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-mcp"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3285,7 +3286,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-providers"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3297,15 +3298,17 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
  "uuid",
 ]
 
 [[package]]
 name = "mixd-storage"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3334,7 +3337,7 @@ dependencies = [
 
 [[package]]
 name = "mixd-tools"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5073,9 +5076,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

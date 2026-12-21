@@ -16,11 +16,14 @@ const badgeVariants = cva(
         // instead of a smudge of text. Tones that carry a soft fill already
         // have their own edge and keep the normal one.
         neutral: "border-line-strong bg-inset text-muted",
-        brand: "border-transparent bg-brand-soft text-brand",
-        success: "border-transparent bg-success-soft text-success",
-        warning: "border-transparent bg-warning-soft text-warning",
-        danger: "border-transparent bg-danger-soft text-danger",
-        info: "border-transparent bg-info-soft text-info",
+        // Text on a *soft* fill uses the dedicated `*-on-soft` tokens: the
+        // regular accent colour was only ~4:1 against the tinted background in
+        // light mode, while the on-soft pair is tuned for that exact surface.
+        brand: "border-transparent bg-brand-soft text-brand-on-soft",
+        success: "border-transparent bg-success-soft text-success-on-soft",
+        warning: "border-transparent bg-warning-soft text-warning-on-soft",
+        danger: "border-transparent bg-danger-soft text-danger-on-soft",
+        info: "border-transparent bg-info-soft text-info-on-soft",
       },
       size: {
         sm: "h-4 px-1 text-2xs",

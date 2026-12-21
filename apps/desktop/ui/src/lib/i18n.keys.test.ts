@@ -25,6 +25,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { SETTINGS_ANCHOR_KEYS } from "./settingsAnchors";
+import { SHELL_SHARED_I18N_KEYS } from "../features/shell/i18nKeys";
 
 /** Resolves `ui/src` without relying on `import.meta.url` (vitest serves it
  *  as a non-`file:` URL) — walk up from the cwd looking for the marker file. */
@@ -253,11 +254,19 @@ describe("i18n key coverage", () => {
     expect(unknown).toEqual([]);
   });
 
-  it("registers the settings keys that are passed to t() via constants", () => {
+  it("registers keys that are passed to t() via constants", () => {
     const dict = parseDictionary(dictionarySource());
-    // `t(anchor.label)` has no literal key for the scanner above to find, so
-    // check the exported key list as well.
-    const missing = SETTINGS_ANCHOR_KEYS.filter((key) => !dict.has(key));
+    // `t(anchor.label)` and the shell's cross-feature labels have no literal
+    // key for the regex scanner above to find, so check the key tables too.
+    // Adding a table value without its English translation fails here instead
+    // of silently showing Japanese in `en` mode.
+    const tables: [string, readonly string[]][] = [
+      ["settingsAnchors", SETTINGS_ANCHOR_KEYS],
+      ["shell/i18nKeys", SHELL_SHARED_I18N_KEYS],
+    ];
+    const missing = tables.flatMap(([name, keys]) =>
+      keys.filter((key) => !dict.has(key)).map((key) => `${name}: ${key}`),
+    );
     expect(missing).toEqual([]);
   });
 

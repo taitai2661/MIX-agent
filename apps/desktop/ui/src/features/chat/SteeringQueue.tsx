@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ListChecks, Pencil, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { isImeConfirm } from "@/lib/ime";
 import { t, tf } from "@/lib/i18n";
 import { isBusy } from "@/lib/runEvents";
 import { useRunEvents } from "@/lib/runStore";
@@ -196,6 +197,9 @@ export function SteeringQueue({
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
+                      // Confirming a conversion must not save an unfinished
+                      // draft as the queued instruction.
+                      if (isImeConfirm(e)) return;
                       if (e.key === "Escape") {
                         e.preventDefault();
                         setEditing(null);

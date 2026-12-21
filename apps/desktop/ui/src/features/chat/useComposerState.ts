@@ -135,6 +135,8 @@ export interface ComposerState {
   listening: boolean;
   toggleVoiceInput: () => void;
   speechSupported: boolean;
+  /** Recognition failure (permission denied, no speech, …) shown as an Alert. */
+  voiceError: string | null;
 }
 
 export function useComposerState({
@@ -164,10 +166,8 @@ export function useComposerState({
     removeAttachments,
     clearAttachments,
   } = useAttachments();
-  const { listening, toggleVoiceInput, speechSupported } = useVoiceInput(
-    draft,
-    setDraft,
-  );
+  const { listening, toggleVoiceInput, speechSupported, voiceError } =
+    useVoiceInput(draft, setDraft);
   const [temporaryMode, setTemporaryMode] = useState(false);
   const [allowTools, setAllowTools] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -738,6 +738,10 @@ export function useComposerState({
           active.click();
           return;
         }
+        // `/unknown` matches nothing: submitting it as literal text is never
+        // what the user meant. Keep the token in the draft instead (the empty
+        // popover explains why there is nothing to select).
+        if (e.key === "Enter") e.preventDefault();
       }
     }
 
@@ -842,5 +846,6 @@ export function useComposerState({
     listening,
     toggleVoiceInput,
     speechSupported,
+    voiceError,
   };
 }

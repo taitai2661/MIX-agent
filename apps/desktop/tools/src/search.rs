@@ -658,9 +658,9 @@ mod tests {
         assert_eq!(matches[0]["after"][0]["text"], "}");
     }
 
+    // Test-only serialization of a global cache: the guard must span both
+    // tool calls, and no production code holds it across an await.
     #[tokio::test]
-    // The guard must outlive the tool awaits: another test invalidating the
-    // global walk cache mid-assertion would make this test flaky again.
     #[allow(clippy::await_holding_lock)]
     async fn grep_and_glob_skip_credential_files_inside_the_walk() {
         let _guard = walk_cache_guard();

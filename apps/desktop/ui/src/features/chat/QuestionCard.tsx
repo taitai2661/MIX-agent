@@ -13,6 +13,7 @@ import { memo, useState } from "react";
 import { MessageCircleQuestion } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
+import { isImeConfirm } from "@/lib/ime";
 import { t } from "@/lib/i18n";
 import type { RunTimeline } from "@/lib/runEvents";
 import { recordUxEvent } from "@/lib/uxEvents";
@@ -82,14 +83,15 @@ export const QuestionCard = memo(function QuestionCard({
 
   return (
     <div
+      data-question-card
       role="group"
       aria-label={`${t("質問があります")}: ${card.question}`}
-      className="rounded-lg border border-brand/25 bg-brand-soft outline-none"
+      className="rounded-lg border border-line bg-inset outline-none"
     >
       <span role="status" className="sr-only">
         {`${t("質問があります")}: ${card.question}`}
       </span>
-      <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 text-sm font-medium text-brand">
+      <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 text-sm font-medium text-fg">
         <MessageCircleQuestion
           size={15}
           className="shrink-0"
@@ -153,10 +155,13 @@ export const QuestionCard = memo(function QuestionCard({
           disabled={busy}
           onChange={(e) => setNote(e.target.value)}
           onKeyDown={(e) => {
+            // Enter during Japanese conversion confirms the IME, it does not
+            // answer the question.
+            if (isImeConfirm(e)) return;
             if (e.key === "Enter" && canSubmit) void answer();
           }}
           placeholder={t("選択肢にない希望があれば書いてください")}
-          className="w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-fg outline-none placeholder:text-faint focus:border-brand/60"
+          className="w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-fg outline-none placeholder:text-faint focus:border-brand"
         />
       </div>
       <div className="flex items-center justify-end gap-2 px-3 py-2">
@@ -165,6 +170,20 @@ export const QuestionCard = memo(function QuestionCard({
             <ErrorBadge error={error} />
           </span>
         )}
+        {/* No backend "skip" route exists: move the user to the composer so
+            they can answer as a normal turn instead of pretending to skip. */}
+        <Button
+          variant="ghost"
+          size="sm"
+          title={t("メッセージを入力")}
+          onClick={() => {
+            document
+              .querySelector<HTMLTextAreaElement>("[data-composer-input]")
+              ?.focus();
+          }}
+        >
+          {t("今はスキップ")}
+        </Button>
         <Button
           variant="primary"
           size="sm"

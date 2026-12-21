@@ -117,6 +117,8 @@ export const DEFAULT_SETTINGS: SettingsView = {
   format_command: null,
   sandbox_terminal: false,
   sandbox_terminal_network: false,
+  sandbox_terminal_strict: false,
+  review_edits: false,
   // Backend default: one day, so an approval prompt survives a trip away from
   // the desk. The executor clamps anything outside 1 minute–7 days.
   approval_ttl_minutes: 24 * 60,
@@ -151,6 +153,10 @@ export const DEFAULT_SETTINGS: SettingsView = {
   // System-wide search is opt-in; the backend defaults are `false` too.
   spotlight_enabled: false,
   spotlight_index_body: false,
+  // Live Activities ship enabled; the menu bar surface can be turned off.
+  live_activities_enabled: true,
+  // Titles/free-text details stay hidden until the user opts in.
+  live_activities_show_details: false,
 };
 
 /** Shared access to the settings draft: one query, one cache entry, and a
@@ -227,6 +233,8 @@ const UNDOABLE_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "format_command",
   "sandbox_terminal",
   "sandbox_terminal_network",
+  "sandbox_terminal_strict",
+  "review_edits",
   "approval_ttl_minutes",
   "monthly_budget_usd",
   "database_encryption",
@@ -329,6 +337,7 @@ function messageSettingsSaved(
   // Spotlight toggles live in this row; refresh its status card without
   // refetching the whole settings row (which would clobber the draft).
   void queryClient.invalidateQueries({ queryKey: ["spotlight_status"] });
+  void queryClient.invalidateQueries({ queryKey: ["live_activity_status"] });
   window.dispatchEvent(
     new CustomEvent<SettingsView>("mix:settings-saved", { detail: row }),
   );

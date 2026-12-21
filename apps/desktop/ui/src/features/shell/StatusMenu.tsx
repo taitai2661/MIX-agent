@@ -103,7 +103,7 @@ export function StatusMenu({ autoCheck }: { autoCheck: boolean }) {
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => openSettings("updates")}>
-              <Download size={13} className="text-brand" aria-hidden="true" />
+              <Download size={13} className="text-muted" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{updateLabel}</span>
             </DropdownMenuItem>
           </>

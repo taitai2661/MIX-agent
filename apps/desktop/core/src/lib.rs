@@ -5,6 +5,7 @@
 //! (checkpointing, stagnation detection, strict verification, hierarchical
 //! context summarisation, and budget extension).
 
+pub mod agent_status;
 pub mod auto;
 pub mod context;
 pub mod embeddings;

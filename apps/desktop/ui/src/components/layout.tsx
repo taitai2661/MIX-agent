@@ -1,5 +1,6 @@
 import {
   Children,
+  Fragment,
   cloneElement,
   isValidElement,
   useId,
@@ -29,11 +30,11 @@ export function Page({
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
       {hasHeader && (
-        <header className="sticky top-0 z-10 flex shrink-0 items-center border-b border-line bg-bg/85 px-6 py-3.5 backdrop-blur-md">
+        <header className="sticky top-0 z-10 flex shrink-0 items-center border-b border-line bg-bg-veil px-6 py-3.5 backdrop-blur-md">
           <div className="mx-auto flex w-full max-w-content items-center gap-3">
             <div className="min-w-0 flex-1">
               {title && (
-                <h1 className="truncate text-base font-semibold tracking-tight text-fg">
+                <h1 className="truncate text-lg font-medium tracking-tight text-fg">
                   {title}
                 </h1>
               )}
@@ -96,7 +97,7 @@ export function Card({
         <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
           {icon && <span className="shrink-0 text-faint">{icon}</span>}
           {title && (
-            <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-fg">
+            <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-fg">
               {title}
             </h3>
           )}
@@ -123,76 +124,91 @@ export function Section({
 
 /** Label + control + optional hint, with consistent vertical rhythm.
  *
- *  With a label, a real `<label>` wraps both the visible text and the control,
- *  so the control gets its accessible name implicitly and no `id`/`htmlFor`
- *  pair has to be threaded through sixteen call sites. The text is a `<span>`,
- *  **not** the `Label` component (Radix's `<label>`) — nesting one label inside
- *  another is invalid HTML and left the inner one pointing at nothing.
+ *  With a label, a real `<label>` wraps both the visible text and the control
+ *  and also points at it via `htmlFor`/`id`. The explicit pair is what assistive
+ *  tech uses when a child component forwards `id` to a native field; keeping
+ *  the wrapper means a custom control that ignores `id` still gets the implicit
+ *  label association. The text is a `<span>`, **not** the `Label` component
+ *  (Radix's `<label>`) — nesting one label inside another is invalid HTML and
+ *  left the inner one pointing at nothing.
  *
  *  Without a label it is a plain `<div>`: several callers use this purely for
  *  the gap, and a wrapping label with no text would swallow the control's name
- *  rather than supply it.
+ *  rather than supply it. A control with only a `placeholder` gets that text as
+ *  an explicit `aria-label` (unless it already has a name), so a label-less
+ *  Field is never an unnamed field.
  *
- *  `mode="group"` is for controls that are not labelable (a `radiogroup`, for
- *  example): the wrapper is a `<div>` and the visible text becomes the child's
- *  `aria-labelledby` instead of an implicit `<label>` association. */
+ *  `mode="group"` is for controls that are not labelable (a `group` of toggle
+ *  buttons, for example): the wrapper is a `<div>` and the visible text becomes
+ *  the child's `aria-labelledby` instead of an implicit `<label>` association. */
 export function Field({
   label,
   hint,
   children,
   className,
   mode = "label",
+  id,
 }: {
   label?: string;
   hint?: string;
   children: ReactNode;
   className?: string;
   mode?: "label" | "group";
+  /** Optional explicit id for the labelled control; generated when omitted. */
+  id?: string;
 }) {
-  const hintId = useId();
-  const labelId = useId();
-  // A hint next to a control is invisible to screen readers unless it is
-  // referenced from the control. Safety-related hints (sandbox, budget,
-  // approval TTL) live here, so this cannot be left to visual proximity.
-  const described = hint
-    ? Children.map(children, (child) =>
-        isValidElement(child)
-          ? cloneElement(
-              child as ReactElement<{ "aria-describedby"?: string }>,
-              {
-                "aria-describedby": [
-                  (child.props as { "aria-describedby"?: string })[
-                    "aria-describedby"
-                  ],
-                  hintId,
-                ]
-                  .filter(Boolean)
-                  .join(" "),
-              },
-            )
-          : child,
-      )
-    : children;
-  const labelled =
-    mode === "group" && label
-      ? Children.map(described, (child) =>
-          isValidElement(child)
-            ? cloneElement(
-                child as ReactElement<{ "aria-labelledby"?: string }>,
-                {
-                  "aria-labelledby": [
-                    (child.props as { "aria-labelledby"?: string })[
-                      "aria-labelledby"
-                    ],
-                    labelId,
-                  ]
-                    .filter(Boolean)
-                    .join(" "),
-                },
-              )
-            : child,
-        )
-      : described;
+  const generatedId = useId();
+  const controlId = id ?? generatedId;
+  const hintId = `${controlId}-hint`;
+  const labelId = `${controlId}-label`;
+  // One pass wires every association. Existing values from callers are kept
+  // (and appended to) rather than replaced, so a field can be described by two
+  // hints without either of them disappearing.
+  let first = true;
+  const wired = Children.map(children, (child) => {
+    if (!isValidElement(child) || child.type === Fragment) return child;
+    const props = child.props as {
+      id?: string;
+      placeholder?: string;
+      "aria-label"?: string;
+      "aria-labelledby"?: string;
+      "aria-describedby"?: string;
+    };
+    const isFirst = first;
+    first = false;
+    const describedBy = hint
+      ? [props["aria-describedby"], hintId].filter(Boolean).join(" ")
+      : props["aria-describedby"];
+    const labelledBy =
+      mode === "group" && label
+        ? [props["aria-labelledby"], labelId].filter(Boolean).join(" ")
+        : props["aria-labelledby"];
+    // A placeholder is an accessible-name fallback in HTML-AAM, but only a
+    // last resort. Making it explicit keeps the name stable across browsers.
+    const ariaLabel =
+      !label &&
+      !props["aria-label"] &&
+      !labelledBy &&
+      typeof props.placeholder === "string"
+        ? props.placeholder
+        : props["aria-label"];
+    return cloneElement(
+      child as ReactElement<{
+        id?: string;
+        "aria-label"?: string;
+        "aria-labelledby"?: string;
+        "aria-describedby"?: string;
+      }>,
+      {
+        ...(isFirst && label && mode === "label" && !props.id
+          ? { id: controlId }
+          : {}),
+        ...(describedBy ? { "aria-describedby": describedBy } : {}),
+        ...(labelledBy ? { "aria-labelledby": labelledBy } : {}),
+        ...(ariaLabel ? { "aria-label": ariaLabel } : {}),
+      },
+    );
+  });
   const control =
     label && mode === "group" ? (
       <div className="flex flex-col gap-1.5">
@@ -202,17 +218,17 @@ export function Field({
         >
           {label}
         </span>
-        {labelled}
+        {wired}
       </div>
     ) : label ? (
-      <label className="flex flex-col gap-1.5">
+      <label htmlFor={controlId} className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-muted select-none">
           {label}
         </span>
-        {labelled}
+        {wired}
       </label>
     ) : (
-      labelled
+      wired
     );
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
@@ -259,15 +275,19 @@ export function DataTable<T>({
   rows,
   rowKey,
   children,
+  caption,
 }: {
   columns: ReactNode[];
   rows: readonly T[];
   rowKey: (row: T) => string;
   children: (row: T) => ReactNode;
+  /** Hidden table name for screen readers; columns alone do not name a table. */
+  caption?: string;
 }) {
   return (
     <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-xs">
       <table className="w-full border-collapse text-xs">
+        {caption && <caption className="sr-only">{caption}</caption>}
         <thead>
           <tr className="border-b border-line bg-inset text-2xs text-muted">
             {columns.map((c, i) => (
@@ -324,7 +344,7 @@ export function Kbd({
  *  same three utilities, copied by hand. Exported so a new list cannot drift
  *  into `bg-active` or a bare tint. */
 export const SELECTED_ROW =
-  "bg-brand-soft font-medium text-fg ring-1 ring-brand/20 ring-inset";
+  "bg-brand-soft font-medium text-fg ring-1 ring-focus-solid/70 ring-inset";
 
 /** Nav-style row: icon + label, with a selected state.
  *
@@ -351,7 +371,7 @@ export function NavRow({
       aria-current={selected ? "page" : undefined}
       className={cn(
         "flex h-row w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-sm",
-        "text-muted transition-colors duration-100 hover:bg-hover hover:text-fg active:bg-active",
+        "text-muted transition-colors duration-(--duration-feedback) hover:bg-hover hover:text-fg active:bg-active",
         selected && SELECTED_ROW,
         className,
       )}
@@ -377,7 +397,7 @@ export function SectionLabel({
   return (
     <h2
       className={cn(
-        "flex items-center gap-1 px-2.5 pb-1 text-2xs font-semibold uppercase tracking-[0.08em] text-faint",
+        "flex items-center gap-1 px-2.5 pb-1 pt-2 text-2xs font-medium text-faint",
         className,
       )}
     >
@@ -404,7 +424,7 @@ export function ListRow({
       aria-current={selected ? "true" : undefined}
       className={cn(
         "flex h-row w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-start",
-        "text-muted transition-colors duration-100 hover:bg-hover hover:text-fg active:bg-active",
+        "text-muted transition-colors duration-(--duration-feedback) hover:bg-hover hover:text-fg active:bg-active",
         selected && SELECTED_ROW,
         className,
       )}
@@ -451,7 +471,7 @@ export function PanelHeader({
   return (
     <div
       className={cn(
-        "flex h-titlebar shrink-0 items-center gap-1.5 border-b border-line bg-bg/85 px-3 backdrop-blur-md",
+        "flex h-titlebar shrink-0 items-center gap-1.5 border-b border-line bg-bg-veil px-3 backdrop-blur-md",
         className,
       )}
     >

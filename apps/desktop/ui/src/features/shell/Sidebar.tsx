@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
   Check,
@@ -201,6 +201,22 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
     }
     return ids;
   }, [approvals.data]);
+  // Same query as the recovery banner: a thread can carry an unfinished run
+  // even after its banner was dismissed, so mark it here as well. No loading
+  // state — a failed or pending lookup simply means no dots until data lands.
+  const interruptedRuns = useQuery({
+    queryKey: ["interrupted-runs"],
+    queryFn: api.listInterruptedRuns,
+    staleTime: 0,
+    retry: false,
+  });
+  const interruptedConversationIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const run of interruptedRuns.data ?? []) {
+      ids.add(run.conversation_id);
+    }
+    return ids;
+  }, [interruptedRuns.data]);
 
   const rename = useMutation({
     mutationFn: ({ id, title }: { id: string; title: string }) =>
@@ -430,7 +446,7 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
           {isAgent && (
             <div className="flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs shadow-xs">
               <div className="flex min-w-0 items-center gap-2">
-                <Folder size={14} className="shrink-0 text-brand" />
+                <Folder size={14} className="shrink-0 text-muted" />
                 <span
                   className="truncate font-medium text-fg"
                   title={
@@ -452,9 +468,9 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
             </div>
           )}
           <Button
-            variant="primary"
+            variant="ghost"
             size="lg"
-            className="h-10 w-full justify-start gap-2"
+            className="h-9 w-full justify-start gap-2 rounded-lg bg-hover-subtle px-2.5 font-medium text-fg hover:bg-active"
             onClick={() => newThread()}
           >
             {isAgent ? <Bot size={15} /> : <Plus size={15} />}
@@ -480,7 +496,7 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
             <button
               type="button"
               onClick={() => setSurface(otherSurface)}
-              className="shrink-0 rounded-md px-1 py-0.5 text-brand transition-colors hover:bg-brand-soft hover:text-brand"
+              className="shrink-0 rounded-md px-1 py-0.5 text-muted transition-colors hover:bg-hover hover:text-fg"
               title={tf("{label}の履歴を見る", { label: otherSurfaceLabel })}
             >
               {otherSurfaceLabel} →
@@ -516,7 +532,7 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
                   className={[
                     "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs transition-colors",
                     active
-                      ? "bg-brand-soft font-medium text-brand"
+                      ? "bg-active font-medium text-fg"
                       : "text-faint hover:bg-hover hover:text-fg",
                   ].join(" ")}
                 >
@@ -540,6 +556,8 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
           selectedId={conversationId}
           pinned={pinnedSet}
           running={runningConversationIds}
+          approvals={approvalConversationIds}
+          interrupted={interruptedConversationIds}
           renamingId={renaming}
           renameDraft={renameDraft}
           onRenameDraftChange={setRenameDraft}

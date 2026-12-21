@@ -1,7 +1,7 @@
 use crate::AppState;
 use mixd_browser::BrowserHost as _;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 
 /// Context ceiling used for locally hosted models when the user has not
 /// chosen one. Chosen to fit an 8 GB GPU with a 7–8B Q4 model; the model's
@@ -88,18 +88,24 @@ pub struct SettingsView {
     /// Refuse shell commands that write outside the workspace, and any
     /// privilege-escalation wrapper, instead of merely flagging them.
     ///
-    /// Defaults **on** on macOS/Linux when the OS sandbox is available
-    /// (`sandbox-exec` / bwrap/firejail) and **off** on Windows, where a
-    /// Job Object plus a best-effort command gate is not write confinement.
-    /// The stored value is authoritative after the first run, so a user who
-    /// opts out stays unsandboxed; `MIXD_UNSANDBOXED_TERMINAL=1` also forces a
-    /// fresh install back to unsandboxed (with a warning in `--doctor` and the
-    /// startup banner).
+    /// Off by default on every platform until the user opts in. Availability
+    /// alone never enables it; `MIXD_UNSANDBOXED_TERMINAL=1` also overrides an
+    /// earlier stored opt-in (with a warning in `--doctor` and the startup
+    /// banner). On Windows the Job Object confines only the process tree.
     pub sandbox_terminal: bool,
-    /// Also deny network inside the macOS terminal sandbox. Off by default:
+    /// Also deny network inside the terminal sandbox. Off by default:
     /// package installs and test suites need it. Only takes effect when
-    /// `sandbox_terminal` is on and the platform is macOS.
+    /// `sandbox_terminal` is on and the platform supports it.
     pub sandbox_terminal_network: bool,
+    /// Strict sandbox profile: on macOS this additionally denies reads of
+    /// credential directories (`.ssh`, `.aws`, `.env`, …) and forces the
+    /// network denial on. A no-op on platforms without a strict profile.
+    /// Only meaningful while `sandbox_terminal` is on.
+    pub sandbox_terminal_strict: bool,
+    /// When true, every file edit (`edit`, `files` write/delete) pauses for
+    /// an explicit diff approval before it is applied. Defaults to false:
+    /// ordinary edits apply straight away and can be rolled back by Run.
+    pub review_edits: bool,
     /// How long a tool-approval prompt stays answerable, in minutes.
     ///
     /// The desktop app is routinely left in the background, so a short TTL
@@ -237,6 +243,14 @@ pub struct SettingsView {
     /// credentials are redacted before indexing, but the metadata-only mode is
     /// still the safer default.
     pub spotlight_index_body: bool,
+    /// Show the aggregate Run status as a macOS Live Activity (macOS 27.3+).
+    /// Ships enabled and can be turned off in Settings; unsupported platforms
+    /// treat it as a no-op.
+    pub live_activities_enabled: bool,
+    /// Whether the Live Activity may include the Run title and free-text detail
+    /// (questions, errors, summaries). Defaults off so a persistent menu-bar
+    /// surface never exposes thread content unless the user opts in.
+    pub live_activities_show_details: bool,
 }
 
 impl SettingsView {
@@ -283,6 +297,8 @@ impl Default for SettingsView {
             // cannot disagree about the default.
             sandbox_terminal: mixd_tools::terminal::sandbox_default_enabled(),
             sandbox_terminal_network: false,
+            sandbox_terminal_strict: false,
+            review_edits: false,
             approval_ttl_minutes: 24 * 60,
             // One surface: the run status bar carries the 承認 action, and the
             // drawer holds the details. Legacy `"banner"` rows normalise here.
@@ -314,6 +330,8 @@ impl Default for SettingsView {
             // Opt-in: the OS index is visible outside the app.
             spotlight_enabled: false,
             spotlight_index_body: false,
+            live_activities_enabled: true,
+            live_activities_show_details: false,
         }
     }
 }
@@ -338,6 +356,128 @@ pub async fn monthly_spend_usd(pool: &sqlx::Pool<sqlx::Sqlite>) -> Result<f64, S
     .map_err(crate::error::cmd_err)
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageModelRowView {
+    pub model_id: String,
+    pub requests: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
+    pub total_tokens: i64,
+    pub cost_usd: f64,
+    pub priced_requests: i64,
+    pub unpriced: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSummaryView {
+    pub days: u32,
+    pub requests: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
+    pub total_tokens: i64,
+    pub cost_usd: f64,
+    pub priced_requests: i64,
+    pub unpriced_requests: i64,
+    pub models: Vec<UsageModelRowView>,
+}
+
+/// Aggregate saved Run usage over the last `days` days for the local usage card.
+///
+/// Runs persist their cumulative `usage` snapshot when they reach a terminal
+/// status, so this reads only local SQLite rows (no network or prompt text).
+#[tauri::command]
+pub async fn get_usage_summary(
+    state: State<'_, AppState>,
+    days: Option<u32>,
+) -> Result<UsageSummaryView, String> {
+    let days = days.unwrap_or(30).clamp(1, 90);
+    let modifier = format!("-{days} days");
+    let since = "%Y-%m-%dT%H:%M:%fZ";
+    type UsageSummaryRow = (String, i64, i64, i64, i64, i64, f64, i64);
+    let rows: Vec<UsageSummaryRow> = sqlx::query_as(
+        "SELECT COALESCE(json_extract(data, '$.modelId'), 'unknown') AS model_id, \
+                COUNT(*) AS requests, \
+                COALESCE(SUM(CAST(json_extract(data, '$.usage.inputTokens') AS INTEGER)), 0), \
+                COALESCE(SUM(CAST(json_extract(data, '$.usage.outputTokens') AS INTEGER)), 0), \
+                COALESCE(SUM(CAST(json_extract(data, '$.usage.cacheReadTokens') AS INTEGER)), 0), \
+                COALESCE(SUM(CAST(json_extract(data, '$.usage.cacheWriteTokens') AS INTEGER)), 0), \
+                COALESCE(SUM(CAST(json_extract(data, '$.usage.estimatedCostUsd') AS REAL)), 0.0), \
+                COUNT(json_extract(data, '$.usage.estimatedCostUsd')) \
+         FROM runs \
+         WHERE created_at >= strftime(?, 'now', ?) \
+           AND json_extract(data, '$.usage') IS NOT NULL \
+         GROUP BY model_id \
+         ORDER BY ( \
+             COALESCE(SUM(CAST(json_extract(data, '$.usage.inputTokens') AS INTEGER)), 0) + \
+             COALESCE(SUM(CAST(json_extract(data, '$.usage.outputTokens') AS INTEGER)), 0) + \
+             COALESCE(SUM(CAST(json_extract(data, '$.usage.cacheReadTokens') AS INTEGER)), 0) + \
+             COALESCE(SUM(CAST(json_extract(data, '$.usage.cacheWriteTokens') AS INTEGER)), 0) \
+         ) DESC, model_id",
+    )
+    .bind(since)
+    .bind(&modifier)
+    .fetch_all(state.storage.pool())
+    .await
+    .map_err(crate::error::cmd_err)?;
+
+    let mut models = Vec::with_capacity(rows.len());
+    let mut totals = UsageSummaryView {
+        days,
+        requests: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        total_tokens: 0,
+        cost_usd: 0.0,
+        priced_requests: 0,
+        unpriced_requests: 0,
+        models: Vec::new(),
+    };
+    for (
+        model_id,
+        requests,
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        cost_usd,
+        priced_requests,
+    ) in rows
+    {
+        let total_tokens = input_tokens + output_tokens + cache_read_tokens + cache_write_tokens;
+        totals.requests += requests;
+        totals.input_tokens += input_tokens;
+        totals.output_tokens += output_tokens;
+        totals.cache_read_tokens += cache_read_tokens;
+        totals.cache_write_tokens += cache_write_tokens;
+        totals.total_tokens += total_tokens;
+        totals.cost_usd += cost_usd;
+        totals.priced_requests += priced_requests;
+        models.push(UsageModelRowView {
+            model_id,
+            requests,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            total_tokens,
+            cost_usd,
+            priced_requests,
+            unpriced: priced_requests == 0,
+        });
+    }
+    totals.unpriced_requests = totals.requests - totals.priced_requests;
+    totals.models = models;
+    Ok(totals)
+}
+
 #[tauri::command]
 pub async fn get_monthly_spend(state: State<'_, AppState>) -> Result<f64, String> {
     monthly_spend_usd(state.storage.pool()).await
@@ -355,6 +495,9 @@ pub async fn update_settings(
         .map(|settings| settings.ui_language())
         .unwrap_or("en");
     let view = write_settings(state.storage.pool(), input).await?;
+    // Provider credential/endpoint edits already invalidate their quota cache
+    // inside the provider commands; a UI-only settings save (theme, language,
+    // default model…) must not throw away every provider's cached snapshot.
     // Rebuild native chrome when the display language changes. The WebView
     // switches immediately; leaving the menu/tray English until the next
     // launch was the visible half of the old bug.
@@ -362,17 +505,28 @@ pub async fn update_settings(
         if let Err(err) = crate::menu::install(&app, view.ui_language()) {
             tracing::warn!(%err, "could not rebuild the native menu after a language change");
         }
+        if let Some(status_state) = app.try_state::<crate::agent_status::AgentStatusState>() {
+            status_state.set_language(view.ui_language());
+        }
         let _ = app.remove_tray_by_id("main");
         if let Err(err) = crate::tray::install(&app, view.ui_language()) {
             tracing::warn!(%err, "could not rebuild the tray after a language change");
-        } else {
-            crate::tray::update_status(&app, state.engine.pending_approval_count().await);
+        } else if let Some(status_state) = app.try_state::<crate::agent_status::AgentStatusState>()
+        {
+            crate::tray::render(&app, &status_state.snapshot(), view.ui_language());
         }
     }
     // Turning Spotlight on/off (or changing body indexing) applies now, not at
     // the next launch. The service reacts to the transition: enable -> rebuild,
     // disable -> delete, body toggle -> rebuild.
     state.spotlight.apply_settings(&view);
+    // Turning Live Activities off ends the running Activity immediately;
+    // turning it back on starts one for any currently active Run.
+    crate::live_activity::configure(
+        &app,
+        view.live_activities_enabled,
+        view.live_activities_show_details,
+    );
     // Apply the browser opt-in immediately; waiting for a relaunch would make
     // the setting look broken.
     state
@@ -389,14 +543,17 @@ pub async fn update_settings(
     crate::refresh_registry(&state).await;
     // New shells pick this up; a shell that is already running keeps the
     // profile it was spawned with.
+    let sandbox = mixd_tools::terminal::effective_sandbox_enabled(view.sandbox_terminal);
+    state.engine.set_terminal_sandbox(sandbox).await;
     state
         .engine
-        .set_terminal_sandbox(view.sandbox_terminal)
+        .set_terminal_sandbox_network(sandbox && view.sandbox_terminal_network)
         .await;
     state
         .engine
-        .set_terminal_sandbox_network(view.sandbox_terminal_network)
+        .set_terminal_sandbox_strict(sandbox && view.sandbox_terminal_strict)
         .await;
+    state.engine.set_review_edits(view.review_edits);
     state
         .engine
         .set_approval_ttl_secs(i64::from(view.approval_ttl_minutes) * 60);
@@ -485,6 +642,9 @@ fn validate_settings(input: &SettingsView) -> Result<(), String> {
     }
     if input.sandbox_terminal_network && !input.sandbox_terminal {
         return Err("enable the terminal sandbox before denying its network".to_string());
+    }
+    if input.sandbox_terminal_strict && !input.sandbox_terminal {
+        return Err("enable the terminal sandbox before using the strict profile".to_string());
     }
     if input.approval_ttl_minutes == 0 || input.approval_ttl_minutes > 7 * 24 * 60 {
         return Err("approval_ttl_minutes must be between 1 and 10080".to_string());
@@ -727,9 +887,20 @@ mod tests {
             mixd_tools::terminal::sandbox_default_enabled()
         );
         // Fresh installs are never sandboxed implicitly: the user opts in
-        // from Settings, and the developer escape hatch forces it off.
+        // from Settings, and the developer escape hatch forces it off even
+        // when a previous session stored an opt-in.
         assert!(!settings.sandbox_terminal);
         assert!(!mixd_tools::terminal::sandbox_default_enabled());
+    }
+
+    #[test]
+    fn strict_profile_cannot_be_enabled_without_the_sandbox() {
+        let view = SettingsView {
+            sandbox_terminal_strict: true,
+            ..Default::default()
+        };
+        let err = validate_settings(&view).expect_err("strict needs the base sandbox");
+        assert!(err.contains("strict"), "unexpected error: {err}");
     }
 
     #[test]

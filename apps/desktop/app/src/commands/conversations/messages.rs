@@ -177,6 +177,257 @@ pub async fn edit_message(
     Ok(output)
 }
 
+#[derive(Deserialize)]
+pub struct RollbackToMessageInput {
+    pub conversation_id: String,
+    pub message_id: String,
+}
+
+#[derive(Serialize)]
+pub struct RollbackToMessageOutput {
+    /// Runs whose workspace changes were rolled back.
+    pub reverted_runs: usize,
+    /// Runs rolled back through a Git baseline (terminal-created files too).
+    pub git_baselines: usize,
+    /// Messages removed from the transcript.
+    pub removed_messages: usize,
+}
+
+/// Snapshot of the transcript tail a rollback is about to remove.
+#[derive(Debug, Clone)]
+pub struct RollbackPlan {
+    pub created_at: String,
+    pub rowid: i64,
+    /// Distinct `runId`s referenced by the messages from the target onward,
+    /// sorted for deterministic comparison.
+    pub run_ids: Vec<String>,
+    pub removed_messages: i64,
+}
+
+const LIVE_ROLLBACK_RUN_STATUSES: &str =
+    "'queued','running','waiting_approval','budget_extension_pending','paused'";
+
+/// Collect everything a rollback needs from the transcript in one pass.
+/// Callers hold the conversation lock so no new Run/message can be inserted
+/// between this snapshot and the final truncation.
+pub async fn plan_rollback(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    conversation_id: &str,
+    message_id: &str,
+) -> Result<RollbackPlan, String> {
+    let target: Option<(String, i64)> = sqlx::query_as(
+        "SELECT created_at, rowid FROM messages WHERE id = ? AND conversation_id = ?",
+    )
+    .bind(message_id)
+    .bind(conversation_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(crate::error::cmd_err)?;
+    let Some((created_at, rowid)) = target else {
+        return Err("メッセージが見つかりません".to_string());
+    };
+
+    let live: Option<String> = sqlx::query_scalar(&format!(
+        "SELECT id FROM runs WHERE conversation_id = ? AND status IN ({LIVE_ROLLBACK_RUN_STATUSES}) LIMIT 1"
+    ))
+    .bind(conversation_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(crate::error::cmd_err)?;
+    if live.is_some() {
+        return Err("実行中のRunがあるため巻き戻せません。先に停止してください。".to_string());
+    }
+
+    // Runs represented by the messages that will be removed (including the
+    // target's own Run, which may have started with an earlier user message).
+    let mut run_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT json_extract(data, '$.runId') FROM messages \
+         WHERE conversation_id = ? \
+           AND (created_at > ? OR (created_at = ? AND rowid >= ?)) \
+           AND json_extract(data, '$.runId') IS NOT NULL",
+    )
+    .bind(conversation_id)
+    .bind(&created_at)
+    .bind(&created_at)
+    .bind(rowid)
+    .fetch_all(pool)
+    .await
+    .map_err(crate::error::cmd_err)?;
+    run_ids.sort();
+    run_ids.dedup();
+
+    let removed_messages: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id = ? \
+         AND (created_at > ? OR (created_at = ? AND rowid >= ?))",
+    )
+    .bind(conversation_id)
+    .bind(&created_at)
+    .bind(&created_at)
+    .bind(rowid)
+    .fetch_one(pool)
+    .await
+    .map_err(crate::error::cmd_err)?;
+
+    Ok(RollbackPlan {
+        created_at,
+        rowid,
+        run_ids,
+        removed_messages,
+    })
+}
+
+/// Truncate a planned rollback only if the transcript tail is still exactly
+/// what [`plan_rollback`] saw and no Run has become live in the meantime.
+/// A mismatch returns an error and leaves the transcript untouched so a newly
+/// added Run/message is never deleted without its workspace being reverted.
+pub async fn truncate_rollback(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    conversation_id: &str,
+    plan: &RollbackPlan,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(crate::error::cmd_err)?;
+    let live: Option<String> = sqlx::query_scalar(&format!(
+        "SELECT id FROM runs WHERE conversation_id = ? AND status IN ({LIVE_ROLLBACK_RUN_STATUSES}) LIMIT 1"
+    ))
+    .bind(conversation_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(crate::error::cmd_err)?;
+    if live.is_some() {
+        return Err("実行中のRunがあるため巻き戻せません。先に停止してください。".to_string());
+    }
+    let mut current_run_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT json_extract(data, '$.runId') FROM messages \
+         WHERE conversation_id = ? \
+           AND (created_at > ? OR (created_at = ? AND rowid >= ?)) \
+           AND json_extract(data, '$.runId') IS NOT NULL",
+    )
+    .bind(conversation_id)
+    .bind(&plan.created_at)
+    .bind(&plan.created_at)
+    .bind(plan.rowid)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(crate::error::cmd_err)?;
+    current_run_ids.sort();
+    current_run_ids.dedup();
+    let current_messages: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id = ? \
+         AND (created_at > ? OR (created_at = ? AND rowid >= ?))",
+    )
+    .bind(conversation_id)
+    .bind(&plan.created_at)
+    .bind(&plan.created_at)
+    .bind(plan.rowid)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(crate::error::cmd_err)?;
+    if current_run_ids != plan.run_ids || current_messages != plan.removed_messages {
+        return Err("巻き戻し中に会話が更新されたため、会話履歴は変更していません".to_string());
+    }
+    truncate_messages_from(&mut tx, conversation_id, &plan.created_at, plan.rowid).await?;
+    tx.commit().await.map_err(crate::error::cmd_err)?;
+    Ok(())
+}
+
+/// Roll the conversation and workspace back to just before `message_id`.
+///
+/// Every message from the target onward is removed together with its Runs,
+/// and the workspace is restored to the earliest affected Run's baseline (the
+/// pre-Run snapshot captured for rollback). Runs without a Git baseline fall
+/// back to the engine's in-memory edit/files checkpoints. Refuses while a Run
+/// in the conversation is still live so a rollback cannot race an active
+/// agent writing files.
+#[tauri::command]
+pub async fn rollback_to_message(
+    state: State<'_, AppState>,
+    input: RollbackToMessageInput,
+) -> Result<RollbackToMessageOutput, String> {
+    // Hold the same per-conversation lock as `dispatch`, so no new Run or
+    // message can be inserted while the workspace is reverted and the tail is
+    // truncated. Without it a Run started during the revert was deleted
+    // un-reverted by `truncate_messages_from`.
+    let _conversation_guard = state.lock_conversation(&input.conversation_id).await;
+    let pool = state.storage.pool();
+    let plan = plan_rollback(pool, &input.conversation_id, &input.message_id).await?;
+
+    // Resolve each Run's creation time for newest-first revert ordering. A DB
+    // failure must abort the rollback before truncation, not silently skip a
+    // Run whose workspace was never reverted.
+    let mut ordered: Vec<(Uuid, String)> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for raw in &plan.run_ids {
+        if let Ok(id) = Uuid::parse_str(raw.trim()) {
+            match sqlx::query_scalar::<_, String>("SELECT created_at FROM runs WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(pool)
+                .await
+            {
+                Ok(Some(created)) => ordered.push((id, created)),
+                Ok(None) => {}
+                Err(err) => errors.push(format!("run {raw}: {}", crate::error::cmd_err(err))),
+            }
+        }
+    }
+    ordered.sort_by(|a, b| a.1.cmp(&b.1));
+
+    // Revert newest first so the earliest affected Run's baseline is the
+    // final workspace state (restoring a whole worktree snapshot).
+    let mut reverted_runs = 0usize;
+    let mut git_baselines = 0usize;
+    for (run_id, _) in ordered.into_iter().rev() {
+        let mut touched = 0usize;
+        match crate::workspace_baseline::revert(pool, run_id).await {
+            Ok(count) => {
+                if count > 0 {
+                    git_baselines += 1;
+                    touched += count;
+                }
+            }
+            Err(err) => {
+                errors.push(format!("run {run_id}: {err}"));
+            }
+        }
+        match state.engine.revert_run(run_id).await {
+            Ok(count) => touched += count,
+            Err(err) => {
+                errors.push(format!("run {run_id}: {}", crate::error::cmd_err(err)));
+            }
+        }
+        if touched > 0 {
+            reverted_runs += 1;
+        }
+    }
+    // Never truncate the transcript while the workspace may still hold the
+    // agent's edits: a "successful" rollback whose files did not move is worse
+    // than a visible failure. Some earlier runs may already have been reverted
+    // (the loop tries every affected run), so say so explicitly.
+    if !errors.is_empty() {
+        let detail = errors.join(" / ");
+        tracing::warn!(%detail, "rollback: workspace could not be fully restored");
+        return Err(format!(
+            "ワークスペースを完全に元に戻せなかったため、会話履歴は変更していません: {detail}"
+        ));
+    }
+
+    // Re-check the live-run state and the exact tail contents right before
+    // deleting; a concurrent writer makes this fail safe instead of deleting
+    // an un-reverted Run/message.
+    truncate_rollback(pool, &input.conversation_id, &plan).await?;
+
+    // Message previews / search index change after a truncation.
+    state
+        .spotlight
+        .schedule(SpotlightKind::Conversation, &input.conversation_id)
+        .await;
+
+    Ok(RollbackToMessageOutput {
+        reverted_runs,
+        git_baselines,
+        removed_messages: plan.removed_messages.max(0) as usize,
+    })
+}
+
 /// Delete every row that hangs off a Run, in foreign-key dependency order.
 ///
 /// `PRAGMA foreign_keys` is ON for every sqlx 0.8 connection (see

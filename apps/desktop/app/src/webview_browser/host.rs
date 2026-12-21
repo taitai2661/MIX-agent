@@ -270,8 +270,14 @@ impl WebviewBrowserHost {
             .on_permission_request(|_webview, _kind| tauri::webview::PermissionResponse::Deny)
             .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::<Wry>::Deny);
 
-        // `data_directory` gives Windows/Linux a per-workspace profile. On
-        // macOS WKWebView currently shares the app data store (documented).
+        // `data_directory` gives Windows/Linux a per-workspace profile.
+        // WKWebView has no data directory API, so macOS 14+ gets a stable
+        // per-workspace website data store derived from the workspace UUID.
+        // Older macOS falls back to the shared default store inside wry.
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.data_store_identifier(*workspace_id.as_bytes());
+        }
         builder = builder.incognito(false);
 
         let window = self.main_window()?;

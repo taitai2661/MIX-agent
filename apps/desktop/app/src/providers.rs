@@ -101,12 +101,17 @@ pub async fn register_adapter(
             None
         }
     };
-    registry
-        .register(
-            id.to_string(),
-            build_provider(kind, base_url.to_string(), api_key),
-        )
-        .await;
+    let inner = build_provider(kind, base_url.to_string(), api_key.clone());
+    let key_preset = preset
+        .filter(|value| mixd_providers::quota::is_key_preset(value))
+        .or_else(|| (preset.is_none() && kind == "openrouter").then_some("openrouter"));
+    let provider: Arc<dyn Provider> = match key_preset {
+        Some(preset_id) => Arc::new(mixd_providers::quota::QuotaProvider::new(
+            inner, id, preset_id, base_url, api_key,
+        )),
+        None => inner,
+    };
+    registry.register(id.to_string(), provider).await;
 }
 
 /// The provider that will actually serve `model_id`.

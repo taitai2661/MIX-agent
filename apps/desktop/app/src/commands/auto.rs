@@ -807,6 +807,54 @@ pub async fn record_auto_outcome(
 /// on a streaming turn's critical path. Both the profile-specific row and the
 /// `'*'` aggregate are updated; reads prefer the exact profile and fall back to
 /// the aggregate while it is cold.
+/// Persist one turn's timing in the neutral `performance_events` table.
+///
+/// `auto_model_stats` only exists to choose a model next time; it deliberately
+/// ignores pinned runs. This record exists to answer "which turn was slow",
+/// so it is written for every model, Auto or pinned, after the run finishes
+/// (never on the streaming path).
+pub async fn record_turn_performance_event(
+    pool: &sqlx::Pool<sqlx::Sqlite>,
+    mode: &str,
+    perf: &TurnPerformance,
+) {
+    let data = mixd_storage::records::PerformanceEventData {
+        model_id: perf.model_id.clone(),
+        provider_id: Some(perf.provider_id.clone()),
+        mode: Some(mode.to_string()),
+        latency_ms: perf.duration_ms,
+        ttft_ms: perf.ttft_ms,
+        duration_ms: Some(perf.duration_ms),
+        input_tokens: perf.input_tokens.unwrap_or(0),
+        output_tokens: perf.output_tokens.unwrap_or(0),
+        tool_calls: 0,
+        outcome: if perf.failure_kind.is_some() {
+            "failure"
+        } else {
+            "success"
+        }
+        .to_string(),
+    };
+    let record = mixd_storage::records::PerformanceEventRecord::new(data);
+    let data_json = serde_json::to_string(&record.data).unwrap_or_else(|_| "{}".to_string());
+    mixd_storage::log_write(
+        sqlx::query(
+            "INSERT INTO performance_events (id, owner_id, data, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .bind(record.id)
+        .bind(record.owner_id)
+        .bind(data_json)
+        .bind(
+            record
+                .created_at
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        )
+        .execute(pool)
+        .await,
+        "record turn performance",
+    );
+}
+
 pub async fn record_turn_performance(
     pool: &sqlx::Pool<sqlx::Sqlite>,
     profile: &str,

@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { Search, Trash2 } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
-import { Badge } from "./ui/badge";
+import { Badge, type BadgeProps } from "./ui/badge";
 import { Button } from "./ui/button";
 import { useConfirm } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -41,6 +41,7 @@ export function SearchForm({
     <div className={cn("flex gap-1.5", className)}>
       <Input
         className="min-w-0 flex-1"
+        aria-label={label}
         placeholder={placeholder ?? t("キーワード")}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -160,7 +161,7 @@ export function SectionHeading({
   className?: string;
 }) {
   return (
-    <h2 className={cn("text-sm font-semibold text-fg", className)}>
+    <h2 className={cn("text-base font-semibold text-fg", className)}>
       {children}
     </h2>
   );
@@ -170,12 +171,15 @@ export function SectionHeading({
 export function CountBadge({
   count,
   label,
+  tone = "brand",
 }: {
   count: number;
   label?: string;
+  /** Defaults to the brand soft fill — the shared "how many" chip. */
+  tone?: BadgeProps["tone"];
 }) {
   return (
-    <Badge tone="neutral" size="sm" className="font-mono" title={label}>
+    <Badge tone={tone} size="sm" className="font-mono" title={label}>
       {count}
     </Badge>
   );

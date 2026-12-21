@@ -12,14 +12,14 @@ import { cn } from "@/lib/cn";
  * picker, the wizard's step rail) across three container treatments, three
  * heights and two outer radii.
  *
- * It is a `radiogroup` rather than a tablist: these switch a *filter or a
- * value*, they do not reveal a panel, and a tablist without a `tabpanel` tells
- * a screen reader there is content it cannot reach.
+ * It is a plain `group` of toggle buttons, not a `radiogroup` or a tablist:
+ * these switch a *filter or a value*, they do not reveal a panel, and a tablist
+ * without a `tabpanel` tells a screen reader there is content it cannot reach.
  *
- * The options are real buttons, so each is its own tab stop rather than one
- * group with arrow-key navigation. That is a deliberate trade: four of the five
- * uses sit next to a search box or a form the user tabs through anyway, and
- * roving focus would make the other four harder to reach with a keyboard.
+ * A `radiogroup` promises arrow-key navigation and a single tab stop, neither of
+ * which this control implements. Each option therefore stays a real button with
+ * `aria-pressed`: every one is its own tab stop and the selected state is
+ * announced by the button itself, with no ARIA contract left unfulfilled.
  */
 /**
  * One height, no `size` variant. The four groups that use this were previously
@@ -37,7 +37,7 @@ export const Segmented = forwardRef<
   return (
     <div
       ref={ref}
-      role="radiogroup"
+      role="group"
       className={cn(segmentedVariants(), className)}
       {...props}
     />
@@ -73,22 +73,21 @@ export function SegmentedOption<T extends string>({
   selected: boolean;
   onSelect: (value: T) => void;
 } & SegmentedOption<T> &
-  Omit<React.ComponentProps<"button">, "value" | "onSelect" | "aria-checked">) {
+  Omit<React.ComponentProps<"button">, "value" | "onSelect" | "aria-pressed">) {
   return (
     <button
       type="button"
-      role="radio"
-      aria-checked={selected}
+      aria-pressed={selected}
       aria-label={label}
       title={label}
       disabled={disabled}
       onClick={() => onSelect(value)}
       className={cn(
         "inline-flex h-full min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm px-2.5",
-        "text-xs font-medium whitespace-nowrap transition-colors duration-100",
+        "text-xs font-medium whitespace-nowrap transition-colors duration-(--duration-feedback)",
         selected
           ? "bg-surface text-fg shadow-xs"
-          : "text-muted hover:text-fg hover:bg-hover/60",
+          : "text-muted hover:text-fg hover:bg-hover-subtle",
       )}
       {...props}
     >

@@ -48,6 +48,7 @@ from mix_agent.runs.engine_tools import (
     complete_tool_call,
     execute_prepared_calls,
 )
+from mix_agent.runs.perf import StepTimer
 from mix_agent.runs.state import TERMINAL, can_transition, transition_run
 from mix_agent.runs.steering import take as take_steering
 from mix_agent.tools.execute import is_user_artifact, runner_request
@@ -191,7 +192,8 @@ def _spawn(run_id, epoch) -> None:
 def _spawn_on_loop(run_id, epoch) -> None:
     """Create and register the drive task. Runs on the engine loop."""
     task = asyncio.create_task(drive(run_id))
-    task.launch_epoch = epoch
+    # asyncio.Task has no typed attribute slot for our launch token.
+    task.launch_epoch = epoch  # type: ignore[attr-defined]
 
     def _forget(completed):
         # Remove the finished task immediately instead of waiting for the next
@@ -252,6 +254,7 @@ async def drive(run_id):
                     transition_run(db, run, "paused")
                     db.commit()
                     return
+                timer = StepTimer(run.id, int(run.data.get("steps", 0)) + 1)
                 elapsed = (now() - run.created_at.replace(tzinfo=UTC)).total_seconds()
                 if elapsed >= snapshot.get("max_seconds", 900):
                     if snapshot.get("policy", {}).get("checkpointing"):
@@ -303,6 +306,7 @@ async def drive(run_id):
                     await execute_prepared_calls(db, run, snapshot, batch)
                     db.refresh(run)
                 db.refresh(run)
+                timer.mark("tools")
                 if run.status == "cancelled":
                     return
                 if run.data.get("browser_pause_requested"):
@@ -339,6 +343,7 @@ async def drive(run_id):
                     except Exception:  # noqa: BLE001 - intentionally classified; never leak raw details
                         # A failed checkpoint must never break the drive loop.
                         db.rollback()
+                timer.mark("checkpoint")
                 # Stagnation self-repair: detect repeated failures / no-progress
                 # patterns and inject a corrective user-role entry on the fly.
                 if snapshot.get("policy", {}).get("stagnation_detection"):
@@ -386,6 +391,7 @@ async def drive(run_id):
                                     db.commit()
                     except Exception:  # noqa: BLE001 - intentionally classified; never leak raw details
                         db.rollback()
+                timer.mark("stagnation")
 
                 mode = snapshot["mode"]
                 steps = int(run.data.get("steps", 0))
@@ -412,6 +418,7 @@ async def drive(run_id):
                     available = []
 
                 snapshot = _reevaluate_auto_model(db, run, snapshot, available)
+                timer.mark("auto_route")
                 provider = snapshot["provider"]
                 # Credentials are resolved at use time, never copied into run snapshots.
                 key = read_secret(db, provider.get("secret_id"))
@@ -425,6 +432,7 @@ async def drive(run_id):
                 except ContextBudgetError as exc:
                     finish(db, run, "interrupted", str(exc))
                     return
+                timer.mark("compact")
                 db.refresh(run)
                 emit(
                     db,
@@ -465,6 +473,7 @@ async def drive(run_id):
                         mode,
                         state=stream_state,
                     )
+                    timer.mark("provider")
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -593,6 +602,7 @@ async def drive(run_id):
                     count,
                     call_limit,
                 )
+                timer.mark("response")
                 if outcome == "continue":
                     continue
                 if outcome == "interrupted":
@@ -695,6 +705,7 @@ async def drive(run_id):
                     enqueue_memory(
                         db, run, user_content, message["content"], run.data.get("memory_trace_ids", [])
                     )
+                timer.mark("memory")
                 conversation = db.get(Conversation, run.conversation_id)
                 if conversation:
                     conversation.data = {**conversation.data, "last_message_at": now().isoformat()}
@@ -702,6 +713,7 @@ async def drive(run_id):
                     db, run.id, "message", {"content": message["content"], "usage": response.get("usage", {})}
                 )
                 finish(db, run, "completed")
+                timer.mark("finish")
                 return
     except asyncio.CancelledError:
         epoch = _current_launch_epoch()

@@ -169,7 +169,7 @@ export const ApprovalDiffView = memo(function ApprovalDiffView({
               </span>
             </div>
           )}
-          <div className="overflow-x-auto rounded-md bg-inset p-2 font-mono text-xs text-brand">
+          <div className="overflow-x-auto rounded-md bg-inset p-2 font-mono text-xs text-muted">
             $ {parsed.command}
           </div>
         </div>
@@ -199,7 +199,7 @@ export const ApprovalDiffView = memo(function ApprovalDiffView({
               <button
                 type="button"
                 onClick={() => setShowFullDiff(true)}
-                className="rounded-md px-1.5 py-0.5 font-medium text-brand hover:bg-brand-soft"
+                className="rounded-md px-1.5 py-0.5 font-medium text-muted hover:bg-hover hover:text-fg"
               >
                 {t("全文を表示")}
               </button>
@@ -228,7 +228,7 @@ export const ApprovalDiffView = memo(function ApprovalDiffView({
                 <button
                   type="button"
                   onClick={() => setShowFullRaw(true)}
-                  className="rounded-md px-1.5 py-0.5 font-medium text-brand hover:bg-brand-soft"
+                  className="rounded-md px-1.5 py-0.5 font-medium text-muted hover:bg-hover hover:text-fg"
                 >
                   {t("全文を表示")}
                 </button>

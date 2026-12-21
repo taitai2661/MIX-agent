@@ -14,21 +14,24 @@ import {
 import { canFullView, isRightPanelTab } from "@/lib/panelTabs";
 import { RightPanelBody } from "./RightPanelBody";
 import { RightPanelHeader } from "./RightPanelHeader";
+import { UnifiedTabStrip } from "./UnifiedTabStrip";
 import { panelStyle } from "./usePanelCap";
 import { ResizableHandle } from "./ResizableHandle";
 
 /** Keep the pane mounted this long after "none" so it can animate out.
- *  Matches the `duration-200` opacity/width/transform transition on the
- *  `<aside>` below (whose first open frame comes from `@starting-style` in
+ *  Matches `--duration-panel` (220ms) on the opacity/width/transform
+ *  transition below (whose first open frame comes from `@starting-style` in
  *  tokens.css): unmounting any earlier would cut the fade short. */
-const CLOSE_ANIMATION_MS = 200;
+const CLOSE_ANIMATION_MS = 220;
 
 export function RightPanel({
   rightMax = null,
   rowWidth = 0,
+  changedFiles = 0,
 }: {
   rightMax?: number | null;
   rowWidth?: number;
+  changedFiles?: number;
 }) {
   const rightPanel = useUi((s) => s.rightPanel);
   const setRightPanel = useUi((s) => s.setRightPanel);
@@ -138,6 +141,7 @@ export function RightPanel({
       rightPanel === "changes" ||
       rightPanel === "problems" ||
       rightPanel === "browser" ||
+      rightPanel === "review" ||
       rightPanel === "diff" ||
       rightPanel === "file"
     ) {
@@ -262,14 +266,17 @@ export function RightPanel({
         // Preset changes (wide/normal) morph instead of jumping. Dragging must
         // stay 1:1 with the pointer, so the transition is disabled mid-drag.
         isFull
-          ? "transition-opacity duration-200 ease-out motion-reduce:transition-none"
+          ? "transition-opacity duration-(--duration-panel) ease-(--ease) motion-reduce:transition-none"
           : resizingWidth === null &&
-              "transition-[width,max-width,opacity,transform] duration-200 ease-out motion-reduce:transition-none",
+              "transition-[width,max-width,opacity,transform] duration-(--duration-panel) ease-(--ease) motion-reduce:transition-none",
       )}
     >
       {resizeHandle}
-      {/* Panel destinations live in the global `PanelTabStrip`; this header
-          only carries the window controls. */}
+      {/* The unified tab strip is docked at the top of the panel, so it ends at
+          the panel's left edge instead of stretching across the chat column. */}
+      <UnifiedTabStrip changedFiles={changedFiles} />
+      {/* This header carries the docked observation surfaces plus the panel
+          window controls; it is not a second tablist. */}
       {tabbed && <RightPanelHeader />}
       <div key={panel} className="flex min-h-0 flex-1 flex-col animate-fade">
         <RightPanelBody panel={panel} isAgentSurface={isAgentSurface} />

@@ -33,12 +33,43 @@ export interface ProviderView {
   dedicated?: boolean;
 }
 
+export interface UsageModelRow {
+  modelId: string;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  pricedRequests: number;
+  unpriced: boolean;
+}
+
+export interface UsageSummary {
+  days: number;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  pricedRequests: number;
+  unpricedRequests: number;
+  models: UsageModelRow[];
+}
+
 export interface QuotaWindow {
   id: string;
   used_percent: number;
   window_minutes: number;
   window_seconds: number;
   resets_at: number;
+  /** Spend-based windows (OpenRouter) carry USD amounts instead of a cap. */
+  used_amount?: number | null;
+  limit_amount?: number | null;
+  currency?: string | null;
 }
 
 export interface QuotaSnapshot {
@@ -370,6 +401,10 @@ export interface SettingsView {
   /** Refuse shell commands that write outside the workspace. */
   sandbox_terminal: boolean;
   sandbox_terminal_network: boolean;
+  /** Strict profile: on macOS also denies credential reads and the network. */
+  sandbox_terminal_strict: boolean;
+  /** Pause every file edit for an explicit diff approval before applying. */
+  review_edits: boolean;
   approval_ttl_minutes: number;
   /**
    * Legacy settings key, always `"status"` in current builds. The 承認 action
@@ -415,6 +450,29 @@ export interface SettingsView {
   spotlight_enabled: boolean;
   /** Also send conversation/knowledge body text to Spotlight. Ships off. */
   spotlight_index_body: boolean;
+  /**
+   * Show the aggregate Run status as a macOS Live Activity (macOS 27.3+).
+   * Ships enabled; unsupported platforms treat it as a no-op.
+   */
+  live_activities_enabled: boolean;
+  /** Include Run titles and free-text details (default off). */
+  live_activities_show_details: boolean;
+}
+
+/** macOS Live Activity availability shown in Settings. */
+export interface LiveActivityStatus {
+  supported: boolean;
+  authorized: boolean;
+  enabled: boolean;
+  active: boolean;
+  reason:
+    | "os_unsupported"
+    | "extension_missing"
+    | "safe_mode"
+    | "disabled"
+    | "system_disabled"
+    | "unavailable"
+    | null;
 }
 
 /** macOS Spotlight index status shown in Settings. */
@@ -873,6 +931,8 @@ export interface FileContentView {
   content: string;
   truncated: boolean;
   is_binary: boolean;
+  /** Modification time (ms since epoch) for optimistic save checks. */
+  mtime_ms?: number | null;
 }
 
 export interface GitStatusEntry {
@@ -895,4 +955,154 @@ export interface GitDiffView {
   scope: string;
   unified_diff: string;
   truncated: boolean;
+}
+
+export interface GitBranchesView {
+  current: string | null;
+  branches: string[];
+  remotes?: string[];
+}
+
+export interface GitCommitView {
+  hash: string;
+  short_hash: string;
+  subject: string;
+  author: string;
+  date: string;
+}
+
+export interface ContentMatchView {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+}
+
+export interface WorkspaceDiagnosticsView {
+  /** False when no supported language server binary is installed. */
+  available: boolean;
+  diagnostics: unknown[];
+}
+
+export interface PtyReadView {
+  /** Base64-encoded raw terminal bytes. */
+  data: string;
+  next_offset: number;
+  alive: boolean;
+  /** Bytes evicted from the ring before this read consumed them. */
+  dropped?: number;
+  /** More bytes are already buffered; read again without waiting. */
+  has_more?: boolean;
+}
+
+export interface RollbackToMessageOutput {
+  reverted_runs: number;
+  git_baselines: number;
+  removed_messages: number;
+}
+
+/** Coarse lifecycle phase of an agent Run, as shown in the tray and panel. */
+export type AgentPhase =
+  | "queued"
+  | "thinking"
+  | "generating"
+  | "running_tool"
+  | "waiting_approval"
+  | "waiting_question"
+  | "budget_extension_pending"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export interface AgentRiskReason {
+  code: string;
+  detail: string;
+}
+
+export interface AgentRiskInfo {
+  level: "safe" | "elevated" | "dangerous" | string;
+  reasons: AgentRiskReason[];
+}
+
+export interface AgentApprovalPrompt {
+  approval_id: string;
+  tool_call_id: string;
+  tool_name: string;
+  arguments: unknown;
+  expires_at: string | null;
+  risk: AgentRiskInfo | null;
+  requested_at: string | null;
+}
+
+export interface AgentQuestionOption {
+  label: string;
+  description: string;
+}
+
+export interface AgentQuestionPrompt {
+  question_id: string;
+  question: string;
+  options: AgentQuestionOption[];
+  multi_select: boolean;
+  recommended: string | null;
+  timeout_secs: number | null;
+  asked_at: string | null;
+}
+
+export interface AgentTodoItem {
+  id: string;
+  content: string;
+  status: "pending" | "in_progress" | "completed" | string;
+}
+
+/** One Run as projected by the backend status reducer. */
+export interface AgentRunProgress {
+  run_id: string;
+  conversation_id: string | null;
+  title: string;
+  mode: string;
+  model_id: string | null;
+  phase: AgentPhase;
+  current_tool: string | null;
+  step_count: number;
+  tool_call_count: number;
+  todos: AgentTodoItem[];
+  pending_approval: AgentApprovalPrompt | null;
+  pending_question: AgentQuestionPrompt | null;
+  budget_reason: string | null;
+  last_error: string | null;
+  summary: string | null;
+  started_at: string | null;
+  updated_at: string;
+  finished_at: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  estimated_cost_usd: number | null;
+  context_tokens: number;
+  context_window: number;
+}
+
+export interface AgentStatusSnapshot {
+  generated_at: string;
+  runs: AgentRunProgress[];
+  recent: AgentRunProgress[];
+  running_count: number;
+  attention_count: number;
+  approval_count: number;
+  question_count: number;
+  budget_count: number;
+  recent_count: number;
+}
+
+/** Navigation request emitted when the tray (or a notification) opens a Run. */
+export interface OpenTarget {
+  run_id?: string | null;
+  conversation_id?: string | null;
+  title?: string | null;
+  mode?: string | null;
+  approval_id?: string | null;
+  question_id?: string | null;
 }

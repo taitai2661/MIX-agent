@@ -73,7 +73,7 @@ const LINE_TONE: Record<DiffLine["kind"], string> = {
   add: "bg-diff-add text-diff-add-fg",
   del: "bg-diff-del text-diff-del-fg",
   ctx: "text-fg",
-  hunk: "bg-brand-soft text-brand",
+  hunk: "bg-inset text-muted",
 };
 
 /**
@@ -178,7 +178,7 @@ export const DiffLines = memo(function DiffLines({
               return (
                 <div
                   key={i}
-                  className="flex items-center justify-between gap-2 border-y border-line bg-brand-soft px-3 py-0.5 text-2xs text-brand font-semibold select-none"
+                  className="flex items-center justify-between gap-2 border-y border-line bg-inset px-3 py-0.5 text-2xs text-muted font-medium select-none"
                 >
                   <span className="min-w-0 truncate">{row.hunkText}</span>
                   {hunkAction?.(index)}

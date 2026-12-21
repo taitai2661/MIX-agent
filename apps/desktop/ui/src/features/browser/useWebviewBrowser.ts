@@ -39,7 +39,16 @@ interface BrowserInvokePayload {
  * The page itself is rendered by Tauri, not React. This hook only keeps the
  * tab strip and omnibox in sync and forwards explicit actions.
  */
-export function useWebviewBrowser(workspaceId: string | null) {
+export function useWebviewBrowser(
+  workspaceId: string | null,
+  /** Defer session restore until the browser is actually opened. The shell
+   *  keeps one hook mounted above the panel; without this it would navigate to
+   *  yesterday's pages on every app start. */
+  restoreSession = true,
+  /** Poll only after the browser has been opened at least once in this session.
+   *  The shell keeps this hook mounted even for users who never browse. */
+  poll = true,
+) {
   const [page, setPage] = useState<BrowserPageState>(EMPTY_PAGE);
   const [tabs, setTabs] = useState<BrowserTabView[]>([]);
   const [navigating, setNavigating] = useState(false);
@@ -100,7 +109,7 @@ export function useWebviewBrowser(workspaceId: string | null) {
     setPage(EMPTY_PAGE);
     setTabs([]);
     setError(null);
-    if (!workspaceId) return;
+    if (!workspaceId || !poll) return;
     void refreshInfo();
     const id = window.setInterval(() => void refreshInfo(), 1_000);
     let unlisten: (() => void) | undefined;
@@ -122,7 +131,7 @@ export function useWebviewBrowser(workspaceId: string | null) {
       window.clearInterval(id);
       unlisten?.();
     };
-  }, [refreshInfo, workspaceId]);
+  }, [poll, refreshInfo, workspaceId]);
 
   // Declared before the restore effect below: that effect drives tabs through
   // `run`, and naming `run` in its deps (for `exhaustive-deps`) requires the
@@ -153,7 +162,8 @@ export function useWebviewBrowser(workspaceId: string | null) {
 
   // Recreate the saved tab set only when the backend has no meaningful page.
   useEffect(() => {
-    if (!workspaceId || restoredFor.current === workspaceId) return;
+    if (!workspaceId || !restoreSession || restoredFor.current === workspaceId)
+      return;
     restoredFor.current = workspaceId;
     const snapshot = readBrowserSession(workspaceId);
     if (!snapshot || snapshot.tabs.length === 0) return;
@@ -180,7 +190,7 @@ export function useWebviewBrowser(workspaceId: string | null) {
     void restore();
     // `run` is `useCallback`-stable per workspace, so naming it does not
     // resubscribe on every poll — and `restoredFor` keeps the body one-shot.
-  }, [refreshInfo, workspaceId, run]);
+  }, [refreshInfo, restoreSession, workspaceId, run]);
 
   const setSurfaceBounds = useCallback(
     (bounds: {

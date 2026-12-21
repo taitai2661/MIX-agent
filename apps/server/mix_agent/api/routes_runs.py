@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import time
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -14,6 +15,12 @@ from mix_agent.api.common import (
     own,
     public,
 )
+from mix_agent.api.run_events import (
+    poll_run_events as _poll_run_events,
+)
+from mix_agent.api.run_events import (
+    session_still_valid,
+)
 from mix_agent.api.schemas import (
     BudgetExtensionDecisionInput,
     DecisionInput,
@@ -25,7 +32,6 @@ from mix_agent.auth.security import authenticate
 from mix_agent.db.models import (
     Approval,
     Artifact,
-    Event,
     Permission,
     Run,
     ToolCall,
@@ -132,25 +138,6 @@ def list_checkpoints(key: str, ctx=Depends(context)):
     return {"checkpoints": run_checkpoints.list_for_run(db, run.id)}
 
 
-def _poll_run_events(run_id: str, cursor: int):
-    """Read one SSE page off the event loop.
-
-    The stream polls while a run is live; a synchronous SQLAlchemy session in
-    an `async def` generator would block every other request on the single
-    uvicorn worker for the duration of the query.
-    """
-    with SessionLocal() as session:
-        rows = session.execute(
-            select(Event.sequence, Event.kind, Event.data)
-            .where(Event.run_id == run_id, Event.sequence > cursor)
-            .order_by(Event.sequence)
-            .limit(200)
-        ).all()
-        run = session.get(Run, run_id)
-        status = run.status if run else None
-    return [(sequence, kind, data) for sequence, kind, data in rows], status
-
-
 @router.get("/runs/{key}/events")
 async def run_events(key: str, request: Request, after: int = 0):
     # Authenticate with a short-lived session.  Keeping the request-scoped
@@ -169,7 +156,14 @@ async def run_events(key: str, request: Request, after: int = 0):
 
     async def stream():
         nonlocal cursor
+        auth_checked = time.monotonic()
         while not await request.is_disconnected():
+            # An established stream must observe logout/revoke/expiry too.
+            if time.monotonic() - auth_checked >= 30.0:
+                if not session_still_valid(request):
+                    yield "event: done\ndata: {}\n\n"
+                    return
+                auth_checked = time.monotonic()
             events, status = await run_in_threadpool(_poll_run_events, key, cursor)
             # The run can be deleted between the authenticated request and
             # this poll; end the stream instead of dereferencing None.

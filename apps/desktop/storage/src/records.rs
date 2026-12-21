@@ -491,8 +491,18 @@ pub type AutoReliabilityEventRecord = Record<AutoReliabilityEventData>;
 pub struct PerformanceEventData {
     #[serde(rename = "modelId")]
     pub model_id: String,
+    #[serde(rename = "providerId", default)]
+    pub provider_id: Option<String>,
+    #[serde(rename = "mode", default)]
+    pub mode: Option<String>,
     #[serde(rename = "latencyMs")]
     pub latency_ms: u64,
+    /// Time to the first signal, including connection and queueing. Older rows
+    /// predate this field, hence `default`.
+    #[serde(rename = "ttftMs", default)]
+    pub ttft_ms: Option<u64>,
+    #[serde(rename = "durationMs", default)]
+    pub duration_ms: Option<u64>,
     #[serde(rename = "inputTokens", default)]
     pub input_tokens: u64,
     #[serde(rename = "outputTokens", default)]

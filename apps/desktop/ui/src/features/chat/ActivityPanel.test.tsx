@@ -174,7 +174,8 @@ describe("ActivityPanel", () => {
     expect(useUi.getState().activityRunId).toBeNull();
     expect(useUi.getState().rightPanel).toBe("none");
 
-    expect(screen.getByText("計画")).toBeInTheDocument();
+    // The plan heading and the tool label now share the same translated word.
+    expect(screen.getAllByText("計画").length).toBeGreaterThan(0);
     expect(screen.getByText("done step")).toBeInTheDocument();
     expect(screen.getByText("active step")).toBeInTheDocument();
     expect(screen.getByText("pending step")).toBeInTheDocument();

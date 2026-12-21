@@ -25,6 +25,7 @@ pub mod openai;
 pub mod openai_compat;
 pub mod openai_compat_wire;
 pub mod preset;
+pub mod quota;
 pub mod reliability;
 pub mod transport;
 
@@ -310,7 +311,10 @@ pub enum BillingMode {
     Subscription,
 }
 
-/// One usage window from a ChatGPT/Codex quota snapshot.
+/// One usage window from a quota snapshot.
+///
+/// ChatGPT/Codex and OpenCode report a consumed percentage of a cap; OpenRouter
+/// reports USD spend per calendar window, carried by the optional amount fields.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct QuotaWindow {
     pub id: String,
@@ -318,6 +322,12 @@ pub struct QuotaWindow {
     pub window_minutes: u64,
     pub window_seconds: u64,
     pub resets_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_amount: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_amount: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]

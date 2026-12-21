@@ -24,6 +24,7 @@ import { useRunEvents } from "@/lib/runStore";
 import { createTimeline } from "@/lib/runEvents";
 import { api } from "@/lib/api";
 import { DEFAULT_SETTINGS, SETTINGS_QUERY_KEY } from "@/lib/settings";
+import { CONVERSATIONS_QUERY_KEY } from "@/lib/queries";
 import type { MessageView, SettingsView } from "@/lib/types";
 import { ChatPane } from "./ChatPane";
 
@@ -45,6 +46,7 @@ vi.mock("@/lib/api", () => ({
     createConversation: vi.fn(),
     sendMessage: vi.fn(),
     editMessage: vi.fn(),
+    rollbackToMessage: vi.fn(),
     cancelRun: vi.fn(),
     deleteConversation: vi.fn(),
     getSettings: vi.fn(),
@@ -148,6 +150,8 @@ beforeEach(() => {
       surface: "chat",
       activeProjectId: null,
       newThreadDraft: false,
+      activityRunId: null,
+      runId: null,
     });
     useRunEvents.getState().clear();
   });
@@ -306,6 +310,68 @@ describe("ChatPane send/edit/retry", () => {
       await screen.findByText("モデル提供元が接続されていません"),
     ).toBeInTheDocument();
     expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+
+  it("rolls back, invalidates related queries, clears the deleted run selection and disables actions while pending", async () => {
+    mocked.listMessages.mockResolvedValue([
+      userMessage("m-1", "元に戻すメッセージ", "run-1"),
+    ]);
+    let resolveRollback!: (value: {
+      reverted_runs: number;
+      git_baselines: number;
+      removed_messages: number;
+    }) => void;
+    mocked.rollbackToMessage.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRollback = resolve;
+        }),
+    );
+    act(() => {
+      useUi.setState({
+        conversationId: "conv-1",
+        activityRunId: "run-1",
+        runId: "run-1",
+      });
+    });
+    const user = userEvent.setup();
+    const { client } = await renderPane();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+
+    const rollbackButton = await screen.findByRole("button", {
+      name: "このメッセージまで巻き戻す",
+    });
+    await user.click(rollbackButton);
+    await user.click(await screen.findByRole("button", { name: "巻き戻す" }));
+    await waitFor(() =>
+      expect(mocked.rollbackToMessage).toHaveBeenCalledWith("conv-1", "m-1"),
+    );
+    expect(rollbackButton).toBeDisabled();
+
+    await act(async () => {
+      resolveRollback({
+        reverted_runs: 1,
+        git_baselines: 1,
+        removed_messages: 1,
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(useUi.getState().activityRunId).toBeNull());
+    expect(useUi.getState().runId).toBeNull();
+    const keys = invalidate.mock.calls.map(([options]) => options?.queryKey);
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        ["messages", "conv-1"],
+        ["runs", "conv-1"],
+        ["conversation_tool_calls", "conv-1"],
+        CONVERSATIONS_QUERY_KEY,
+        ["usage_summary"],
+        ["diagnostics"],
+        ["git_status"],
+        ["git_diff"],
+      ]),
+    );
   });
 
   it("keeps a blank draft when the first send fails", async () => {

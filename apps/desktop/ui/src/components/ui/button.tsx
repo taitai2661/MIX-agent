@@ -7,7 +7,7 @@ const buttonVariants = cva(
   [
     "inline-flex items-center justify-center gap-1.5 whitespace-nowrap",
     "rounded-md font-medium select-none cursor-pointer",
-    "transition-[background-color,border-color,color,box-shadow,transform] duration-100 ease-out",
+    "transition-[background-color,border-color,color,box-shadow,transform] duration-(--duration-feedback) ease-(--ease)",
     // The focus ring itself lives in tokens.css as a global `:focus-visible`
     // rule, so it is deliberately *not* restated here. That rule applies to
     // every natively focusable element, which is why the hand-copied
@@ -27,8 +27,11 @@ const buttonVariants = cva(
           "bg-surface text-fg border border-line shadow-xs",
           "hover:bg-inset hover:border-line-strong active:scale-[0.98] active:shadow-none",
         ],
+        // Chat-style chrome: the primary action is ink on the neutral ramp.
+        // The accent stays for selection, focus and the one send control that
+        // explicitly asks for `bg-brand`, so blue keeps a single clear job.
         primary:
-          "bg-brand text-on-solid shadow-xs hover:bg-brand-hover active:scale-[0.98] active:shadow-none",
+          "bg-fg text-bg hover:bg-fg/90 active:scale-[0.98] active:shadow-none",
         // `on-solid`, not a literal `white`: in dark mode every solid fill in
         // the palette is a light tint, so text on top of one has to be dark.
         danger:
@@ -39,7 +42,9 @@ const buttonVariants = cva(
         // rather than a translucent overlay.
         "ghost-danger": "text-danger hover:bg-danger-soft hover:text-danger",
         ghost: "text-muted hover:bg-hover hover:text-fg active:bg-active",
-        link: "text-brand underline-offset-4 hover:underline px-0 h-auto",
+        // A link is text on a surface, not a solid fill: `brand-text` is the
+        // token tuned for that contrast (and flips with the theme).
+        link: "text-brand-text underline-offset-4 hover:underline px-0 h-auto",
       },
       size: {
         xs: "h-6 px-2 text-2xs",

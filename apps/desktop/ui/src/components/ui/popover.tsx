@@ -33,7 +33,7 @@ export const PopoverContent = forwardRef<
         // child WebView; hide the page while it is open so it paints in full.
         data-occludes-native-browser="true"
         className={cn(
-          "z-50 overflow-hidden rounded-xl border border-line bg-elevated shadow-md",
+          "z-50 overflow-hidden rounded-xl bg-elevated shadow-float",
           "animate-fade outline-none",
           className,
         )}

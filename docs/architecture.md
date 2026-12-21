@@ -144,6 +144,8 @@ Run Engine も同様に `runs/engine.py`（起動・駆動・スケジューラ�
 
 - [`README.md`](README.md) — ドキュメント索引と役割の一覧
 - [`desktop/architecture.md`](desktop/architecture.md) — Desktop 版の現行仕様
+- [`auto-routing-spec.md`](auto-routing-spec.md) — Auto モデル選択の共通契約
 - [`memory-spec.md`](memory-spec.md) — 両エディション共通の Memory 契約
+- [`policy-spec.md`](policy-spec.md) — Desktop 版の監査ログ・ポリシー契約
 - [`agent-skills.md`](agent-skills.md) — Agent Skills の対応範囲
 - [`operations.md`](operations.md) — Docker 版の運用

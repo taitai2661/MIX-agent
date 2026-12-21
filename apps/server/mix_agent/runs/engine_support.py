@@ -21,9 +21,11 @@ from sqlalchemy import func, select
 
 PARALLEL_TOOL_LIMIT = 4
 SAME_TOOL_ARGUMENT_LIMIT = 3
-# Persisting every provider token makes the database the throughput bottleneck
-# for fast models.  This stays well below the interval at which a human can
-# perceive streaming updates, while retaining the durable event trail.
+# Persisting every provider delta makes the database the throughput bottleneck
+# for fast models (especially reasoning models, which emit many small deltas).
+# This stays well below the interval at which a human can perceive streaming
+# updates, while retaining the durable event trail. It applies to *all* streamed
+# fragment kinds, not just visible text.
 STREAM_TEXT_FLUSH_SECONDS = 0.075
 _PROVIDER_RATE_LOCK = asyncio.Lock()
 _PROVIDER_REQUESTS = defaultdict(deque)
@@ -256,6 +258,18 @@ def model_tool_result(result):
         error = {"code": code if isinstance(code, str) and code.isidentifier() else "tool_failed"}
         if isinstance(error_type, str) and error_type.isidentifier():
             error["type"] = error_type
+        if error["code"] == "dns_blocked":
+            domain = str(result.get("domain") or "the requested domain")[:200]
+            source = str(result.get("filter") or "the configured DNS security filter")[:60]
+            error["message"] = (
+                f"{domain} was blocked by the DNS security filter ({source}). "
+                "Do not retry the same address; choose a different source or explain the block to the user."
+            )
+            return {
+                "status": "failed",
+                "error": error,
+                "next_step": "Choose a different source or explain the block to the user.",
+            }
         messages = {
             "tool_loop_detected": "The same tool and arguments have already been attempted three times. Choose a different action or answer using the available results.",
             "tool_call_limit_reached": "The tool-call limit for this run has been reached. Answer using the available information.",
@@ -480,14 +494,37 @@ def emit(db, run_id, kind, data):
     mark(db, "run", run_id)
 
 
-def flush_stream_text(db, run_id, buffered_text) -> bool:
-    """Persist a group of streamed text fragments in their original order."""
-    if not buffered_text:
+def buffer_stream_fragment(pending: list[tuple[str, list[str]]], kind: str, text: str) -> None:
+    """Append a stream fragment to the last group of the same kind."""
+    if not text:
+        return
+    if pending and pending[-1][0] == kind:
+        pending[-1][1].append(text)
+    else:
+        pending.append((kind, [text]))
+
+
+def flush_stream_events(db, run_id, pending: list[tuple[str, list[str]]]) -> bool:
+    """Persist buffered stream fragments in arrival order with one commit.
+
+    ``pending`` is an ordered list of ``(kind, parts)`` groups; consecutive
+    fragments of the same kind are merged into one group before the flush.
+    Emitting the groups in order keeps a reasoning/activity delta from
+    overtaking text that arrived earlier, while collapsing hundreds of tiny
+    deltas into one row and one commit per flush window.
+    """
+    if not pending:
         return False
-    emit(db, run_id, "text", {"text": "".join(buffered_text)})
-    buffered_text.clear()
+    for kind, parts in pending:
+        emit(db, run_id, kind, {"text": "".join(parts)})
+    pending.clear()
     db.commit()
     return True
+
+
+def flush_stream_text(db, run_id, buffered_text) -> bool:
+    """Backward-compatible wrapper for flushing text-only fragments."""
+    return flush_stream_events(db, run_id, [("text", buffered_text)] if buffered_text else [])
 
 
 def update(run, **fields):

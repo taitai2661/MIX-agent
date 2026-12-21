@@ -8,6 +8,7 @@ import {
   setString,
 } from "../storage";
 import { readSurface } from "./surface";
+import { isStoredTabKind } from "../unifiedTabs";
 import type { UiState } from "./mod";
 
 export type RightPanel =
@@ -19,7 +20,8 @@ export type RightPanel =
   | "file"
   | "browser"
   | "terminal"
-  | "problems";
+  | "problems"
+  | "review";
 
 /** How the thread side panel is presented. Codex calls these split/full view. */
 export type SidePanelMode = "split" | "full";
@@ -77,7 +79,9 @@ export function readRightPanel(): RightPanel {
     stored === "changes" ||
     stored === "file" ||
     stored === "browser" ||
-    stored === "terminal"
+    stored === "terminal" ||
+    stored === "problems" ||
+    stored === "review"
   ) {
     return stored;
   }
@@ -294,6 +298,15 @@ export const createPanelSlice: StateCreator<UiState, [], [], PanelSlice> = (
         rightPanel,
         sidePanelMode: keepFull ? state.sidePanelMode : "split",
       }));
+      // Keep the unified strip's selection in step with every existing
+      // `setRightPanel` caller (palette, agent events, browser tiles…).
+      // Browser pages and non-tab targets have their own selection rules.
+      if (isStoredTabKind(rightPanel)) {
+        const id = get().ensureUnifiedTab(rightPanel);
+        set({ activeTabId: id });
+      } else {
+        set({ activeTabId: null });
+      }
     },
     sidePanelMode: initialSidePanelMode,
     setSidePanelMode: (sidePanelMode) => {
@@ -334,6 +347,7 @@ export const createPanelSlice: StateCreator<UiState, [], [], PanelSlice> = (
         browserOpenedBy,
         browserDismissedRunId: null,
         rightPanelRatio,
+        activeTabId: null,
         // Full view is a transient expansion of an already-open pane. Opening
         // from closed (especially an agent auto-open) starts in split view so
         // the chat does not disappear.
@@ -347,6 +361,7 @@ export const createPanelSlice: StateCreator<UiState, [], [], PanelSlice> = (
       set((state) => ({
         rightPanel: "none",
         sidePanelMode: "split",
+        activeTabId: null,
         // A manual close is respected for the rest of this run. The next run has
         // a different id and may auto-open again; "manual" means no run was
         // active, so a later run is free to auto-open.
@@ -368,7 +383,12 @@ export const createPanelSlice: StateCreator<UiState, [], [], PanelSlice> = (
     diffTarget: null,
     openDiff: (diffTarget) => {
       setString(SIDE_PANEL_MODE_KEY, "split");
-      set({ diffTarget, rightPanel: "diff", sidePanelMode: "split" });
+      set({
+        diffTarget,
+        rightPanel: "diff",
+        sidePanelMode: "split",
+        activeTabId: null,
+      });
     },
     filePreviewPath: null,
     filePreviewLine: null,
@@ -379,6 +399,7 @@ export const createPanelSlice: StateCreator<UiState, [], [], PanelSlice> = (
         filePreviewLine,
         rightPanel: "file",
         sidePanelMode: "split",
+        activeTabId: null,
       });
     },
     gitDiffPath: null,

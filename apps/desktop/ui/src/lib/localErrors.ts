@@ -149,4 +149,21 @@ export const LOCAL_ERRORS: Record<string, LocalErrorSpec> = {
     template: "使用枠を取得できませんでした: {detail}",
     params: ["detail"],
   },
+  quota_auth_failed: {
+    template: "使用量の取得にはAPIキーの再設定が必要です。",
+    params: [],
+  },
+  quota_rate_limited: {
+    template:
+      "使用量の取得がレート制限されました。しばらくしてから再試行してください。",
+    params: [],
+  },
+  quota_unavailable: {
+    template: "このProviderの使用量は取得できませんでした。",
+    params: [],
+  },
+  quota_failed: {
+    template: "使用量を取得できませんでした。",
+    params: [],
+  },
 };

@@ -20,6 +20,10 @@ chrono.workspace = true
 uuid.workspace = true
 base64.workspace = true
 reqwest = { workspace = true, features = ["stream", "gzip"] }
+# Stable, non-reversible cache key digest for API keys (the raw key is never
+# stored in the cache map or formatted into a key).
+sha2 = "0.10"
+url.workspace = true
 futures-util.workspace = true
 async-stream.workspace = true
 bytes = "1"

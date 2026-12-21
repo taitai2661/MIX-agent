@@ -16,6 +16,7 @@ from mix_agent.api.schemas import ProviderInput, ProviderView
 from mix_agent.auth.security import read_secret, store_secret
 from mix_agent.db.models import Agent, Conversation, Model, Provider, Secret, Settings
 from mix_agent.providers import chatgpt
+from mix_agent.providers import quota as provider_quota
 from mix_agent.providers.adapters import DEFAULT_URLS, Adapter
 from mix_agent.providers.catalog import CUSTOM_KINDS, KIND_VALUES, catalog, get_preset
 from sqlalchemy import select
@@ -120,6 +121,14 @@ async def provider_values(body, db, owner, previous=None, preset_id=None):
         from mix_agent.api.routes_chatgpt import chatgpt_provider_values
 
         return chatgpt_provider_values(data, body, preset, previous)
+    if preset and preset.get("billing_mode") == "subscription":
+        data["billing_mode"] = "subscription"
+    elif (
+        previous and previous.get("billing_mode") == "subscription" and previous.get("preset_id") == preset_id
+    ):
+        # PATCH does not accept billing_mode; keep an existing unmetered row
+        # unmetered unless its preset was changed away.
+        data["billing_mode"] = "subscription"
     old_secret_id = previous.get("secret_id") if previous else None
     if body.api_key is not None:
         data["secret_id"] = store_secret(db, owner, body.api_key, "provider") if body.api_key else None
@@ -218,8 +227,10 @@ async def edit_provider(key: str, body: ProviderInput, ctx=Depends(context)):
             db.delete(old_secret)
     connection_changed = any(
         row.data.get(field) != previous.get(field)
-        for field in ("kind", "base_url", "secret_id", "extra_config")
+        for field in ("preset_id", "kind", "base_url", "secret_id", "extra_config")
     )
+    if connection_changed:
+        provider_quota.clear_cache(key)
     audit(db, s.owner_id, "provider.update", key)
     db.commit()
     # ChatGPT has no credential until the device flow completes, so a sync
@@ -285,6 +296,7 @@ async def delete_provider(key: str, ctx=Depends(context)):
             if isinstance(selection, dict) and selection.get("model_id") in model_ids:
                 conversation.data = {**conversation.data, "selection": {**selection, "model_id": "auto"}}
     db.delete(row)
+    provider_quota.clear_cache(key)
     audit(db, s.owner_id, "provider.delete", key)
     db.commit()
     return {"ok": True}

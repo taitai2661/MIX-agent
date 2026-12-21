@@ -51,6 +51,11 @@ export interface ChatComposerState {
   onCreateProject: (name: string) => Promise<string | null>;
   modelsPending: boolean;
   projectsPending: boolean;
+  /** Failed list reads, surfaced by the composer with a retry action. */
+  modelsError: unknown;
+  providersError: unknown;
+  projectsError: unknown;
+  onDataRetry: () => void;
   /** Last project-switch failure, surfaced by ChatPane next to send errors. */
   projectError: string | null;
 }
@@ -77,6 +82,14 @@ export function ChatComposerProvider({ children }: { children: ReactNode }) {
   const [projectError, setProjectError] = useState<string | null>(null);
 
   const allowedModes = SURFACE_MODES[surface];
+
+  // Retry only the reads that actually failed: a provider outage should not
+  // refetch an already fresh project list and stall the composer.
+  const retryData = useCallback(() => {
+    if (models.isError) void models.refetch();
+    if (providers.isError) void providers.refetch();
+    if (projects.isError) void projects.refetch();
+  }, [models, providers, projects]);
 
   // Remember the pick per surface so the next launch starts on the model the
   // user actually chose instead of resetting to the first row.
@@ -144,6 +157,10 @@ export function ChatComposerProvider({ children }: { children: ReactNode }) {
       onCreateProject: createProject,
       modelsPending: models.isPending,
       projectsPending: projects.isPending,
+      modelsError: models.isError ? models.error : null,
+      providersError: providers.isError ? providers.error : null,
+      projectsError: projects.isError ? projects.error : null,
+      onDataRetry: retryData,
       projectError,
     }),
     [
@@ -152,14 +169,21 @@ export function ChatComposerProvider({ children }: { children: ReactNode }) {
       allowedModes,
       models.data,
       models.isPending,
+      models.isError,
+      models.error,
       modelId,
       setModelId,
       providers.data,
+      providers.isError,
+      providers.error,
       projects.data,
       projects.isPending,
+      projects.isError,
+      projects.error,
       activeProjectId,
       selectProject,
       createProject,
+      retryData,
       projectError,
     ],
   );

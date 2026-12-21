@@ -157,13 +157,27 @@ pub fn run() {
             // Native chrome follows the same language as the WebView. Reading
             // the stored settings is one synchronous SQLite read during setup;
             // it is cheaper than shipping an English menu to a Japanese app.
-            let menu_language = tauri::async_runtime::block_on(commands::settings::read_settings(
-                app_handle.state::<AppState>().storage.pool(),
-            ))
-            .map(|settings| settings.ui_language())
-            .unwrap_or("en");
+            let initial_settings = tauri::async_runtime::block_on(
+                commands::settings::read_settings(app_handle.state::<AppState>().storage.pool()),
+            )
+            .unwrap_or_default();
+            let menu_language = initial_settings.ui_language();
             menu::install(&app_handle, menu_language)?;
+            app.manage(crate::agent_status::AgentStatusState::new(menu_language));
+            crate::live_activity::install(
+                &app_handle,
+                initial_settings.live_activities_enabled,
+                initial_settings.live_activities_show_details,
+            );
             tray::install(&app_handle, menu_language)?;
+            crate::agent_status::install(&app_handle);
+            {
+                let warm = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                    crate::tray_panel::warm(&warm);
+                });
+            }
             {
                 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
                 let shortcut = "CommandOrControl+Shift+Space";
@@ -204,12 +218,20 @@ pub fn run() {
         // Closing the window keeps a live run alive in the tray. Before this,
         // the default "exit when the last window closes" killed streaming runs
         // and made the tray unreachable, contradicting its own documentation.
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
-                let _ = window.app_handle().emit("app://hidden-to-tray", ());
+                // The popover panel hides silently; the "still running in the
+                // tray" notice is only for the main window(s).
+                if window.label() != crate::tray_panel::PANEL_LABEL {
+                    let _ = window.app_handle().emit("app://hidden-to-tray", ());
+                }
             }
+            tauri::WindowEvent::Focused(true) => {
+                crate::agent_status::on_window_focused(window.app_handle(), window.label());
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::health::health,
@@ -228,6 +250,7 @@ pub fn run() {
             commands::chatgpt::chatgpt_device_poll,
             commands::chatgpt::chatgpt_device_cancel,
             commands::chatgpt::chatgpt_quota,
+            commands::providers::provider_quota,
             commands::chatgpt::chatgpt_logout,
             commands::discovery::scan_local_runtimes,
             commands::discovery::probe_local_endpoint,
@@ -261,6 +284,7 @@ pub fn run() {
             commands::conversations::create_conversation,
             commands::conversations::send_message,
             commands::conversations::edit_message,
+            commands::conversations::rollback_to_message,
             commands::conversations::list_messages,
             commands::conversations::list_conversation_tool_calls,
             commands::conversations::rename_conversation,
@@ -271,6 +295,11 @@ pub fn run() {
             commands::runs::list_runs,
             commands::runs::list_interrupted_runs,
             commands::runs::list_active_runs,
+            commands::agent_status::agent_status_snapshot,
+            commands::agent_status::agent_status_open_run,
+            commands::agent_status::agent_status_take_pending_open,
+            commands::agent_status::agent_status_hide_panel,
+            commands::live_activity::live_activity_status,
             commands::runs::list_run_events,
             commands::runs::cancel_run,
             commands::runs::quit_app,
@@ -308,6 +337,11 @@ pub fn run() {
             commands::shell::interrupt_shell_command,
             commands::shell::send_shell_input,
             commands::shell::shell_history,
+            commands::pty::pty_open,
+            commands::pty::pty_read,
+            commands::pty::pty_write,
+            commands::pty::pty_resize,
+            commands::pty::pty_close,
             commands::tools::list_tools,
             commands::tools::set_permission_rule,
             commands::tools::list_permission_rules,
@@ -362,6 +396,20 @@ pub fn run() {
             commands::workspace::git_stage,
             commands::workspace::git_commit,
             commands::workspace::git_apply_patch,
+            commands::workspace::write_workspace_file,
+            commands::workspace::search_workspace_content,
+            commands::workspace::workspace_diagnostics,
+            commands::workspace::git_branches,
+            commands::workspace::git_checkout_branch,
+            commands::workspace::git_checkout_remote_branch,
+            commands::workspace::git_create_branch,
+            commands::workspace::git_log,
+            commands::workspace::git_push,
+            commands::workspace::git_fetch,
+            commands::workspace::git_pull,
+            commands::workspace::git_stash_push,
+            commands::workspace::git_stash_pop,
+            commands::workspace::git_create_pr,
             commands::schedules::list_jobs,
             commands::schedules::create_job,
             commands::schedules::set_job_enabled,
@@ -371,6 +419,7 @@ pub fn run() {
             commands::schedules::run_job_now,
             commands::settings::get_settings,
             commands::settings::get_monthly_spend,
+            commands::settings::get_usage_summary,
             commands::settings::update_settings,
             commands::settings::sandbox_status,
             commands::spotlight::spotlight_status,
@@ -451,6 +500,9 @@ pub fn run() {
         // started. `local_stop_on_exit` can keep them alive for a persistent
         // local server; anything launched externally is never touched.
         if matches!(&event, tauri::RunEvent::Exit) {
+            // Interactive pane terminals are owned by this process; kill the
+            // shells explicitly instead of relying on PTY teardown on exit.
+            commands::pty::close_all_sessions();
             if let Some(state) = app_handle.try_state::<AppState>() {
                 // One overall deadline: quitting must not block for 5 s per
                 // runtime when a child ignores SIGTERM.

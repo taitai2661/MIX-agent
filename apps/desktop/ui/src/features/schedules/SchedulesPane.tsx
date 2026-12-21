@@ -307,6 +307,7 @@ export function SchedulesPane() {
         />
       ) : (
         <DataTable
+          caption={t("スケジュール")}
           columns={[t("名前"), "Cron", t("状態"), t("次回"), t("最終実行"), ""]}
           rows={jobs.data ?? []}
           rowKey={(j: ScheduleJobView) => j.id}

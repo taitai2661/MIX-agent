@@ -47,12 +47,20 @@ import {
   type DisplaySlice,
 } from "./display";
 import { createPaletteSlice, type PaletteSlice } from "./palette";
+import { createUnifiedTabsSlice, type UnifiedTabsSlice } from "./tabs";
+import {
+  ACTIVE_TAB_KEY,
+  readActiveTabId,
+  readStoredTabs,
+  UNIFIED_TABS_KEY,
+} from "../unifiedTabs";
 
 export type UiState = SurfaceSlice &
   ThreadSlice &
   PanelSlice &
   DisplaySlice &
-  PaletteSlice;
+  PaletteSlice &
+  UnifiedTabsSlice;
 
 export const useUi = create<UiState>()((...a) => ({
   ...createSurfaceSlice(...a),
@@ -60,6 +68,7 @@ export const useUi = create<UiState>()((...a) => ({
   ...createPanelSlice(...a),
   ...createDisplaySlice(...a),
   ...createPaletteSlice(...a),
+  ...createUnifiedTabsSlice(...a),
 }));
 
 /**
@@ -92,6 +101,8 @@ const SYNCED_KEYS: ReadonlySet<string> = new Set([
   RIGHT_PANEL_WIDTH_KEY,
   RIGHT_PANEL_RATIO_KEY,
   RIGHT_PANEL_DOCKED_KEY,
+  UNIFIED_TABS_KEY,
+  ACTIVE_TAB_KEY,
   CHAT_CONVERSATION_KEY,
   AGENT_CONVERSATION_KEY,
   ZOOM_KEY,
@@ -166,6 +177,17 @@ if (typeof window !== "undefined") {
       case RIGHT_PANEL_KEY: {
         const next = readRightPanel();
         if (next !== state.rightPanel) state.setRightPanel(next);
+        break;
+      }
+      case UNIFIED_TABS_KEY: {
+        const next = readStoredTabs();
+        if (JSON.stringify(next) !== JSON.stringify(state.unifiedTabs))
+          useUi.setState({ unifiedTabs: next });
+        break;
+      }
+      case ACTIVE_TAB_KEY: {
+        const next = readActiveTabId();
+        if (next !== state.activeTabId) useUi.setState({ activeTabId: next });
         break;
       }
       case SIDE_PANEL_MODE_KEY: {

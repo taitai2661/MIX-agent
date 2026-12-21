@@ -31,6 +31,7 @@ from mix_agent.runs.engine_support import (
 )
 from mix_agent.runs.state import transition_run
 from mix_agent.tools.execute import execute, is_user_artifact
+from mix_agent.tools.network import DNSFilteredError
 from mix_agent.tools.registry import call_scope, fingerprint, permission, registry
 from sqlalchemy import select
 
@@ -157,7 +158,7 @@ def complete_tool_call(db, run, call, current, result):
         history=[*run.data["history"], history_entry],
     )
     artifact = result.get("artifact") if isinstance(result, dict) else None
-    if is_user_artifact(artifact):
+    if isinstance(artifact, dict) and is_user_artifact(artifact):
         existing = run.data.get("artifacts", [])
         if not any(item.get("artifact_id") == artifact["artifact_id"] for item in existing):
             update(run, artifacts=[*existing, artifact])
@@ -234,6 +235,8 @@ async def execute_prepared_calls(db, run, snapshot, prepared):
             )
             with SessionLocal() as worker:
                 worker_run = worker.get(Run, run.id)
+                if worker_run is None:
+                    raise RuntimeError("run disappeared while executing tools")
                 result = await asyncio.wait_for(
                     execute(worker, worker_run, current, call.data["arguments"]),
                     timeout=min(120, remaining),
@@ -242,6 +245,16 @@ async def execute_prepared_calls(db, run, snapshot, prepared):
                 return result, list(worker_run.data.get("tool_refs") or [])
         except asyncio.CancelledError:
             raise
+        except DNSFilteredError as exc:
+            # A policy block is actionable: tell the model which host was
+            # refused and which filter refused it so it can pick a source.
+            return {
+                "error": str(exc),
+                "code": "dns_blocked",
+                "type": "dns_blocked",
+                "domain": getattr(exc, "host", None),
+                "filter": getattr(exc, "filter", None),
+            }, None
         except Exception as exc:  # noqa: BLE001 - intentionally classified; never leak raw details
             # Do not leak SDK headers, secrets, or remote response bodies.
             return {

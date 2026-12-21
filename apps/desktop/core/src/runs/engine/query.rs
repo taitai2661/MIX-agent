@@ -314,6 +314,18 @@ impl RunEngine {
         registry.set_terminal_sandbox_network(enabled);
     }
 
+    /// Opt into the strict terminal profile (macOS: deny credential reads and
+    /// the network too). New shells pick it up; live sessions keep their profile.
+    pub async fn set_terminal_sandbox_strict(&self, enabled: bool) {
+        let registry = self.tools.read().await.clone();
+        registry.set_terminal_sandbox_strict(enabled);
+    }
+
+    /// Require approval (with a diff) before the agent applies file edits.
+    pub fn set_review_edits(&self, enabled: bool) {
+        self.executor.set_review_edits(enabled);
+    }
+
     /// Change how long new approval prompts stay answerable.
     ///
     /// Applies to prompts created after this call; one already waiting keeps

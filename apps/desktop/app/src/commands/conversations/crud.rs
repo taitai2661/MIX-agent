@@ -144,6 +144,9 @@ pub(crate) fn projectless_workspace_note(root: &str) -> String {
 
 #[tauri::command]
 pub async fn delete_conversation(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    // Same per-conversation lock as rollback/dispatch: a delete cannot race a
+    // rollback tail-snapshot/truncate or a temporary-run purge.
+    let _conversation_guard = state.lock_conversation(&id).await;
     let mut tx = state
         .storage
         .pool()
@@ -271,6 +274,9 @@ pub async fn fork_conversation(
     conversation_id: String,
     message_id: String,
 ) -> Result<String, String> {
+    // Hold the conversation lock so a fork cannot copy a half-rolled-back
+    // transcript while rollback reverts the workspace.
+    let _conversation_guard = state.lock_conversation(&conversation_id).await;
     let forked =
         fork_conversation_with(state.storage.pool(), &conversation_id, &message_id).await?;
     state

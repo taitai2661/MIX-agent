@@ -1,11 +1,31 @@
-import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
+import {
+  Component,
+  StrictMode,
+  Suspense,
+  lazy,
+  type ErrorInfo,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App";
+
+// The tray popover is a second entry into the same bundle. Load it lazily so
+// the main shell's first paint and bundle budget stay untouched.
+const TrayPanel = lazy(() =>
+  import("./features/tray/TrayPanel").then((m) => ({ default: m.TrayPanel })),
+);
+
+const isTrayPanel =
+  new URLSearchParams(window.location.search).get("window") === "tray-panel";
+if (isTrayPanel) {
+  document.documentElement.dataset.window = "tray-panel";
+}
 import { t } from "./lib/i18n";
 import { applyTheme, storedTheme } from "./lib/theme";
 import { detectPlatformFromUa } from "./lib/platform";
 import { pruneComposerDrafts } from "./lib/drafts";
+import { pruneFileDrafts } from "./lib/fileDrafts";
 import { Button } from "./components/ui/button";
 import { reportUIError } from "./components/ErrorBoundary";
 import "./styles/tokens.css";
@@ -21,6 +41,7 @@ document.documentElement.dataset.platform = detectPlatformFromUa(
 // Drafts expire after 30 days; drop stale records even if the user never opens
 // the thread that owns them again.
 pruneComposerDrafts();
+pruneFileDrafts();
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {
@@ -98,7 +119,13 @@ createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <AppErrorBoundary>
-        <App />
+        {isTrayPanel ? (
+          <Suspense fallback={null}>
+            <TrayPanel />
+          </Suspense>
+        ) : (
+          <App />
+        )}
       </AppErrorBoundary>
     </QueryClientProvider>
   </StrictMode>,

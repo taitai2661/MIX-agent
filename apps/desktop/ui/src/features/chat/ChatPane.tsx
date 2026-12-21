@@ -32,6 +32,7 @@ import { Transcript } from "./Transcript";
 import { ErrorBox } from "@/components/shared";
 import { PaneErrorBoundary } from "@/components/PaneErrorBoundary";
 import { markOnce } from "@/lib/perf";
+import { useConfirm } from "@/components/ui/dialog";
 
 /** Stable empties for the memoized `Transcript` props. */
 const EMPTY_MODELS: ModelView[] = [];
@@ -62,6 +63,7 @@ function ChatPaneBody() {
   const surface = useUi((s) => s.surface);
   const projectError = useChatComposerContext()?.projectError ?? null;
   const queryClient = useQueryClient();
+  const { confirm, dialog: confirmDialog } = useConfirm();
   const startRun = useRunEvents((s) => s.startRun);
   const clearLive = useRunEvents((s) => s.clearRun);
 
@@ -189,7 +191,15 @@ function ChatPaneBody() {
     // provider can serve. `models.data` is undefined while loading, which is
     // not the same as "the list is empty", so the reset waits for the query
     // to settle.
-    if (models.data === undefined) return;
+    // While loading there is no list to validate against. On a failed fetch,
+    // however, restore the persisted pick instead of waiting forever for a
+    // server that may stay down — the composer shows the retry action.
+    if (models.data === undefined && !models.isError) return;
+    if (models.isError) {
+      const remembered = getLastModelForSurface(surface);
+      if (remembered && remembered !== modelId) setModelId(remembered);
+      return;
+    }
     if (
       !modelId ||
       (modelId !== "auto" && !models.data.some((m) => m.id === modelId))
@@ -201,7 +211,7 @@ function ChatPaneBody() {
           : models.data.find((m) => m.id === remembered)?.id) ?? "auto";
       if (next !== modelId) setModelId(next);
     }
-  }, [modelId, models.data, setModelId, surface]);
+  }, [modelId, models.data, models.isError, setModelId, surface]);
 
   const activeConversation = useConversation(activeConversationId);
   // A temporary thread is deleted at the end of its Run. Watch that row so the
@@ -382,6 +392,76 @@ function ChatPaneBody() {
     },
   });
 
+  // Roll the workspace and transcript back to just before a message: the
+  // backend restores the earliest affected Run's baseline and truncates the
+  // tail, so this needs an explicit confirmation (worktree edits are lost).
+  const rollback = useMutation({
+    mutationFn: async (messageId: string) => {
+      if (!activeConversationId) throw new Error("no conversation");
+      const conversationId = activeConversationId;
+      const all = [...olderMessages, ...(messages.data ?? [])];
+      const targetSeq = all.find((message) => message.id === messageId)?.seq;
+      const deletedRunIds =
+        targetSeq === undefined
+          ? []
+          : [
+              ...new Set(
+                all
+                  .filter(
+                    (message) => message.seq >= targetSeq && message.run_id,
+                  )
+                  .map((message) => message.run_id as string),
+              ),
+            ];
+      const out = await api.rollbackToMessage(conversationId, messageId);
+      return { out, conversationId, deletedRunIds };
+    },
+    onSuccess: ({ conversationId, deletedRunIds }) => {
+      setOlderMessages([]);
+      setHasOlder(false);
+      const ui = useUi.getState();
+      if (ui.activityRunId && deletedRunIds.includes(ui.activityRunId)) {
+        ui.setActivityRunId(null);
+      }
+      if (ui.runId && deletedRunIds.includes(ui.runId)) {
+        ui.setRunId(null);
+      }
+      const runStore = useRunEvents.getState();
+      for (const runId of deletedRunIds) runStore.clearRun(runId);
+      void queryClient.invalidateQueries({
+        queryKey: ["messages", conversationId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["runs", conversationId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["conversation_tool_calls", conversationId],
+      });
+      void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["usage_summary"] });
+      void queryClient.invalidateQueries({ queryKey: ["diagnostics"] });
+      void queryClient.invalidateQueries({ queryKey: ["git_status"] });
+      void queryClient.invalidateQueries({ queryKey: ["git_diff"] });
+    },
+  });
+  const rollbackMutate = rollback.mutate;
+  const rollbackPending = rollback.isPending;
+  const onRollbackMessage = useCallback(
+    async (messageId: string) => {
+      if (rollbackPending) return;
+      const ok = await confirm({
+        title: t("このメッセージまで巻き戻しますか？"),
+        description: t(
+          "このメッセージ以降の会話とRunを削除し、ワークスペースを作業前の状態に戻します。このRun以降に行ったファイル変更も失われます。",
+        ),
+        confirmLabel: t("巻き戻す"),
+        tone: "danger",
+      });
+      if (ok) rollbackMutate(messageId);
+    },
+    [confirm, rollbackMutate, rollbackPending],
+  );
+
   const cancel = useMutation({
     mutationFn: (id: string) => api.cancelRun(id),
   });
@@ -446,6 +526,7 @@ function ChatPaneBody() {
     void queryClient.invalidateQueries({ queryKey: ["runs", target] });
     void queryClient.invalidateQueries({ queryKey: CONVERSATIONS_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: ["diagnostics"] });
+    void queryClient.invalidateQueries({ queryKey: ["usage_summary"] });
     const timer = window.setTimeout(() => clearLive(liveRunId), 1500);
     return () => window.clearTimeout(timer);
   }, [
@@ -647,6 +728,7 @@ function ChatPaneBody() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {confirmDialog}
       <PaneErrorBoundary name="Transcript" resetKeys={[activeConversationId]}>
         <Transcript
           // Scroll state (`stuck`, previous message count) belongs to one
@@ -668,9 +750,10 @@ function ChatPaneBody() {
           onFork={(messageId) =>
             forkConversation.mutateAsync(messageId).then(() => undefined)
           }
+          onRollback={onRollbackMessage}
           onReload={() => void messages.refetch()}
-          editDisabled={busy}
-          retryDisabled={busy || editMessage.isPending}
+          editDisabled={busy || rollback.isPending}
+          retryDisabled={busy || editMessage.isPending || rollback.isPending}
           hasOlder={hasOlder}
           loadingOlder={loadingOlder}
           onLoadOlder={() => void loadOlder()}
@@ -683,6 +766,7 @@ function ChatPaneBody() {
       <SteeringQueue conversationId={liveConversationId} />
       {(sendMessage.isError ||
         editMessage.isError ||
+        rollback.isError ||
         projectError ||
         cancel.isError) && (
         <div className="mx-auto w-full max-w-content shrink-0 px-4 pb-1 sm:px-6">
@@ -690,6 +774,7 @@ function ChatPaneBody() {
             error={
               sendMessage.error ??
               editMessage.error ??
+              rollback.error ??
               cancel.error ??
               projectError
             }

@@ -34,6 +34,7 @@ mod tests;
 
 use parsing::*;
 use sandbox::*;
+pub use shell::detect_shell;
 use shell::*;
 
 const DEFAULT_MAX_WALL_CLOCK_MS: u64 = 30_000;
@@ -106,24 +107,46 @@ pub fn sandbox_escape_hatch_enabled() -> bool {
 /// The default for a fresh install and for `TerminalTool::default()`.
 ///
 /// Off on every platform until the user explicitly opts in from
-/// Settings → Terminal sandbox. Even when the OS facility is available on
-/// macOS or Linux, availability alone never enables it. An explicit stored
-/// setting always wins over this default.
+/// Settings → Terminal sandbox. Availability alone never enables it. The
+/// developer escape hatch keeps a fresh install unsandboxed, and now also
+/// overrides a previously stored opt-in (see [`effective_sandbox_enabled`]).
 pub fn sandbox_default_enabled() -> bool {
-    sandbox_default_enabled_with(sandbox_escape_hatch_enabled())
+    sandbox_default_enabled_with(sandbox_escape_hatch_enabled(), os_sandbox_available())
 }
 
-/// The default with the escape-hatch decision passed in explicitly.
+/// The default with both decisions passed in explicitly.
 ///
-/// Split out so the regression test can cover both branches without mutating
+/// Split out so the regression test can cover every branch without mutating
 /// the process-global environment (which would race other tests).
-fn sandbox_default_enabled_with(escape_hatch: bool) -> bool {
+fn sandbox_default_enabled_with(escape_hatch: bool, _os_available: bool) -> bool {
     if escape_hatch {
         tracing::warn!(
             "MIXD_UNSANDBOXED_TERMINAL is set: terminal shells start without OS sandboxing"
         );
     }
     false
+}
+
+/// Resolve a *stored* `sandbox_terminal` value against the host and the escape
+/// hatch. Every entry point (desktop, headless, serve, live settings save) must
+/// call this instead of trusting the stored boolean: a setting written on a
+/// machine that had bwrap installed must not claim isolation on one that does
+/// not, and `MIXD_UNSANDBOXED_TERMINAL` must override an earlier opt-in.
+pub fn effective_sandbox_enabled(stored: bool) -> bool {
+    effective_sandbox_enabled_with(
+        stored,
+        sandbox_escape_hatch_enabled(),
+        os_sandbox_available(),
+    )
+}
+
+/// Pure form of [`effective_sandbox_enabled`] for tests.
+fn effective_sandbox_enabled_with(stored: bool, escape_hatch: bool, os_available: bool) -> bool {
+    if stored && escape_hatch {
+        tracing::warn!("MIXD_UNSANDBOXED_TERMINAL overrides the stored terminal sandbox setting");
+        return false;
+    }
+    stored && os_available
 }
 
 impl Default for TerminalTool {
@@ -315,6 +338,36 @@ fn tail_output(text: &str, max_bytes: usize) -> String {
         start += 1;
     }
     format!("… [older output truncated] …\n{}", &text[start..])
+}
+
+/// Shell launch configuration for an interactive pane PTY.
+///
+/// Applies the same OS sandbox wrapper as the agent shell when requested; a
+/// sandbox that cannot be built on this host is reported as `None` so the
+/// caller can refuse instead of silently running unsandboxed.
+pub fn pane_shell_config(
+    root: &std::path::Path,
+    sandbox: bool,
+    deny_network: bool,
+    strict: bool,
+) -> Option<ShellLaunchConfig> {
+    let config = detect_shell();
+    if !sandbox {
+        return Some(config);
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        sandboxed_shell_config(&config, root, deny_network, strict)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Windows has no filesystem sandbox wrapper for the pane PTY (the
+        // agent shell only confines its process tree with a Job Object). The
+        // contract above promises `None` when a sandbox cannot be built, so
+        // fail closed instead of silently starting an unsandboxed shell.
+        let _ = (config, root, deny_network, strict);
+        None
+    }
 }
 
 pub fn truncate_to_char_boundary(text: &str, max_bytes: usize) -> &str {

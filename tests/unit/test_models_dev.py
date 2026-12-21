@@ -193,7 +193,9 @@ async def test_the_http_catalog_is_downloaded_once_per_ttl(monkeypatch):
         return httpx.Response(200, json=payload("openai", row("gpt-4o")))
 
     monkeypatch.setattr(
-        httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(handle), **kw)
+        httpx,
+        "AsyncClient",
+        lambda **kw: original(**{**kw, "transport": httpx.MockTransport(handle)}),
     )
     monkeypatch.setattr(config, "MODELS_DEV_URL", "https://example.test/api.json")
 

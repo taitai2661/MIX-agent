@@ -19,8 +19,9 @@ use mixd_tools::{EgressPolicy, ToolRegistry};
 /// Backticked spans that are argument names, shell words or prose, not tool ids.
 ///
 /// Keep this list explicit: adding an entry is a deliberate statement that the
-/// span names something other than a tool.
-const NON_TOOL_SPANS: &[&str] = &["offset", "limit", "edits", "cd"];
+/// span names something other than a tool. `steps` and `done` are plan fields
+/// the Plan prompt asks `user_plan` to include, not tool ids.
+const NON_TOOL_SPANS: &[&str] = &["offset", "limit", "edits", "cd", "steps", "done"];
 
 /// Inline-code spans in a Markdown prompt, in order.
 fn backticked(text: &str) -> Vec<&str> {
