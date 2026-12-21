@@ -7,6 +7,9 @@ COPY apps/web/ ./
 RUN pnpm build
 
 FROM python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7 AS runtime
+# Pull Debian security fixes available at build time; the Trivy release gate
+# fails on fixable HIGH/CRITICAL CVEs in the pinned base image layers.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confold" upgrade && rm -rf /var/lib/apt/lists/*
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY LICENSE NOTICE /app/
@@ -16,6 +19,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 RUN useradd -u 1000 -m mix
 
 FROM python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7 AS init
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confold" upgrade && rm -rf /var/lib/apt/lists/*
 COPY deploy/docker/bootstrap.py /bootstrap.py
 ENTRYPOINT ["python", "/bootstrap.py"]
 

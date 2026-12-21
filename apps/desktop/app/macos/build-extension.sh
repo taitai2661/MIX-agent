@@ -9,6 +9,14 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_DIR="$(cd "$DIR/.." && pwd)"
 
+# Release runners without Xcode 27.3+ set this (see desktop-release.yml):
+# skip the extension build and let the app use the no-op Live Activity host
+# instead of failing the whole bundle.
+if [[ "${MIX_DISABLE_LIVE_ACTIVITY:-}" == "1" ]]; then
+  echo "MIX_DISABLE_LIVE_ACTIVITY=1: skipping Live Activity extension build" >&2
+  exit 0
+fi
+
 # Match the Rust target architecture. Tauri exposes the requested arch/triple
 # through its build hook environment; plain local builds fall back to uname.
 # A universal bundle compiles both slices and combines them with lipo.
