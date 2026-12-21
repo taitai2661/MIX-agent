@@ -1,6 +1,6 @@
-ghcr.io/taitai2661/mix-agent-app:v0.6.0 sha256:14d6ddbd55eebeee25b6a45b28544ee138958dd020a65a00a993dfdf6ae5aae3
-ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.6.0 sha256:0a866fa56300596477f45feaabd3314898734a26685fc01013f9bba38699bda3
-ghcr.io/taitai2661/mix-agent-browser-runner:v0.6.0 sha256:6e546804d99694dbfa8ef11d95a9e7592bc0aa7c3570a824b2acea2d9db5fee1
+ghcr.io/taitai2661/mix-agent-app:v0.6.0 sha256:46dabb023b2449c56f0d060f418983b701f5ea8345744c094b65a848052d2db1
+ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.6.0 sha256:970876a705a6891aba0c7d21f9f93875ae10468bccddb7dcd9488cb26b72653d
+ghcr.io/taitai2661/mix-agent-browser-runner:v0.6.0 sha256:14912c9f95a2991da60125acb3a286568bac29137e2abb19c1ba66c4e1b158b8
 ghcr.io/taitai2661/mix-agent-egress:v0.6.0 sha256:d733d7abe8a5115dc8e267a9f37f7ede832cb76f2d658e07449edb8b0d0c5c69
 ghcr.io/taitai2661/mix-agent-execution:v0.6.0 sha256:887795decc1eb8055b33b6f47b6d24d7c8fc45bb82bca8f01935adf74a809b40
 ghcr.io/taitai2661/mix-agent-init:v0.6.0 sha256:6457569953ab37f6a83234e2931c6fbd2aff4654df8d1c25128bfb94ab0fc9e0

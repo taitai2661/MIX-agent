@@ -128,7 +128,7 @@ services:
         condition: service_healthy
       db-backup:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0@sha256:14d6ddbd55eebeee25b6a45b28544ee138958dd020a65a00a993dfdf6ae5aae3
+    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0@sha256:46dabb023b2449c56f0d060f418983b701f5ea8345744c094b65a848052d2db1
   app:
     restart: unless-stopped
     read_only: true
@@ -190,7 +190,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0@sha256:14d6ddbd55eebeee25b6a45b28544ee138958dd020a65a00a993dfdf6ae5aae3
+    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0@sha256:46dabb023b2449c56f0d060f418983b701f5ea8345744c094b65a848052d2db1
   execution-runner:
     restart: unless-stopped
     read_only: true
@@ -259,7 +259,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.6.0@sha256:6e546804d99694dbfa8ef11d95a9e7592bc0aa7c3570a824b2acea2d9db5fee1
+    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.6.0@sha256:14912c9f95a2991da60125acb3a286568bac29137e2abb19c1ba66c4e1b158b8
   browser-provisioner:
     restart: unless-stopped
     read_only: true
@@ -292,7 +292,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.6.0@sha256:0a866fa56300596477f45feaabd3314898734a26685fc01013f9bba38699bda3
+    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.6.0@sha256:970876a705a6891aba0c7d21f9f93875ae10468bccddb7dcd9488cb26b72653d
   mcp-runner:
     restart: unless-stopped
     read_only: true
