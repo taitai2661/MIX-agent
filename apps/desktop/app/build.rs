@@ -15,7 +15,7 @@ fn main() {
     );
     emit_updater_env(
         "MIX_UPDATER_PUBKEY",
-        "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNERDg4M0JBMDZBMDk1REMKUldUY2xhQUd1b1BZVWlIK29sOGxkcGJ0M3lkQmQyd2RoNDU3WmRkL3B4K1hXZG5oVEdodXRhCg==",
+        "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNERDg4M0JBMDZBMDk1REMKUldUY2xhQUd1b1BZUFVpSCtvOGw1ZHBidTN5ZEJjMndkaDR1N1pjRC9wUStUeFdOaG5UR2hjdGEK",
     );
     build_macos_activity_bridge();
     tauri_build::build();

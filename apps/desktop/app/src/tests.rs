@@ -148,6 +148,36 @@ fn app_version_matches_all_manifests() {
     }
 }
 
+/// `build.rs` bakes a fallback updater pubkey that `build_updater` applies
+/// over `tauri.conf.json` on every build. If the two drift apart, signature
+/// verification of downloaded updates fails ("Invalid encoding in minisign
+/// data") even though the release artifacts are signed correctly.
+#[test]
+fn updater_pubkey_fallback_matches_tauri_conf() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tauri_raw = std::fs::read_to_string(manifest_dir.join("tauri.conf.json"))
+        .expect("read tauri.conf.json");
+    let tauri: serde_json::Value = serde_json::from_str(&tauri_raw).expect("parse tauri.conf.json");
+    let conf_pubkey = tauri["plugins"]["updater"]["pubkey"]
+        .as_str()
+        .expect("tauri.conf updater pubkey");
+
+    let build_rs = std::fs::read_to_string(manifest_dir.join("build.rs")).expect("read build.rs");
+    let marker = "\"MIX_UPDATER_PUBKEY\"";
+    let start = build_rs
+        .find(marker)
+        .expect("MIX_UPDATER_PUBKEY in build.rs");
+    let tail = &build_rs[start + marker.len()..];
+    let baked = tail
+        .split('"')
+        .nth(1)
+        .expect("baked pubkey string in build.rs");
+    assert_eq!(
+        baked, conf_pubkey,
+        "build.rs MIX_UPDATER_PUBKEY fallback drifted from tauri.conf.json pubkey"
+    );
+}
+
 async fn temp_storage() -> mixd_storage::Storage {
     let dir = std::env::temp_dir().join(format!("mixd-egress-test-{}", uuid::Uuid::new_v4()));
     mixd_storage::Storage::open(&dir)
