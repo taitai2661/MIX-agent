@@ -214,8 +214,27 @@ describe("FilePreviewPanel editor safety", () => {
       mtime_ms: 100,
     });
     uiState.filePreviewPath = "src/storage.ts";
-    const spy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
-      throw new Error("QuotaExceededError");
+    // Replace the global store itself rather than spying on one instance:
+    // jsdom may hand out a fresh Storage wrapper per access (observed on
+    // Node 22 CI), which makes `spyOn(localStorage, "setItem")` miss the
+    // object `storage.ts` resolves at call time.
+    const realStorage = localStorage;
+    const throwingStorage: Storage = {
+      get length() {
+        return realStorage.length;
+      },
+      clear: () => realStorage.clear(),
+      getItem: (key) => realStorage.getItem(key),
+      key: (index) => realStorage.key(index),
+      removeItem: (key) => realStorage.removeItem(key),
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    Object.defineProperty(globalThis, "localStorage", {
+      value: throwingStorage,
+      writable: true,
+      configurable: true,
     });
     try {
       renderPanel();
@@ -228,7 +247,11 @@ describe("FilePreviewPanel editor safety", () => {
         await screen.findByText(/下書きを保存できませんでした/),
       ).toBeInTheDocument();
     } finally {
-      spy.mockRestore();
+      Object.defineProperty(globalThis, "localStorage", {
+        value: realStorage,
+        writable: true,
+        configurable: true,
+      });
     }
   });
 

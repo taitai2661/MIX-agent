@@ -90,14 +90,40 @@ describe("file drafts", () => {
   it("reports a quota failure instead of claiming the draft was saved", () => {
     const now = Date.now();
     expect(saveFileDraft("/repo", "a.ts", "old", now)).toEqual({ ok: true });
-    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
-      throw new Error("QuotaExceededError");
+    // Replace the global store itself rather than spying on one instance:
+    // jsdom may hand out a fresh Storage wrapper per access (observed on
+    // Node 22 CI), which makes `spyOn(localStorage, "setItem")` miss the
+    // object `storage.ts` resolves at call time.
+    const realStorage = localStorage;
+    const throwingStorage: Storage = {
+      get length() {
+        return realStorage.length;
+      },
+      clear: () => realStorage.clear(),
+      getItem: (key) => realStorage.getItem(key),
+      key: (index) => realStorage.key(index),
+      removeItem: (key) => realStorage.removeItem(key),
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    Object.defineProperty(globalThis, "localStorage", {
+      value: throwingStorage,
+      writable: true,
+      configurable: true,
     });
-    expect(saveFileDraft("/repo", "a.ts", "new", now + 1)).toEqual({
-      ok: false,
-      reason: "quota",
-    });
-    vi.restoreAllMocks();
+    try {
+      expect(saveFileDraft("/repo", "a.ts", "new", now + 1)).toEqual({
+        ok: false,
+        reason: "quota",
+      });
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        value: realStorage,
+        writable: true,
+        configurable: true,
+      });
+    }
     expect(loadFileDraft("/repo", "a.ts", now + 2)).toBe("old");
   });
 

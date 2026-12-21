@@ -53,7 +53,7 @@ fn ensure_panel<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
         return Ok(window);
     }
-    let mut builder = WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         app,
         PANEL_LABEL,
         WebviewUrl::App("index.html?window=tray-panel".into()),
@@ -70,9 +70,7 @@ fn ensure_panel<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R
     .focused(false)
     .accept_first_mouse(true);
     #[cfg(target_os = "macos")]
-    {
-        builder = builder.visible_on_all_workspaces(true);
-    }
+    let builder = builder.visible_on_all_workspaces(true);
     let window = builder.build()?;
 
     let w = window.clone();
