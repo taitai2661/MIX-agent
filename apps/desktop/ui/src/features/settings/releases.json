@@ -1,5 +1,14 @@
 [
   {
+    "version": "v0.6.1",
+    "items": [
+      "チャットの作業状況",
+      "ファイルのプレビュー",
+      "Docker / Web版の使用量レポート",
+      "変更履歴"
+    ]
+  },
+  {
     "version": "v0.6.0",
     "items": [
       "macOS Live Activities",

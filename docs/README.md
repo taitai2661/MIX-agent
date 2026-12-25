@@ -50,7 +50,8 @@
 
 ### リリースノート
 
-- [`release-notes-v0.6.0.md`](release-notes-v0.6.0.md) — 最新
+- [`release-notes-v0.6.1.md`](release-notes-v0.6.1.md) — 最新
+- [`release-notes-v0.6.0.md`](release-notes-v0.6.0.md)
 - [`release-notes-v0.5.9.md`](release-notes-v0.5.9.md)
 - [`release-notes-v0.5.8.md`](release-notes-v0.5.8.md)
 - [`release-notes-v0.5.7.md`](release-notes-v0.5.7.md)

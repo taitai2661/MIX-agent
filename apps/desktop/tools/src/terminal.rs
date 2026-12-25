@@ -229,6 +229,7 @@ struct RunningUserCommand {
     /// Size of the prompt-hook file when the command started. A larger file
     /// means the hook ran, i.e. the command exited.
     done_offset: u64,
+    interrupted: bool,
     deadline: std::time::Instant,
     max_ms: u64,
     /// The status query has been typed; the shell is between the command and
@@ -1193,6 +1194,7 @@ impl TerminalTool {
                 exit_marker,
                 base,
                 done_offset,
+                interrupted: false,
                 deadline: std::time::Instant::now() + std::time::Duration::from_millis(max_ms),
                 max_ms,
                 status_sent: false,
@@ -1327,10 +1329,11 @@ impl TerminalTool {
                 exit_code: None,
                 cwd: None,
                 command: Some(state.command),
-                error: Some(format!(
-                    "timed out after {} ms; the shell was reset",
-                    state.max_ms
-                )),
+                error: Some(if state.interrupted {
+                    "interrupted; the shell was reset".to_string()
+                } else {
+                    format!("timed out after {} ms; the shell was reset", state.max_ms)
+                }),
             });
         }
 
@@ -1364,8 +1367,27 @@ impl TerminalTool {
         let key = format!("{USER_SESSION_SCOPE}|{}", workdir.to_string_lossy());
         // Do not acquire: pressing stop on a workspace with no live shell must
         // not spawn a new one just to signal it.
+        let root_key = workdir.to_string_lossy().to_string();
+        let poll_lock = self
+            .user_poll_locks
+            .lock()
+            .await
+            .entry(root_key.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone();
+        let _guard = poll_lock.lock().await;
         let session = self.sessions.lock().await.get(&key).cloned();
         if let Some(session) = session {
+            // Bubblewrap's new session may not receive the PTY foreground signal.
+            // Give the command a grace period, then let polling reset the shell.
+            if cfg!(target_os = "linux") && self.sandbox_enabled() {
+                if let Some(run) = self.user_runs.lock().await.get_mut(&root_key) {
+                    run.interrupted = true;
+                    run.deadline = run
+                        .deadline
+                        .min(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                }
+            }
             session.interrupt().await;
         }
         Ok(())

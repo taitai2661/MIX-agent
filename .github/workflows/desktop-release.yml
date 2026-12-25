@@ -90,7 +90,7 @@ jobs:
       (needs.preflight.result == 'success' ||
        (needs.preflight.result == 'skipped' &&
         github.event_name == 'workflow_dispatch' && inputs.dry_run == true))
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'xcode-27' && (vars.MACOS_RUNNER || 'macos-latest') || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -801,6 +801,7 @@ jobs:
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: ${{ github.ref_name == 'v0.6.1' && 'MIX-agent v0.6.1 merry christmas' || github.ref_name }}
           body_path: release-body.md
           files: |
             artifacts/**/*.dmg

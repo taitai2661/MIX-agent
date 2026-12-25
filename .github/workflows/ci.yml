@@ -336,7 +336,7 @@ jobs:
   desktop-rust:
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'xcode-27' && (vars.MACOS_RUNNER || 'macos-latest') || matrix.os }}
     timeout-minutes: 60
     # Sandbox tests must not silently skip on macOS (sandbox-exec) or Windows
     # (Job Object). Linux has no bwrap in this job, so the value is left empty
