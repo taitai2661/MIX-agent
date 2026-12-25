@@ -72,7 +72,6 @@ def _drive(signed, monkeypatch, model_id, usage, key):
 
     monkeypatch.setattr(engine_provider, "Adapter", FakeAdapter)
     asyncio.run(engine.drive(queued.json()["run_id"]))
-    return queued.json()["run_id"]
 
 
 def test_usage_recorded_and_reported_with_cost(signed, monkeypatch):
@@ -254,86 +253,3 @@ def test_mixed_unpriced_rows_are_not_masked_by_subscription_or_priced_events(sig
     assert row["subscription"] is False
     assert row["unpriced"] is True
     assert abs(row["cost_usd"] - 0.005) < 1e-9
-
-
-def test_prompt_cache_reads_are_recorded_and_reported(signed, monkeypatch):
-    """A Responses-shaped payload must not report every cache hit as zero."""
-    model_id, _ = make_model(
-        signed,
-        monkeypatch,
-        {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75},
-        model_id="cached-model",
-    )
-    _drive(
-        signed,
-        monkeypatch,
-        model_id,
-        {
-            "input_tokens": 1000,
-            "output_tokens": 100,
-            "input_tokens_details": {"cached_tokens": 800},
-        },
-        "usage-cache-read",
-    )
-    body = signed.get("/api/v1/settings/usage?days=30").json()
-    assert body["total"]["cached_tokens"] == 800
-    assert body["total"]["uncached_input_tokens"] == 200
-    assert body["total"]["cache_hit_ratio"] == 0.8
-    # 200 uncached * $3/M + 800 cached * $0.3/M + 100 output * $15/M.
-    assert abs(body["total"]["cost_usd"] - 0.00234) < 1e-9
-    # The daily series carries the cache split so a trend is visible.
-    assert body["days"][-1]["cached_tokens"] == 800
-    assert body["days"][-1]["cache_hit_ratio"] == 0.8
-
-
-def test_anthropic_cache_writes_are_priced_without_double_counting(signed, monkeypatch):
-    model_id, _ = make_model(
-        signed,
-        monkeypatch,
-        {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75},
-        model_id="anthropic-cached",
-    )
-    _drive(
-        signed,
-        monkeypatch,
-        model_id,
-        {
-            "input_tokens": 1000,
-            "output_tokens": 100,
-            "cache_read_input_tokens": 5000,
-            "cache_creation_input_tokens": 2000,
-        },
-        "usage-cache-write",
-    )
-    body = signed.get("/api/v1/settings/usage?days=30").json()
-    assert body["total"]["cached_tokens"] == 5000
-    assert body["total"]["cache_write_tokens"] == 2000
-    # Anthropic's input_tokens is already the uncached remainder.
-    assert body["total"]["uncached_input_tokens"] == 1000
-    # 1000 * $3/M + 5000 * $0.3/M + 2000 * $3.75/M + 100 * $15/M.
-    assert abs(body["total"]["cost_usd"] - 0.0135) < 1e-9
-
-
-def test_run_usage_endpoint_reports_the_cache_share(signed, monkeypatch):
-    model_id, _ = make_model(
-        signed,
-        monkeypatch,
-        {"input": 3, "output": 15, "cache_read": 0.3},
-        model_id="run-cached",
-    )
-    run_id = _drive(
-        signed,
-        monkeypatch,
-        model_id,
-        {"input_tokens": 1000, "output_tokens": 100, "prompt_tokens_details": {"cached_tokens": 750}},
-        "usage-run-cache",
-    )
-    response = signed.get(f"/api/v1/runs/{run_id}/usage")
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["run_id"] == run_id
-    assert body["requests"] == 1
-    assert body["cached_tokens"] == 750
-    assert body["uncached_input_tokens"] == 250
-    assert body["cache_hit_ratio"] == 0.75
-    assert body["steps"][0]["cache_hit_ratio"] == 0.75

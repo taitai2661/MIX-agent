@@ -1,4 +1,3 @@
-import { useSetupField } from "./setupDraft";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Cloud, ExternalLink, MonitorCog, Plug } from "lucide-react";
@@ -38,8 +37,7 @@ import {
  * from "installed the app" to "it answered".
  */
 export function StepProvider({ onDone }: { onDone: () => void }) {
-  const [savedTab, setTab] = useSetupField("provider");
-  const tab = savedTab === "cloud" ? "cloud" : "local";
+  const [tab, setTab] = useState<"local" | "cloud">("local");
 
   return (
     <div className="flex flex-col gap-4">
@@ -66,18 +64,6 @@ export function StepProvider({ onDone }: { onDone: () => void }) {
         ))}
       </Segmented>
 
-      <div className="grid gap-2 text-xs text-muted sm:grid-cols-2">
-        <p>
-          {t(
-            "ローカル：このPCの推論サーバーに送信。モデルの導入と起動が必要です。通常はAPI利用料がかかりません。",
-          )}
-        </p>
-        <p>
-          {t(
-            "クラウド：接続先の事業者に送信。APIキーやログインが必要で、契約に応じて料金が発生します。",
-          )}
-        </p>
-      </div>
       {tab === "local" ? (
         <StepProviderLocal onDone={onDone} />
       ) : (
@@ -117,7 +103,7 @@ function StepProviderCloud({ onDone }: { onDone: () => void }) {
   const providers = useProviders();
   const models = useModels();
 
-  const [presetSlug, setPresetSlug] = useSetupField("preset");
+  const [presetSlug, setPresetSlug] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<string | null>(null);

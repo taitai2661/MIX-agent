@@ -113,30 +113,6 @@ def test_estimate_applies_each_price():
     assert pricing.estimate(None, 10, 10, 0) is None
 
 
-def test_estimate_prices_cache_writes():
-    prices = {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}
-    # 1M uncached input + 1M written to cache.
-    assert pricing.estimate(prices, 1_000_000, 0, 0, cache_write_tokens=1_000_000) == 6.75
-    # Without a dedicated write rate, a write is priced as regular input.
-    assert pricing.estimate({"input": 2, "output": 2}, 1_000_000, 0, 0, cache_write_tokens=1_000_000) == 4.0
-
-
-def test_estimate_does_not_double_count_anthropic_cache_reads():
-    prices = {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}
-    # Anthropic reports `input_tokens` as the *uncached* remainder, so nothing
-    # may be subtracted from it: 1M uncached + 1M cache read.
-    assert (
-        pricing.estimate(
-            prices,
-            1_000_000,
-            0,
-            1_000_000,
-            input_includes_cached=False,
-        )
-        == 3.3
-    )
-
-
 def test_token_usage_normalizes_provider_shapes():
     openai = token_usage(
         {
@@ -150,59 +126,14 @@ def test_token_usage_normalizes_provider_shapes():
         "input_tokens": 10,
         "output_tokens": 4,
         "cached_tokens": 6,
-        "cache_write_tokens": 0,
         "reasoning_tokens": 0,
         "total_tokens": 14,
-        "uncached_input_tokens": 4,
-        "input_includes_cached": True,
     }
-    anthropic = token_usage(
-        {
-            "input_tokens": 10,
-            "output_tokens": 4,
-            "cache_read_input_tokens": 6,
-            "cache_creation_input_tokens": 3,
-        }
-    )
+    anthropic = token_usage({"input_tokens": 10, "output_tokens": 4, "cache_read_input_tokens": 6})
     assert anthropic["cached_tokens"] == 6
-    assert anthropic["cache_write_tokens"] == 3
-    # Anthropic keeps cache tokens outside `input_tokens`, so the total has to
-    # add them back and nothing may be subtracted from the input.
-    assert anthropic["input_includes_cached"] is False
-    assert anthropic["uncached_input_tokens"] == 10
-    assert anthropic["total_tokens"] == 23
+    assert anthropic["total_tokens"] == 14
     gemini = token_usage({"promptTokenCount": 10, "candidatesTokenCount": 4, "totalTokenCount": 14})
     assert gemini["input_tokens"] == 10
-
-
-def test_token_usage_reads_the_responses_cache_split():
-    # OpenAI Responses and the ChatGPT (Codex) backend report the cache split
-    # under `input_tokens_details`; missing it recorded every hit as zero.
-    responses = token_usage(
-        {
-            "input_tokens": 100,
-            "output_tokens": 20,
-            "input_tokens_details": {"cached_tokens": 80},
-            "output_tokens_details": {"reasoning_tokens": 12},
-        }
-    )
-    assert responses["cached_tokens"] == 80
-    assert responses["uncached_input_tokens"] == 20
-    assert responses["reasoning_tokens"] == 12
-    assert responses["total_tokens"] == 120
-
-
-def test_token_usage_accepts_gateway_numeric_shapes():
-    usage = token_usage({"prompt_tokens": "100", "completion_tokens": 20.0, "cached_tokens": 64.0})
-    assert usage["input_tokens"] == 100
-    assert usage["output_tokens"] == 20
-    assert usage["cached_tokens"] == 64
-    # A fraction is not a token count: that field stays unusable rather than
-    # being rounded in, while the readable fields are still reported.
-    partial = token_usage({"prompt_tokens": 1.5, "completion_tokens": 2})
-    assert partial["input_tokens"] == 0
-    assert partial["output_tokens"] == 2
-    assert token_usage({"prompt_tokens": -1, "completion_tokens": -2}) is None
 
 
 def test_token_usage_ignores_empty_and_unknown():

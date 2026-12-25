@@ -2,8 +2,6 @@
 
 この文書はMIX-agentのバージョン公開作業の確認用です。`vX.Y.Z` は公開するタグに読み替えてください。
 
-- [ ] リリースノートの「主なハイライト」または「主な変更」を更新後、`node scripts/generate-changelog.mjs` を実行し、設定の変更履歴に使う `CHANGELOG.md` と `releases.json` を同時にコミットする。
-
 1. リポジトリの変更をレビューし、`Validate release candidate` が成功したことを確認する。
 2. 実機または検証用Docker環境で新規導入を試し、管理者作成、Provider接続、Runner、MCPを確認する。
 3. 既存データの暗号化バックアップを取得し、検証環境へ復元する。DB migration後の会話と設定を確認する。
@@ -38,13 +36,11 @@
 - ZimaOSの既存手動導入からストア導入へのデータ引き継ぎは自動ではない。ガイドのバックアップ・復元説明を維持する。
 - `apps/MIX-agent/docker-compose.yml`の`x-casaos.version`がReleaseタグと一致している。v2/v1ストアは`scripts/stage-store-source.sh`で同じファイルから生成する。
 - Desktop版は署名付き自動更新を提供する。秘密鍵はRepository Secretsの`TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`のみに置き、リポジトリや生成物へ含めない。公開鍵は`tauri.conf.json`に埋め込む。鍵のオフラインバックアップをリポジトリ外に保管する。
-- Dependabot の保留中メジャー更新（例: `openai` 3.x / `mcp` 2.x のピン留め）を棚卸しした。半年ごとに `.github/dependabot.yml` のコメントと `apps/server/pyproject.toml` の上限を確認し、移行する場合は追跡 Issue を立てて計画的に実施する（保留 PR を放置したままにしない）。
 - `latest.json`の4プラットフォーム（`darwin-aarch64` / `darwin-x86_64` / `windows-x86_64` / `linux-x86_64`）すべてにURLと`.sig`の内容が入っていることを確認する。1つでも欠けるとTauriはマニフェスト全体を無効とみなす。
 - `desktop-release`の`Verify tag matches app version`が成功し、タグと各manifestのバージョンが一致している。
 - `Release notes are present and publishable`（`scripts/check-release-notes.mjs`）が成功している。`docs/release-notes-vX.Y.Z.md` が無い、または「未公開ドラフト」と書かれたままのタグは公開できません。
 - `desktop-rust (macos-latest)`の`Live Activity Rust/Swift contract check`が成功する（macOS SDK 27.3未満のランナーではスクリプトがskipする）。
-- `desktop-rust (windows-latest)`と`desktop-package-windows`が成功し、NSIS/MSIのビルドと`--doctor`スモークテストが通っている。`prefetch-tauri-windows-tools`のNSIS 3.13 / WiX 3.14.1 / nsis_tauri_utils 0.6.1の定数は`apps/desktop/package.json`で固定した`@tauri-apps/cli` 2.13.0と一致していること（CLI更新時は同時に更新する）。WindowsのPTYテストの一部は既知のConPTY制約として`#[cfg_attr(windows, ignore)]`でスキップされるため、Windows実機で手動確認する。
-- `desktop-release`の`preflight`は手動実行時に`inputs.tag`のコミットを解決して`require-green-ci`へ渡し、タグ対象SHAの`ci.yml`が`skipped`ジョブなしで全ジョブ成功していることを確認する。
+- `desktop-rust (windows-latest)`と`desktop-package-windows`が成功し、NSIS/MSIのビルドが通っている。WindowsのPTYテストの一部は既知のConPTY制約として`#[cfg_attr(windows, ignore)]`でスキップされるため、Windows実機で手動確認する。
 - Codex 使用枠（非公式連携）を利用する場合、`python3 scripts/check-chatgpt-parity.py` と `python3 scripts/sync-chatgpt-contract.py --check` が成功すること。`packages/tool_contracts/chatgpt.json` の `CODEX_CLIENT_VERSION` が唯一の管理元で、両版の定数は `python3 scripts/sync-chatgpt-contract.py` から生成される。Codex CLI 側のカタログ仕様が変わった場合は contract の値だけを更新して両版へ反映する（3ファイル同時編集は不要）。更新漏れするとモデル一覧が空になる。
 - ブラウザはTauriのネイティブ子WebViewを使用する。`apps/desktop/browser/src/chromium-manifest.json`、`pnpm chromium:pin`、`desktop-release` の `verify-chromium-pin` は廃止済みで、リリース前に確認する固定ピンやダウンロード手順は存在しない（存在しないステップをチェックしないこと）。
 - 各プラットフォームでOS標準のWebViewランタイムが利用可能であることを確認する（WindowsはWebView2、macOSはWKWebView、LinuxはWebKitGTK）。Chromiumの初回インストールやシステムChromeへのフォールバック手順は不要。

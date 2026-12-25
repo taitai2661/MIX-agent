@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, CircleAlert, GitMerge, Undo2 } from "lucide-react";
+import { Check, ChevronDown, GitMerge, Undo2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { useActiveRoot } from "@/lib/queries";
@@ -93,41 +93,28 @@ function ToolGroupRow({
     previewLines.length > 0 || errors.length > 0 || hasWorktreeMerges;
   const open = effectiveUserOpen ?? (status !== "done" || errors.length > 0);
 
-  const marker =
-    status === "running" ? (
-      <Spinner size={11} />
-    ) : status === "error" ? (
-      <CircleAlert size={11} className="text-danger" aria-hidden="true" />
-    ) : (
-      <Check size={11} className="text-success" aria-hidden="true" />
-    );
-
-  const row = (
+  const summary = (
     <>
-      <span className="w-5 shrink-0 text-end font-mono text-2xs text-faint tabular-nums">
-        {group.startIndex}
-      </span>
-      <span className="grid size-4 shrink-0 place-items-center">{marker}</span>
-      <span
-        className={cn(
-          "min-w-0 truncate font-medium",
-          status === "running"
-            ? "text-brand"
-            : status === "error"
-              ? "text-danger"
-              : "text-muted",
-        )}
-      >
+      <span className="shrink-0 font-medium text-fg">{group.startIndex}</span>
+      <span className="shrink-0 font-medium text-fg">
         {labels.map((label) => translateToolLabel(label)).join(t("、"))}
       </span>
       <span
         className={cn(
-          "shrink-0 text-2xs",
-          status === "error" ? "font-medium text-danger" : "text-faint",
+          "inline-flex min-w-0 items-center gap-1 text-muted",
+          status === "error" && "text-danger",
         )}
       >
-        {t(statusText[status])}
+        {status === "running" && <Spinner size={10} />}
+        <span>{t(statusText[status])}</span>
       </span>
+      {expandable && (
+        <ChevronDown
+          size={13}
+          aria-hidden="true"
+          className="shrink-0 text-faint transition-transform group-open:rotate-180"
+        />
+      )}
     </>
   );
 
@@ -137,23 +124,18 @@ function ToolGroupRow({
         <details
           open={open}
           onToggle={(e) => setUserOpen((e.target as HTMLDetailsElement).open)}
-          className="group/step"
+          className="group"
         >
-          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-1.5 py-1.5 text-xs transition-colors duration-(--duration-feedback) hover:bg-hover [&::-webkit-details-marker]:hidden">
-            {row}
-            <ChevronDown
-              size={12}
-              aria-hidden="true"
-              className="ms-auto shrink-0 text-faint transition-transform duration-(--duration-feedback) ease-(--ease) group-open/step:rotate-180"
-            />
+          <summary className="flex cursor-pointer list-none items-center gap-2 py-0.5 text-xs transition-colors hover:text-fg [&::-webkit-details-marker]:hidden">
+            {summary}
           </summary>
-          <div className="ms-5 mb-1.5 mt-0.5 flex flex-col gap-1.5 border-s border-line pb-0.5 ps-3">
+          <div className="mt-1 mb-2 ml-1 flex flex-col gap-1 border-l border-line pl-3">
             {previewLines.map((line) => (
               <p
                 key={line.label}
                 className="m-0 flex items-baseline gap-2 text-xs leading-5 break-all"
               >
-                <span className="shrink-0 text-2xs text-muted">
+                <span className="shrink-0 text-muted">
                   {translateToolLabel(line.label)}
                 </span>
                 <span className="min-w-0 flex-1 font-mono text-2xs text-fg">
@@ -168,9 +150,7 @@ function ToolGroupRow({
           </div>
         </details>
       ) : (
-        <div className="flex items-center gap-2 px-1.5 py-1.5 text-xs">
-          {row}
-        </div>
+        <div className="flex items-center gap-2 py-0.5 text-xs">{summary}</div>
       )}
     </li>
   );
@@ -187,7 +167,7 @@ export const ToolGroups = memo(function ToolGroups({
   const [openMap, setOpenMap] = useState<Map<string, boolean>>(new Map());
   if (groups.length === 0) return null;
   return (
-    <ol className="m-0 flex list-none flex-col gap-px p-0">
+    <ol className="m-0 flex list-none flex-col gap-0.5 p-0">
       {groups.map((group) => {
         const key = group.tools[0].id;
         return (
@@ -296,17 +276,9 @@ const WorktreeMerges = memo(function WorktreeMerges({
       await api.gitApplyPatch(root, patch.diff, { reverse: false });
       setApplied((prev) => {
         const next = new Set(prev).add(patch.key);
+        writeApplied(storageKey, next);
         return next;
       });
-      const next = new Set(applied).add(patch.key);
-      if (!writeApplied(storageKey, next)) {
-        setFailed((prev) => ({
-          ...prev,
-          [patch.key]: t(
-            "適用状態を保存できませんでした。再起動後に状態を確認してください",
-          ),
-        }));
-      }
       pushToast({ message: t("サブエージェントの変更を取り込みました") });
       void queryClient.invalidateQueries({ queryKey: ["git_status"] });
       void queryClient.invalidateQueries({ queryKey: ["git_diff"] });
@@ -328,18 +300,9 @@ const WorktreeMerges = memo(function WorktreeMerges({
       setApplied((prev) => {
         const next = new Set(prev);
         next.delete(patch.key);
+        writeApplied(storageKey, next);
         return next;
       });
-      const next = new Set(applied);
-      next.delete(patch.key);
-      if (!writeApplied(storageKey, next)) {
-        setFailed((prev) => ({
-          ...prev,
-          [patch.key]: t(
-            "適用状態を保存できませんでした。再起動後に状態を確認してください",
-          ),
-        }));
-      }
       pushToast({ message: t("取り込みを取り消しました") });
       void queryClient.invalidateQueries({ queryKey: ["git_status"] });
       void queryClient.invalidateQueries({ queryKey: ["git_diff"] });
@@ -439,12 +402,11 @@ function readApplied(storageKey: string): Set<string> {
   }
 }
 
-function writeApplied(storageKey: string, applied: Set<string>): boolean {
-  if (!storageKey || typeof localStorage === "undefined") return false;
+function writeApplied(storageKey: string, applied: Set<string>): void {
+  if (!storageKey || typeof localStorage === "undefined") return;
   try {
     localStorage.setItem(storageKey, JSON.stringify([...applied]));
-    return true;
   } catch {
-    return false;
+    /* storage unavailable: keep the in-memory state */
   }
 }

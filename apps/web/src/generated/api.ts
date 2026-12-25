@@ -949,13 +949,11 @@ export interface paths {
         };
         /**
          * Settings Usage
-         * @description Return per-model token usage, prompt-cache share and estimated cost.
+         * @description Return per-model token usage and estimated cost for the account.
          *
          *     Only token counts and resolved prices are aggregated; prompt and completion
          *     text are never stored.  Rows whose price is unknown stay in the token totals
          *     and are reported separately so the cost figure is never silently inflated.
-         *     Aggregation lives in :mod:`mix_agent.api.usage_report` so this router stays
-         *     a thin HTTP surface.
          */
         get: operations["settings_usage_api_v1_settings_usage_get"];
         put?: never;
@@ -1512,26 +1510,6 @@ export interface paths {
         put?: never;
         /** Decide */
         post: operations["decide_api_v1_approvals__key__decision_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/runs/{key}/usage": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Run Usage
-         * @description Return every model call of one Run with its prompt-cache share.
-         */
-        get: operations["run_usage_api_v1_runs__key__usage_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2906,8 +2884,6 @@ export interface components {
             output?: number | null;
             /** Cache Read */
             cache_read?: number | null;
-            /** Cache Write */
-            cache_write?: number | null;
         };
         /** ProjectInput */
         ProjectInput: {
@@ -3102,62 +3078,6 @@ export interface components {
             trigger: string;
             /** Created At */
             created_at?: string | null;
-        };
-        /** RunUsageStepView */
-        RunUsageStepView: {
-            /** Model Id */
-            model_id?: string | null;
-            /** Mode */
-            mode?: string | null;
-            /** Input Tokens */
-            input_tokens: number;
-            /** Output Tokens */
-            output_tokens: number;
-            /** Cached Tokens */
-            cached_tokens: number;
-            /**
-             * Cache Write Tokens
-             * @default 0
-             */
-            cache_write_tokens: number;
-            /**
-             * Uncached Input Tokens
-             * @default 0
-             */
-            uncached_input_tokens: number;
-            /** Cache Hit Ratio */
-            cache_hit_ratio?: number | null;
-            /** Total Tokens */
-            total_tokens: number;
-            /** Cost Usd */
-            cost_usd?: number | null;
-            /** Created At */
-            created_at: string;
-        };
-        /** RunUsageView */
-        RunUsageView: {
-            /** Run Id */
-            run_id: string;
-            /** Requests */
-            requests: number;
-            /** Input Tokens */
-            input_tokens: number;
-            /** Output Tokens */
-            output_tokens: number;
-            /** Cached Tokens */
-            cached_tokens: number;
-            /** Cache Write Tokens */
-            cache_write_tokens: number;
-            /** Uncached Input Tokens */
-            uncached_input_tokens: number;
-            /** Cache Hit Ratio */
-            cache_hit_ratio?: number | null;
-            /** Total Tokens */
-            total_tokens: number;
-            /** Cost Usd */
-            cost_usd?: number | null;
-            /** Steps */
-            steps: components["schemas"]["RunUsageStepView"][];
         };
         /** RunView */
         RunView: {
@@ -3621,23 +3541,6 @@ export interface components {
             input_tokens: number;
             /** Output Tokens */
             output_tokens: number;
-            /**
-             * Cached Tokens
-             * @default 0
-             */
-            cached_tokens: number;
-            /**
-             * Cache Write Tokens
-             * @default 0
-             */
-            cache_write_tokens: number;
-            /**
-             * Uncached Input Tokens
-             * @default 0
-             */
-            uncached_input_tokens: number;
-            /** Cache Hit Ratio */
-            cache_hit_ratio?: number | null;
             /** Total Tokens */
             total_tokens: number;
             /** Cost Usd */
@@ -3663,18 +3566,6 @@ export interface components {
             output_tokens: number;
             /** Cached Tokens */
             cached_tokens: number;
-            /**
-             * Cache Write Tokens
-             * @default 0
-             */
-            cache_write_tokens: number;
-            /**
-             * Uncached Input Tokens
-             * @default 0
-             */
-            uncached_input_tokens: number;
-            /** Cache Hit Ratio */
-            cache_hit_ratio?: number | null;
             /** Total Tokens */
             total_tokens: number;
             /** Cost Usd */
@@ -3705,18 +3596,6 @@ export interface components {
             output_tokens: number;
             /** Cached Tokens */
             cached_tokens: number;
-            /**
-             * Cache Write Tokens
-             * @default 0
-             */
-            cache_write_tokens: number;
-            /**
-             * Uncached Input Tokens
-             * @default 0
-             */
-            uncached_input_tokens: number;
-            /** Cache Hit Ratio */
-            cache_hit_ratio?: number | null;
             /** Total Tokens */
             total_tokens: number;
             /** Cost Usd */
@@ -3739,18 +3618,6 @@ export interface components {
             output_tokens: number;
             /** Cached Tokens */
             cached_tokens: number;
-            /**
-             * Cache Write Tokens
-             * @default 0
-             */
-            cache_write_tokens: number;
-            /**
-             * Uncached Input Tokens
-             * @default 0
-             */
-            uncached_input_tokens: number;
-            /** Cache Hit Ratio */
-            cache_hit_ratio?: number | null;
             /** Total Tokens */
             total_tokens: number;
             /** Cost Usd */
@@ -8526,55 +8393,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            /** @description Error envelope; `code` stays stable when the message wording changes. */
-            "4XX": {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Error envelope; `code` stays stable when the message wording changes. */
-            "5XX": {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    run_usage_api_v1_runs__key__usage_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunUsageView"];
                 };
             };
             /** @description Validation Error */

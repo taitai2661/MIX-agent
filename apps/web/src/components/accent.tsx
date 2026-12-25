@@ -35,14 +35,14 @@ export const ACCENTS: AccentOption[] = [
     label: "青",
     palette: {
       light: {
-        accent: "#2f55d4",
-        strong: "#1d3792",
-        soft: "rgba(47, 85, 212, 0.1)",
+        accent: "#3b6ef0",
+        strong: "#2749a8",
+        soft: "rgba(59, 110, 240, 0.1)",
       },
       dark: {
-        accent: "#86a2ff",
-        strong: "#b6c7ff",
-        soft: "rgba(134, 162, 255, 0.16)",
+        accent: "#6f96ff",
+        strong: "#9db8ff",
+        soft: "rgba(111, 150, 255, 0.16)",
       },
     },
   },

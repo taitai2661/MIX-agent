@@ -147,47 +147,6 @@ export function buildSplitRows(lines: DiffLine[]): SplitDiffRow[] {
   return rows;
 }
 
-function ChangeMark({ kind }: { kind?: string }) {
-  if (kind !== "add" && kind !== "del") return null;
-  return (
-    <span className="select-none me-1">
-      <span aria-hidden="true">{kind === "add" ? "+" : "−"}</span>
-      <span className="sr-only">
-        {kind === "add" ? t("追加行") : t("削除行")}
-      </span>
-    </span>
-  );
-}
-
-// Keep hunk headers so action indexes still address the original patch.
-export function collapseWhitespace(lines: DiffLine[]) {
-  const result: DiffLine[] = [];
-  let count = 0;
-  for (let i = 0; i < lines.length; ) {
-    const first = lines[i];
-    if (first.kind !== "add" && first.kind !== "del") {
-      result.push(first);
-      i++;
-      continue;
-    }
-    const start = i;
-    let before = "",
-      after = "";
-    while (
-      i < lines.length &&
-      (lines[i].kind === "add" || lines[i].kind === "del")
-    ) {
-      if (lines[i].kind === "add") after += lines[i].text;
-      else before += lines[i].text;
-      i++;
-    }
-    if (before.replace(/\s/g, "") === after.replace(/\s/g, ""))
-      count += i - start;
-    else result.push(...lines.slice(start, i));
-  }
-  return { result, count };
-}
-
 /** Shared renderer for a parsed unified diff; used by both diff surfaces. */
 export const DiffLines = memo(function DiffLines({
   lines,
@@ -243,8 +202,7 @@ export const DiffLines = memo(function DiffLines({
                     {row.leftNo ?? ""}
                   </span>
                   <span className="whitespace-pre-wrap break-all px-2">
-                    <ChangeMark kind={row.leftKind} />
-                    <span>{row.leftText}</span>
+                    {row.leftText}
                   </span>
                 </div>
                 {/* Right (New) */}
@@ -259,8 +217,7 @@ export const DiffLines = memo(function DiffLines({
                     {row.rightNo ?? ""}
                   </span>
                   <span className="whitespace-pre-wrap break-all px-2">
-                    <ChangeMark kind={row.rightKind} />
-                    <span>{row.rightText}</span>
+                    {row.rightText}
                   </span>
                 </div>
               </div>
@@ -313,8 +270,7 @@ export const DiffLines = memo(function DiffLines({
                 </>
               )}
               <span className="whitespace-pre-wrap break-all px-2">
-                <ChangeMark kind={line.kind} />
-                <span>{line.text}</span>
+                {line.text}
               </span>
             </div>
           );

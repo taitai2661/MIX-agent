@@ -25,7 +25,6 @@ import {
 } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,7 +36,6 @@ import type { PendingApprovalView } from "@/lib/types";
 import { ApprovalDiffView } from "@/features/chat/ApprovalDiffView";
 import { CommandRiskNotice } from "@/features/chat/CommandRiskNotice";
 import {
-  ExtensionTime,
   ApprovalCountdown,
   useApprovalRemaining,
 } from "@/features/chat/ApprovalCountdown";
@@ -50,9 +48,7 @@ export function ApprovalsPane({
 }) {
   const pending = usePendingApprovals();
 
-  const items = [...(pending.data ?? [])].sort(
-    (a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at),
-  );
+  const items = pending.data ?? [];
   return (
     <Section>
       {pending.isPending ? (
@@ -81,7 +77,6 @@ function ApprovalRow({
   approval: PendingApprovalView;
   location: "settings" | "drawer";
 }) {
-  const { confirm, dialog } = useConfirm();
   const queryClient = useQueryClient();
   const setConversationId = useUi((s) => s.setConversationId);
   const setView = useUi((s) => s.setView);
@@ -234,16 +229,13 @@ function ApprovalRow({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => extend.mutate(5 * 60)}>
-              <span>{t("5分延長")}</span>
-              <ExtensionTime expiresAt={approval.expires_at} minutes={5} />
+              {t("5分延長")}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => extend.mutate(15 * 60)}>
-              <span>{t("15分延長")}</span>
-              <ExtensionTime expiresAt={approval.expires_at} minutes={15} />
+              {t("15分延長")}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => extend.mutate(60 * 60)}>
-              <span>{t("1時間延長")}</span>
-              <ExtensionTime expiresAt={approval.expires_at} minutes={60} />
+              {t("1時間延長")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -279,21 +271,13 @@ function ApprovalRow({
             <Button
               size="sm"
               disabled={disabled}
-              onClick={async () => {
-                const ok = await confirm({
-                  title: t("常に許可"),
-                  description: t(
-                    "この操作を今後自動で許可します。対象と内容を確認してください。",
-                  ),
-                  confirmLabel: t("常に許可"),
-                });
-                if (ok)
-                  decide.mutate({
-                    id: approval.approval_id,
-                    grant: true,
-                    remember: true,
-                  });
-              }}
+              onClick={() =>
+                decide.mutate({
+                  id: approval.approval_id,
+                  grant: true,
+                  remember: true,
+                })
+              }
             >
               {t("常に許可")}
             </Button>
@@ -316,7 +300,6 @@ function ApprovalRow({
           {t("今回のみ許可")}
         </Button>
       </Row>
-      {dialog}
     </Card>
   );
 }

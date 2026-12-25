@@ -1,8 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import {
   Activity,
-  Check,
-  ListFilter,
   CircleAlert,
   ClipboardCheck,
   Gauge,
@@ -23,15 +21,9 @@ import {
 import { tabLabel, type UnifiedTabKind } from "@/lib/unifiedTabs";
 import { usePresenceList } from "@/lib/usePresenceList";
 import { useTablistKeyboard } from "@/lib/useTablistKeyboard";
-import { useTabPill } from "./useTabPill";
 import { useUi } from "@/lib/ui";
 import { useBrowser } from "@/features/browser/BrowserProvider";
 import { tabAvatar } from "@/lib/tabAvatar";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
 import {
@@ -141,50 +133,19 @@ export function UnifiedTabStrip({
     .filter((entry) => !entry.exiting)
     .map((entry) => entry.item.id);
   const liveKey = liveIds.join("\u0000");
-  // Any structural or label change can move the selected tab (or the slots
-  // around it), so include the painted order and labels in the pill guard.
-  const pillLayoutKey = entries
-    .map(
-      ({ item, exiting }) =>
-        `${item.id}:${exiting ? "out" : "in"}:${item.label}:${item.count ?? ""}`,
-    )
-    .join("\u0000");
-  const pill = useTabPill(listRef, activeId, pillLayoutKey);
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const selected = list?.querySelector<HTMLElement>(
-      '[aria-selected="true"]',
-    )?.parentElement;
-    if (!list || !selected) return;
-    const reveal = () => {
-      const bounds = list.getBoundingClientRect();
-      const tab = selected.getBoundingClientRect();
-      if (tab.left < bounds.left) list.scrollLeft += tab.left - bounds.left;
-      else if (tab.right > bounds.right)
-        list.scrollLeft += tab.right - bounds.right;
-    };
-    reveal();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(reveal);
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [activeId, pillLayoutKey]);
-
-  const select = (item: TabItem) => {
-    if (item.browserId) {
-      void browser.switchTab(item.browserId);
-      openBrowserPanel("user");
-    } else if (item.storedId) {
-      activateUnifiedTab(item.storedId);
-    }
-  };
   const { onKeyDown, tabIndexFor } = useTablistKeyboard({
     listRef,
     activeId,
     liveIds,
     onSelect: (id) => {
       const item = items.find((entry) => entry.id === id);
-      if (item) select(item);
+      if (!item) return;
+      if (item.browserId) {
+        void browser.switchTab(item.browserId);
+        openBrowserPanel("user");
+      } else if (item.storedId) {
+        activateUnifiedTab(item.storedId);
+      }
     },
   });
 
@@ -226,20 +187,8 @@ export function UnifiedTabStrip({
         aria-orientation="horizontal"
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="relative flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {pill && (
-          <span
-            aria-hidden="true"
-            data-tab-pill-indicator
-            className="pointer-events-none absolute top-0 left-0 z-0 rounded-md border border-line bg-surface shadow-xs transition-[transform,width,height] duration-(--duration-panel) ease-(--ease) motion-reduce:transition-none"
-            style={{
-              width: pill.width,
-              height: pill.height,
-              transform: `translate3d(${pill.left}px, ${pill.top}px, 0)`,
-            }}
-          />
-        )}
         {entries.map(({ item: tab, exiting }) => {
           const Icon = tab.icon;
           const avatar =
@@ -249,15 +198,14 @@ export function UnifiedTabStrip({
             <div
               key={tab.id}
               data-exiting={exiting || undefined}
-              data-tab-pill={tab.id}
               aria-hidden={exiting || undefined}
               className={cn(
-                "group relative z-10 flex h-7 min-w-20 max-w-60 flex-1 items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors",
+                "group flex h-6 min-w-20 max-w-52 shrink items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors",
                 exiting
                   ? "pointer-events-none animate-tab-out"
                   : "animate-tab-in",
                 selected
-                  ? "border-transparent text-fg"
+                  ? "border-line bg-surface text-fg shadow-xs"
                   : "border-transparent text-muted hover:bg-hover hover:text-fg",
               )}
             >
@@ -285,11 +233,7 @@ export function UnifiedTabStrip({
               <button
                 type="button"
                 role="tab"
-                id={
-                  tab.browserId && selected
-                    ? "panel-tab-browser"
-                    : `panel-tab-${tab.id}`
-                }
+                id={tab.browserId ? "panel-tab-browser" : `panel-tab-${tab.id}`}
                 data-tab={tab.id}
                 aria-selected={selected}
                 aria-controls={
@@ -300,7 +244,14 @@ export function UnifiedTabStrip({
                 onFocus={() => {
                   focusedTabRef.current = tab.id;
                 }}
-                onClick={() => select(tab)}
+                onClick={() => {
+                  if (tab.browserId) {
+                    void browser.switchTab(tab.browserId);
+                    openBrowserPanel("user");
+                  } else if (tab.storedId) {
+                    activateUnifiedTab(tab.storedId);
+                  }
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Delete" || event.key === "Backspace") {
                     event.preventDefault();
@@ -348,174 +299,50 @@ export function UnifiedTabStrip({
             </div>
           );
         })}
-      </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            title={t("タブを追加")}
-            aria-label={t("タブを追加")}
-            className="shrink-0"
-          >
-            <Plus size={13} />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-52">
-          <DropdownMenuLabel>{t("タブを追加")}</DropdownMenuLabel>
-          {NEW_TAB_KINDS.map((kind) => (
-            <DropdownMenuItem
-              key={kind}
-              disabled={!isPanelAvailable(kind, isAgentSurface)}
-              onSelect={() => {
-                if (kind === "browser") {
-                  void browser.newTab();
-                  openBrowserPanel("user");
-                } else {
-                  addUnifiedTab(kind);
-                }
-              }}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              title={t("タブを追加")}
+              aria-label={t("タブを追加")}
+              className="sticky right-0 z-10 shrink-0 bg-inset"
             >
-              {kind === "browser" ? (
-                <Globe size={13} className="text-muted" />
-              ) : kind === "terminal" ? (
-                <SquareTerminal size={13} className="text-muted" />
-              ) : kind === "review" ? (
-                <ClipboardCheck size={13} className="text-muted" />
-              ) : (
-                <span className="size-3" aria-hidden="true" />
-              )}
-              <span className="flex-1">
-                {t(kind === "terminal" ? "ターミナル1" : PANEL_LABELS[kind])}
-              </span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {items.length > 1 && (
-        <TabPicker items={items} activeId={activeId} select={select} />
-      )}
+              <Plus size={13} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="min-w-52">
+            <DropdownMenuLabel>{t("タブを追加")}</DropdownMenuLabel>
+            {NEW_TAB_KINDS.map((kind) => (
+              <DropdownMenuItem
+                key={kind}
+                disabled={!isPanelAvailable(kind, isAgentSurface)}
+                onSelect={() => {
+                  if (kind === "browser") {
+                    void browser.newTab();
+                    openBrowserPanel("user");
+                  } else {
+                    addUnifiedTab(kind);
+                  }
+                }}
+              >
+                {kind === "browser" ? (
+                  <Globe size={13} className="text-muted" />
+                ) : kind === "terminal" ? (
+                  <SquareTerminal size={13} className="text-muted" />
+                ) : kind === "review" ? (
+                  <ClipboardCheck size={13} className="text-muted" />
+                ) : (
+                  <span className="size-3" aria-hidden="true" />
+                )}
+                <span className="flex-1">
+                  {t(kind === "terminal" ? "ターミナル1" : PANEL_LABELS[kind])}
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
   );
-}
-
-function TabPicker({
-  items,
-  activeId,
-  select,
-}: {
-  items: TabItem[];
-  activeId: string | null;
-  select: (item: TabItem) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const term = query.trim().toLowerCase();
-  const matches = items.filter((item) =>
-    [item.label, item.url, t(PANEL_LABELS[item.kind])].some((value) =>
-      value?.toLowerCase().includes(term),
-    ),
-  );
-  const choose = (item: TabItem) => {
-    setOpen(false);
-    setQuery("");
-    select(item);
-  };
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setQuery("");
-      }}
-    >
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="shrink-0"
-          title={t("タブを検索")}
-          aria-label={t("タブを検索")}
-        >
-          <ListFilter size={13} />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        aria-label={t("タブを検索")}
-        className="w-72 border border-line p-1"
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          event.preventDefault();
-          const controls = Array.from(
-            event.currentTarget.querySelectorAll<HTMLElement>("input,button"),
-          );
-          const index = controls.indexOf(event.target as HTMLElement);
-          controls[
-            (index + (event.key === "ArrowDown" ? 1 : -1) + controls.length) %
-              controls.length
-          ]?.focus();
-        }}
-      >
-        <input
-          type="text"
-          aria-label={t("タブを検索")}
-          placeholder={t("タイトル・URL・種類で検索")}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.nativeEvent.isComposing &&
-              matches[0]
-            ) {
-              event.preventDefault();
-              choose(matches[0]);
-            }
-          }}
-          className="w-full border-b border-line bg-transparent px-2 py-2 text-xs text-fg outline-none"
-        />
-        <div className="max-h-[min(18rem,50vh)] overflow-y-auto pt-1">
-          {!matches.length && (
-            <p role="status" className="p-3 text-xs text-muted">
-              {t("一致するタブがありません")}
-            </p>
-          )}
-          {matches.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-current={item.id === activeId}
-                onClick={() => choose(item)}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs text-fg hover:bg-hover focus-visible:bg-hover"
-              >
-                <Icon size={14} className="shrink-0 text-muted" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{item.label}</span>
-                  {item.url && (
-                    <span className="block truncate text-2xs text-muted">
-                      {tabLocation(item.url)}
-                    </span>
-                  )}
-                </span>
-                {item.id === activeId && <Check size={13} />}
-              </button>
-            );
-          })}
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function tabLocation(url: string) {
-  try {
-    const parsed = new URL(url);
-    return parsed.host ? parsed.host + parsed.pathname : url;
-  } catch {
-    return url;
-  }
 }

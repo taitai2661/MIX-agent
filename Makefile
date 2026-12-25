@@ -17,7 +17,6 @@ check-parity:
 	python3 scripts/check-error-i18n.py
 	python3 scripts/check-greeting-parity.py
 	python3 scripts/sync-greeting.py --check
-	python3 scripts/sync-ui-core.py --check
 	python3 scripts/sync-i18n.py --check
 	python3 scripts/check-browser-parity.py
 	python3 scripts/check-run-event-parity.py

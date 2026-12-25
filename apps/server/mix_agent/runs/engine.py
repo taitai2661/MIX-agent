@@ -401,17 +401,21 @@ async def drive(run_id):
                 seconds_limit = snapshot.get("max_seconds", 900)
                 available = [t for t in snapshot["tools"] if t["id"] in registry(db, run.owner_id)]
                 tool_limit_reached = count >= call_limit
+                if tool_limit_reached:
+                    available = []
                 step_limit_reached = steps >= step_limit
-                # The tool list stays on the wire even when a limit is reached:
-                # tools are the first segment of a provider's cached prefix, and
-                # dropping them invalidated the whole cache for the final turn.
-                # The transports forbid calls instead (tool_choice none), or drop
-                # the list where that is unsupported.
 
                 # --- Phase 2: budget limit checks ----------------------------
                 budget_outcome = _handle_budget_limits(db, run, snapshot, steps, count, elapsed)
                 if budget_outcome in ("interrupted", "budget_extension_pending"):
                     return
+                # Re-compute available after limit checks (checkpointing path
+                # may not have cleared available when limits are reached without
+                # the checkpointing policy; mirror original logic exactly).
+                if tool_limit_reached:
+                    available = []
+                if step_limit_reached:
+                    available = []
 
                 snapshot = _reevaluate_auto_model(db, run, snapshot, available)
                 timer.mark("auto_route")
@@ -587,11 +591,6 @@ async def drive(run_id):
                     )
 
                 # --- Phase 4: process provider response ----------------------
-                if (tool_limit_reached or step_limit_reached) and response.get("tool_calls"):
-                    # The tools stay on the wire for the cache, so a provider
-                    # that ignores `tool_choice: none` could still answer with
-                    # calls. A limit-reached turn must never start new work.
-                    response = {**response, "tool_calls": []}
                 outcome = _process_provider_response(
                     db,
                     run,

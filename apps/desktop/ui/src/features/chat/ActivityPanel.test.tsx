@@ -21,7 +21,6 @@ import { ActivityPanel } from "./ActivityPanel";
 
 vi.mock("@/lib/api", () => ({
   api: {
-    listRuns: vi.fn(async () => []),
     listRunEvents: vi.fn(async () => []),
     runWorkspaceChanges: vi.fn(async () => ({ available: false, files: [] })),
     listCheckpoints: vi.fn(async () => []),
@@ -73,23 +72,6 @@ const startedAt = "2026-01-01T00:00:00.000Z";
 const finishedAt = "2026-01-01T00:00:01.500Z";
 
 describe("ActivityPanel", () => {
-  it("loads the selected task from conversation history", async () => {
-    useUi.setState({ conversationId: "conv-1" });
-    vi.mocked(api.listRuns).mockResolvedValueOnce([
-      {
-        id: "past",
-        started_at: startedAt,
-        status: "completed",
-        summary: "older task",
-      } as import("@/lib/types").RunView,
-    ]);
-    renderPanel();
-    fireEvent.change(
-      await screen.findByRole("combobox", { name: "作業履歴" }),
-      { target: { value: "past" } },
-    );
-    await waitFor(() => expect(api.listRunEvents).toHaveBeenCalledWith("past"));
-  });
   it("renders live tool calls with every status, plan and verification notice", () => {
     const tools: ToolActivity[] = [
       {

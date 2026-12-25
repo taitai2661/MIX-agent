@@ -35,8 +35,6 @@ const GROUPS: ShortcutGroup[] = [
     title: "移動",
     items: [
       { keys: ["Mod", "K"], label: "コマンドパレット" },
-      { keys: ["Mod", "["], label: "前の画面に戻る" },
-      { keys: ["Mod", "]"], label: "次の画面に進む" },
       { keys: ["Mod", "F"], label: "スレッド内を検索" },
       { keys: ["Mod", "N"], label: "新規スレッド" },
       { keys: ["Mod", "B"], label: "サイドバー切り替え" },

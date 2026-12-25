@@ -15,7 +15,6 @@ import { t, useLanguage } from "@/lib/i18n";
 import type { RunTimeline } from "@/lib/runEvents";
 import { recordUxEvent } from "@/lib/uxEvents";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,11 +23,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ErrorBadge } from "@/components/shared";
 import { ApprovalDiffView } from "./ApprovalDiffView";
-import {
-  ExtensionTime,
-  ApprovalCountdown,
-  useApprovalRemaining,
-} from "./ApprovalCountdown";
+import { ApprovalCountdown, useApprovalRemaining } from "./ApprovalCountdown";
 import { CommandRiskNotice } from "./CommandRiskNotice";
 
 export const ApprovalCard = memo(function ApprovalCard({
@@ -38,7 +33,6 @@ export const ApprovalCard = memo(function ApprovalCard({
 }) {
   // `memo` would skip this card on a locale change with an unchanged timeline.
   useLanguage();
-  const { confirm, dialog } = useConfirm();
   const approval = live.approval;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,9 +129,8 @@ export const ApprovalCard = memo(function ApprovalCard({
       tabIndex={-1}
       aria-label={`${t("承認が必要です")}: ${approval.name}`}
       aria-describedby={`approval-args-${approval.approvalId ?? "pending"}`}
-      className="rounded-xl border border-warning/25 bg-warning-soft shadow-xs outline-none"
+      className="rounded-lg border border-warning/25 bg-warning-soft outline-none"
     >
-      {dialog}
       <span role="status" className="sr-only">
         {`${t("承認が必要です")}: ${approval.name}`}
       </span>
@@ -166,7 +159,7 @@ export const ApprovalCard = memo(function ApprovalCard({
       />
       <div
         id={`approval-args-${approval.approvalId ?? "pending"}`}
-        className="max-h-[35vh] overflow-auto px-3 py-1"
+        className="px-3 py-1"
       >
         <ApprovalDiffView
           toolName={approval.name}
@@ -182,7 +175,7 @@ export const ApprovalCard = memo(function ApprovalCard({
               "「常に許可」は、このプロジェクト内でこのツールの同種の操作を記憶します。",
             )}
       </p>
-      <div className="flex flex-wrap items-center justify-end gap-2 px-3 py-2">
+      <div className="flex items-center justify-end gap-2 px-3 py-2">
         {error && (
           <span role="status" className="mr-auto">
             <ErrorBadge error={error} />
@@ -203,16 +196,13 @@ export const ApprovalCard = memo(function ApprovalCard({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => void extend(5 * 60)}>
-              <span>{t("5分延長")}</span>
-              <ExtensionTime expiresAt={expiresAt} minutes={5} />
+              {t("5分延長")}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void extend(15 * 60)}>
-              <span>{t("15分延長")}</span>
-              <ExtensionTime expiresAt={expiresAt} minutes={15} />
+              {t("15分延長")}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void extend(60 * 60)}>
-              <span>{t("1時間延長")}</span>
-              <ExtensionTime expiresAt={expiresAt} minutes={60} />
+              {t("1時間延長")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -228,16 +218,7 @@ export const ApprovalCard = memo(function ApprovalCard({
             <Button
               size="sm"
               disabled={busy || !approval.approvalId || expired}
-              onClick={async () => {
-                const ok = await confirm({
-                  title: t("常に許可"),
-                  description: t(
-                    "この操作を今後自動で許可します。対象と内容を確認してください。",
-                  ),
-                  confirmLabel: t("常に許可"),
-                });
-                if (ok) void decide(true, true);
-              }}
+              onClick={() => void decide(true, true)}
             >
               {t("常に許可")}
             </Button>

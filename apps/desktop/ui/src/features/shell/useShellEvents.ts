@@ -375,15 +375,6 @@ function isEditorTarget(target: EventTarget | null): boolean {
   );
 }
 
-/** Whether a key event is targeting a field that owns text editing keys. */
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  if (target.closest(".cm-editor")) return true;
-  return !!target.closest(
-    "input, textarea, select, [contenteditable=''], [contenteditable='true'], [contenteditable='plaintext-only']",
-  );
-}
-
 /** Whether a modal or popup above the right panel owns Escape right now.
  *
  * The side panel itself is a `role="dialog"` while it animates out, so it has
@@ -431,7 +422,6 @@ export function useAppShortcuts(enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
       const {
         setPaletteOpen: palette,
         toggleFileTree: tree,
@@ -464,47 +454,6 @@ export function useAppShortcuts(enabled = true) {
         return;
       }
 
-      // Navigation history: Mod+[ / Mod+] on every platform, plus Alt+←/→ as
-      // the Windows / Linux browser convention. Alt+Arrow is skipped while a
-      // text field or editor has focus so word motion and selection stay
-      // intact. Overlays own their keys, so Back never fires behind a dialog.
-      if (!e.defaultPrevented && !hasOpenOverlay()) {
-        const bracketBack =
-          isMod &&
-          !e.shiftKey &&
-          !e.altKey &&
-          (e.key === "[" || e.code === "BracketLeft");
-        const bracketForward =
-          isMod &&
-          !e.shiftKey &&
-          !e.altKey &&
-          (e.key === "]" || e.code === "BracketRight");
-        const altBack =
-          !isMod &&
-          e.altKey &&
-          e.key === "ArrowLeft" &&
-          !isTypingTarget(e.target);
-        const altForward =
-          !isMod &&
-          e.altKey &&
-          e.key === "ArrowRight" &&
-          !isTypingTarget(e.target);
-        if (bracketBack || altBack) {
-          const state = useUi.getState();
-          if (state.navPast.length > 0) {
-            e.preventDefault();
-            state.goBack();
-            return;
-          }
-        } else if (bracketForward || altForward) {
-          const state = useUi.getState();
-          if (state.navFuture.length > 0) {
-            e.preventDefault();
-            state.goForward();
-            return;
-          }
-        }
-      }
       // Settings save automatically, so ⌘S has nothing to trigger. Swallow it
       // anyway so the WebView's own "Save page" dialog never opens — except
       // inside the code editor / contenteditable, which owns Mod+S itself.
@@ -652,22 +601,6 @@ export function useAppShortcuts(enabled = true) {
     // the time Escape reached us the dialog had unmounted and its "was open"
     // state was already false.
     window.addEventListener("keydown", onKey, true);
-    const onMouse = (event: MouseEvent) => {
-      if (
-        event.defaultPrevented ||
-        (event.button !== 3 && event.button !== 4) ||
-        hasOpenOverlay()
-      )
-        return;
-      event.preventDefault();
-      const state = useUi.getState();
-      if (event.button === 3) state.goBack();
-      else state.goForward();
-    };
-    window.addEventListener("mouseup", onMouse);
-    return () => {
-      window.removeEventListener("mouseup", onMouse);
-      window.removeEventListener("keydown", onKey, true);
-    };
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [enabled]);
 }

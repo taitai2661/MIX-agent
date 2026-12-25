@@ -1,16 +1,7 @@
-import {
-  useDeferredValue,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
-  Archive,
-  Star,
   Check,
   ChevronDown,
   Clock3,
@@ -18,7 +9,6 @@ import {
   Languages,
   Monitor,
   Moon,
-  PanelLeftOpen,
   Plus,
   Search,
   Settings2,
@@ -54,12 +44,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useConfirm } from "@/components/ui/dialog";
 import { SearchField } from "@/components/ui/input";
-import { readPalette } from "@/lib/theme";
-import { setString, getJSON, setJSON } from "@/lib/storage";
-import { NavRow } from "@/components/layout";
+import { NavRow, SectionLabel } from "@/components/layout";
 import { ErrorBox } from "@/components/shared";
 import { useNewThread } from "./useShellEvents";
-import { panelStyle, panelWidth } from "./usePanelCap";
+import { panelStyle } from "./usePanelCap";
 import { ResizableHandle } from "./ResizableHandle";
 import { usePanelWidth } from "./usePanelWidth";
 import { ThreadList } from "./ThreadList";
@@ -132,7 +120,7 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
   const sidebarOpen = useUi((s) => s.sidebarOpen);
   const surface = useUi((s) => s.surface);
   const setSurface = useUi((s) => s.setSurface);
-
+  const activeProjectId = useUi((s) => s.activeProjectId);
   const applySettings = useApplySettings();
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
@@ -147,42 +135,11 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
     SIDEBAR_MIN_WIDTH,
     SIDEBAR_MAX_WIDTH,
   );
-  const [neutral, setNeutral] = useState(() => readPalette() === "neutral");
-  useEffect(() => {
-    document.documentElement.dataset.palette = neutral ? "neutral" : "paper";
-  }, [neutral]);
-  const [collections, setCollections] = useState(() =>
-    getJSON<{ favorites: string[]; archive: string[] }>(
-      "mix:collections",
-      { favorites: [], archive: [] },
-      (value): value is { favorites: string[]; archive: string[] } =>
-        !!value &&
-        typeof value === "object" &&
-        ["favorites", "archive"].every((key) => {
-          const ids = (value as Record<string, unknown>)[key];
-          return (
-            Array.isArray(ids) && ids.every((id) => typeof id === "string")
-          );
-        }),
-    ),
-  );
-  const toggleCollection = (key: keyof typeof collections, id: string) => {
-    const ids = collections[key];
-    const next = {
-      ...collections,
-      [key]: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id],
-    };
-    setCollections(next);
-    setJSON("mix:collections", next);
-  };
-  const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const historySearchId = useId();
-  const historySearchTrigger = useRef<HTMLButtonElement>(null);
   // A status filter is independent of the text search: "show only what needs
   // me" remains useful while typing.
   const [threadFilter, setThreadFilter] = useState<
-    "all" | "running" | "approval" | "favorites" | "archive"
+    "all" | "running" | "approval"
   >("all");
   // Defer the filter so typing stays at 60fps with hundreds of threads.
   const deferredSearch = useDeferredValue(search);
@@ -196,7 +153,7 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
   // Threads removed from the list but not yet deleted. Deletion happens when
   // the undo toast goes away (timeout or close), so the toast is the single
   // timer and "Undo" can never race a delete that already fired.
-  const deletingIds = useUi((s) => s.deletingIds);
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
   const pushToast = useToasts((s) => s.push);
 
   const togglePin = (id: string) => {
@@ -208,6 +165,8 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
   const otherSurface = isAgent ? "chat" : "desktop-agent";
   const otherSurfaceLabel = isAgent ? t("チャット") : t("エージェント");
   const projects = useProjects();
+  const activeProject =
+    projects.data?.find((p) => p.id === activeProjectId) ?? null;
   const conversations = useConversationPages();
   const conversationRows = useMemo(
     () => conversations.data?.pages.flatMap((page) => page.items) ?? [],
@@ -304,21 +263,31 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
     }
   };
 
-  const unhideDeleted = (id: string) =>
-    useUi.getState().markDeleting(id, false);
+  const unhideDeleted = (id: string) => {
+    setDeletingIds((previous) => {
+      if (!previous.has(id)) return previous;
+      const next = new Set(previous);
+      next.delete(id);
+      return next;
+    });
+  };
 
-  const deleteThread = async (id: string) => {
-    try {
-      await remove.mutateAsync(id);
-      useUi.getState().forgetConversation(id);
-      await queryClient.invalidateQueries({
-        queryKey: CONVERSATIONS_QUERY_KEY,
-      });
-    } catch {
-      pushToast({ message: t("スレッドを削除できませんでした") });
-    } finally {
-      unhideDeleted(id);
-    }
+  const deleteThread = (id: string) => {
+    remove.mutate(id, {
+      onSuccess: () => {
+        unhideDeleted(id);
+        if (conversationId === id) setConversationId(null);
+        void queryClient.invalidateQueries({
+          queryKey: CONVERSATIONS_QUERY_KEY,
+        });
+      },
+      onError: () => {
+        // A failed delete used to leave the row hidden until the next refetch,
+        // then it silently reappeared. Restore it now and say why.
+        unhideDeleted(id);
+        pushToast({ message: t("スレッドを削除できませんでした") });
+      },
+    });
   };
 
   // Hide immediately; the backend delete runs when the undo toast expires (or
@@ -327,7 +296,8 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
   // still on screen.
   const scheduleDelete = (conversation: ConversationSummary) => {
     const id = conversation.id;
-    useUi.getState().markDeleting(id, true);
+    setDeletingIds((previous) => new Set(previous).add(id));
+    if (conversationId === id) setConversationId(null);
     pushToast({
       message: tf("「{title}」を削除しました", { title: conversation.title }),
       action: {
@@ -371,18 +341,6 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
       if (threadFilter === "approval" && !approvalConversationIds.has(c.id)) {
         return false;
       }
-      if (threadFilter === "favorites" && !collections.favorites.includes(c.id))
-        return false;
-      if (threadFilter === "archive" && !collections.archive.includes(c.id))
-        return false;
-      if (
-        threadFilter === "all" &&
-        !q &&
-        collections.archive.includes(c.id) &&
-        !approvalConversationIds.has(c.id) &&
-        !runningConversationIds.has(c.id)
-      )
-        return false;
       if (seen.has(c.id)) return false;
       seen.add(c.id);
       return (
@@ -406,7 +364,6 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
     }
     return groups;
   }, [
-    collections,
     conversationRows,
     deferredSearch,
     pinnedSet,
@@ -443,18 +400,12 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
   // disables the automatic walk so typing cannot pull every page at once.
   useEffect(() => {
     if (conversationsPending || deferredSearch.trim()) return;
-    if (
-      threads.size > 0 ||
-      (threadFilter !== "all" &&
-        conversationRows.some((c) => surfaceForMode(c.mode) === surface))
-    )
+    if (conversationRows.some((c) => surfaceForMode(c.mode) === surface))
       return;
     if (hasMoreThreads && !isFetchingNextPage) {
       void fetchNextPage();
     }
   }, [
-    threads,
-    threadFilter,
     conversationRows,
     conversationsPending,
     deferredSearch,
@@ -473,72 +424,12 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
     setView("chat");
   };
 
-  // Skip the entrance when restoring an already open sidebar at launch.
-  const [hasCollapsed, setHasCollapsed] = useState(!sidebarOpen);
-  useEffect(() => {
-    if (!sidebarOpen) setHasCollapsed(true);
-  }, [sidebarOpen]);
-
+  // Codex-like: instant show/hide with no width animation. The old
+  // negative-margin transition animated the centre column's width for 150ms
+  // on every toggle, and the panel-cap observer re-measured mid-animation so
+  // the panes visibly jumped. Unmounted when closed: nothing to measure.
   if (!sidebarOpen) {
-    return (
-      <nav
-        data-side-panel="rail"
-        className="flex w-12 shrink-0 flex-col items-center gap-2 overflow-y-auto bg-sidebar py-3"
-        aria-label={t("サイドバー")}
-      >
-        <Button
-          variant="ghost"
-          size="icon"
-          title={`${t("サイドバーを開く")} · ${chord("Mod", "B")}`}
-          aria-label={t("サイドバーを開く")}
-          onClick={() => useUi.getState().toggleSidebar()}
-        >
-          <PanelLeftOpen size={16} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          title={t("新規スレッド")}
-          aria-label={t("新規スレッド")}
-          onClick={() => newThread()}
-        >
-          <Plus size={16} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          title={t("スレッド履歴を検索")}
-          aria-label={t("スレッド履歴を検索")}
-          onClick={() => useUi.getState().setPaletteOpen(true)}
-        >
-          <Search size={16} />
-        </Button>
-        {NAV_GROUPS.flatMap((group) =>
-          group.items.map((item) => (
-            <Button
-              key={item.id}
-              variant="ghost"
-              size="icon"
-              title={t(item.label)}
-              aria-label={t(item.label)}
-              onClick={() => setView(item.id)}
-            >
-              {item.icon}
-            </Button>
-          )),
-        )}
-        <Button
-          variant="ghost"
-          size="icon"
-          className="mt-auto"
-          title={t("設定")}
-          aria-label={t("設定")}
-          onClick={() => setView("settings")}
-        >
-          <Settings2 size={16} />
-        </Button>
-      </nav>
-    );
+    return null;
   }
 
   return (
@@ -547,113 +438,61 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
         aria-label={t("サイドバー")}
         data-side-panel="sidebar"
         // The remembered width; `cap` only clamps it on very narrow windows.
-        data-expand={hasCollapsed || undefined}
-        style={
-          {
-            ...panelStyle(sidebarWidth, cap),
-            "--sidebar-size": `${panelWidth(sidebarWidth, cap)}px`,
-          } as React.CSSProperties
-        }
-        className="flex shrink-0 flex-col overflow-hidden bg-sidebar"
+        style={panelStyle(sidebarWidth, cap)}
+        className="flex shrink-0 flex-col overflow-hidden border-r border-line bg-sidebar"
       >
         {/* Primary action + search, pinned so they are always reachable. */}
         <div className="flex shrink-0 flex-col gap-2 p-3 pb-1.5">
+          {isAgent && (
+            <div className="flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs shadow-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <Folder size={14} className="shrink-0 text-muted" />
+                <span
+                  className="truncate font-medium text-fg"
+                  title={
+                    activeProject?.rootPath ?? activeProject?.name ?? undefined
+                  }
+                >
+                  {activeProject?.name ?? t("プロジェクト未選択")}
+                </span>
+              </div>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => setView("projects")}
+                className="shrink-0 px-1.5 text-muted hover:text-fg"
+                title={t("プロジェクトを変更")}
+              >
+                {t("変更")}
+              </Button>
+            </div>
+          )}
           <Button
             variant="ghost"
             size="lg"
             className="h-9 w-full justify-start gap-2 rounded-lg bg-hover-subtle px-2.5 font-medium text-fg hover:bg-active"
             onClick={() => newThread()}
           >
-            <Plus size={16} />
+            {isAgent ? <Bot size={15} /> : <Plus size={15} />}
             {t("新規スレッド")}
           </Button>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="min-w-0 flex-1 justify-start text-muted"
-              onClick={() => useUi.getState().setPaletteOpen(true)}
-            >
-              <Search size={15} />
-              {t("検索")}
-              <span className="ms-auto text-2xs text-faint">
-                {chord("Mod", "K")}
-              </span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("お気に入り")}
-              title={t("お気に入り")}
-              aria-pressed={threadFilter === "favorites"}
-              onClick={() =>
-                setThreadFilter(
-                  threadFilter === "favorites" ? "all" : "favorites",
-                )
-              }
-            >
-              <Star size={15} />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("アーカイブ")}
-              title={t("アーカイブ")}
-              aria-pressed={threadFilter === "archive"}
-              onClick={() =>
-                setThreadFilter(threadFilter === "archive" ? "all" : "archive")
-              }
-            >
-              <Archive size={15} />
-            </Button>
-          </div>
-          {searchOpen && (
-            <SearchField
-              id={historySearchId}
-              // The field is mounted only after the user opens history search.
-              // eslint-disable-next-line jsx-a11y/no-autofocus
-              autoFocus
-              icon={<Search size={13} />}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.nativeEvent.isComposing)
-                  return;
-                event.stopPropagation();
-                if (search) {
-                  setSearch("");
-                } else {
-                  setSearchOpen(false);
-                  historySearchTrigger.current?.focus();
-                }
-              }}
-              placeholder={t("スレッド履歴を検索")}
-              aria-label={tf("スレッド履歴を検索（全履歴は {shortcut}）", {
-                shortcut: chord("Mod", "K"),
-              })}
-              {...(search
-                ? { onClear: () => setSearch(""), clearLabel: t("クリア") }
-                : {})}
-            />
-          )}
+          <SearchField
+            icon={<Search size={13} />}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t("スレッド履歴を検索")}
+            aria-label={tf("スレッド履歴を検索（全履歴は {shortcut}）", {
+              shortcut: chord("Mod", "K"),
+            })}
+            {...(search
+              ? { onClear: () => setSearch(""), clearLabel: t("クリア") }
+              : {})}
+          />
           {/* The two workspaces keep separate histories, but the sidebar used
               to give no sign that the other one existed: switching made the
               list look empty. Name the current scope and offer the other side. */}
           <div className="flex items-center justify-between gap-2 px-1 text-2xs text-faint">
-            <button
-              type="button"
-              ref={historySearchTrigger}
-              aria-expanded={searchOpen}
-              aria-controls={searchOpen ? historySearchId : undefined}
-              onClick={() => {
-                setSearchOpen(!searchOpen);
-                setSearch("");
-              }}
-              className="flex items-center gap-1.5 hover:text-fg"
-            >
-              {t("スレッド履歴")}
-              <Search size={12} />
-            </button>
+            <span className="truncate">{t("スレッド履歴")}</span>
             <button
               type="button"
               onClick={() => setSurface(otherSurface)}
@@ -666,7 +505,7 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
           <div
             role="group"
             aria-label={t("履歴の絞り込み")}
-            className="flex items-center gap-0.5 rounded-lg bg-hover-subtle p-0.5"
+            className="flex items-center gap-1 px-0.5"
           >
             {(
               [
@@ -691,9 +530,9 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
                   aria-pressed={active}
                   onClick={() => setThreadFilter(filter.id)}
                   className={[
-                    "inline-flex h-6 flex-1 items-center justify-center gap-1 rounded-md px-1.5 text-2xs whitespace-nowrap transition-colors duration-(--duration-feedback)",
+                    "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs transition-colors",
                     active
-                      ? "bg-surface font-medium text-fg shadow-xs"
+                      ? "bg-active font-medium text-fg"
                       : "text-faint hover:bg-hover hover:text-fg",
                   ].join(" ")}
                 >
@@ -714,14 +553,6 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
 
         <ThreadList
           groups={threads}
-          collections={collections}
-          onCollection={toggleCollection}
-          projects={projects.data}
-          onProjectThread={(id) => {
-            useUi.getState().setActiveProjectId(id);
-            newThread();
-          }}
-          onProjects={() => setView("projects")}
           selectedId={conversationId}
           pinned={pinnedSet}
           running={runningConversationIds}
@@ -761,12 +592,13 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
           onSwitchSurface={() => setSurface(otherSurface)}
         />
         {/* Secondary destinations, below the history so threads stay primary. */}
-        <nav className="flex shrink-0 flex-col gap-0.5 border-t border-line p-2">
+        <nav className="flex shrink-0 flex-col gap-2 border-t border-line p-3 pt-2.5">
           {/* Shown on both workspaces. They were agent-only, yet ⌘K opened them
             from Chat too — where the sidebar then hid their only navigation and
             the page had no way back. */}
           {NAV_GROUPS.map((group) => (
             <div key={group.title} className="flex flex-col gap-0.5">
+              <SectionLabel>{t(group.title)}</SectionLabel>
               {group.items.map((item) => (
                 <NavRow
                   key={item.id}
@@ -837,16 +669,6 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
                 );
               })}
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={() => {
-                  setNeutral(!neutral);
-                  setString("mix:palette", neutral ? "paper" : "neutral");
-                }}
-              >
-                <span className="flex-1">{t("ニュートラル配色")}</span>
-                {neutral && <Check size={14} />}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
               <DropdownMenuLabel>{t("言語")}</DropdownMenuLabel>
               {LANGUAGES.map(({ value, label }) => (
                 <DropdownMenuItem
@@ -889,7 +711,6 @@ export function Sidebar({ cap = null }: { cap?: number | null }) {
         label={t("サイドバーの幅を変更")}
         onChange={setSidebarWidth}
         onCommit={commitSidebarWidth}
-        onReset={() => commitSidebarWidth(SIDEBAR_WIDTH)}
       />
     </>
   );

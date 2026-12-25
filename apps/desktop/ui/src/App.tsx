@@ -280,8 +280,9 @@ export function App() {
         <Titlebar
           autoCheck={settings.data?.auto_check_updates === true}
           threadTitle={threadTitle}
-          projectName={activeProject?.name}
           agentSurface={agentSurface}
+          activeProject={activeProject}
+          changedFiles={changedFiles}
         />
 
         <HealthBanner />

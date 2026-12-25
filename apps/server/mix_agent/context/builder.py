@@ -212,26 +212,24 @@ def build_initial(
         budgets["memory"],
         model_id,
     )
-    skills_included, skills_excluded = _fit_block(
-        retrievers.stable_items(skills or []), budgets["skills"], model_id
-    )
-    knowledge_included, knowledge_excluded = _fit_block(
-        retrievers.stable_items(knowledge or []), budgets["knowledge"], model_id
-    )
+    skills_included, skills_excluded = _fit_block(skills or [], budgets["skills"], model_id)
+    knowledge_included, knowledge_excluded = _fit_block(knowledge or [], budgets["knowledge"], model_id)
 
     skills_block = retrievers.render_block(head_blocks.SKILLS, skills_included)
     knowledge_block = retrievers.render_block(head_blocks.KNOWLEDGE, knowledge_included)
 
-    # head_blocks owns the block order: stable blocks first, the ones the engine
-    # rewrites mid-run last, so a provider's cached prefix survives `update_plan`.
-    blocks = {
-        head_blocks.MEMORY: memory_block,
-        head_blocks.SKILLS: skills_block,
-        head_blocks.KNOWLEDGE: knowledge_block,
-        head_blocks.PRIOR_SUMMARY: summary_rendered,
-        head_blocks.TASK_STATE: task_state_rendered,
-    }
-    head_text = head_blocks.render(system_text, blocks)
+    head_parts = [system_text]
+    if task_state_rendered:
+        head_parts.append(task_state_rendered)
+    if summary_rendered:
+        head_parts.append(summary_rendered)
+    if memory_block:
+        head_parts.append(memory_block)
+    if skills_block:
+        head_parts.append(skills_block)
+    if knowledge_block:
+        head_parts.append(knowledge_block)
+    head_text = "\n".join(part for part in head_parts if part)
     head_tokens = tokens.count(head_text, model_id)
 
     conversation = [*_normalize_legacy(prior_messages), _normalize_legacy([current_message])[0]]

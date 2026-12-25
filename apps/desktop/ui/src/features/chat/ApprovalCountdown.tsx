@@ -139,31 +139,3 @@ export function ApprovalCountdown({
     </span>
   );
 }
-
-// The engine can cap extensions at the run budget. Show an estimate until it replies.
-export function ExtensionTime({
-  expiresAt,
-  minutes,
-}: {
-  expiresAt?: string | null;
-  minutes: number;
-}) {
-  const base = Date.parse(expiresAt ?? "");
-  if (!Number.isFinite(base)) return null;
-  const end = new Date(base + minutes * 60000);
-  return (
-    <time
-      className="ms-auto ps-3 text-xs tabular-nums text-muted"
-      dateTime={end.toISOString()}
-    >
-      ≈{" "}
-      {end.toLocaleString(undefined, {
-        month: "numeric",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })}
-    </time>
-  );
-}

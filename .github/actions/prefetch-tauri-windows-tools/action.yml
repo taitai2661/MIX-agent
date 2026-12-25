@@ -1,21 +1,17 @@
 name: Prefetch Tauri Windows bundle tools
 description: Cache and pre-download the NSIS and WiX toolchains that Tauri fetches at bundle time.
 
-# `tauri build --bundles nsis,msi` downloads NSIS, nsis_tauri_utils and WiX from
-# GitHub Releases into `%LOCALAPPDATA%\tauri` on first use. Those asset
-# endpoints intermittently return 504 to hosted runners, which fails a
-# 10-minute build at the very last step. Restore the tool cache and fetch
-# anything missing with retries before the build starts, so a transient
-# download error cannot discard the compile.
+# `tauri build --bundles nsis,msi` downloads NSIS and WiX from GitHub Releases
+# into `%LOCALAPPDATA%\tauri` on first use. Those asset endpoints intermittently
+# return 504 to hosted runners, which fails a 10-minute build at the very last
+# step. Restore the tool cache and fetch anything missing with retries before
+# the build starts, so a transient download error cannot discard the compile.
 #
-# Versions, cache directory names and hashes below mirror tauri-bundler
-# 2.11.0 (the bundler embedded in `@tauri-apps/cli` 2.13.0, pinned exactly in
-# apps/desktop/package.json). Source of truth:
-#   crates/tauri-bundler/src/bundle/windows/nsis/mod.rs  (tag tauri-cli-v2.13.0)
-#   crates/tauri-bundler/src/bundle/windows/msi/mod.rs
-# When the Tauri CLI is upgraded, update these constants, the cache key and the
-# desktop dependency pin together; otherwise the bundler silently re-downloads
-# into the new directory names and the prefetch no longer protects the build.
+# The versions and hashes below mirror tauri-bundler 2.12.x. They are pinned by
+# hand: apps/desktop declares `@tauri-apps/cli` with a caret (`^2.12.1`), so a
+# dependency refresh can move the bundler to different helper versions with no
+# change in our manifests. Keep these URLs, hashes and the cache key in sync
+# manually whenever the Tauri CLI / bundler is upgraded.
 
 runs:
   using: composite
@@ -29,36 +25,23 @@ runs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ env.TAURI_TOOLS_DIR }}
-        key: tauri-bundle-tools-windows-nsis-3.13-wix-3.14.1-utils-0.6.1
+        key: tauri-bundle-tools-windows-nsis-3.11-wix-3.14.1
 
     - name: Download missing bundle tools
       shell: pwsh
       env:
-        # Mirrors tauri-bundler 2.11.0 (Tauri CLI 2.13.0); sync by hand when the
-        # Tauri CLI is upgraded (see header comment).
-        NSIS_URL: https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip
-        NSIS_SHA1: DB14F8AF2EA346B786C6AE19343F61AAF5E09B8E
-        NSIS_EXE_SHA1: 6D45D4E8CCF18FE1FDAC9164058F356102A2ECF2
-        NSIS_UTILS_URL: https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.6.1/nsis_tauri_utils.zip
-        NSIS_UTILS_SHA256: 83AEDE92017AC290A7F2BD606B01950CAB2C0E88093D5F2DC9D2AE83BD94DB96
-        NSIS_UTILS_DLL_X86_UNICODE_SHA256: FC918620B9B0CF5166BF2D341E961C60A10B27161F668225E6BFF41E5371A8B9
-        NSIS_UTILS_DLL_X86_ANSI_SHA256: F4987CF181A1B52DCDCE0FC0CE5E1674BEE9B6D10BDA9BFD69E136B36D517014
-        NSIS_UTILS_DLL_AMD64_UNICODE_SHA256: 5DC24F5CEB783D7E90BFBE62548CFBB059B1CB9AD7618CBDBFA28FA5D3B992D6
+        # Hardcoded because the caret-pinned Tauri CLI does not expose these
+        # helper versions in our manifests; sync by hand (see header comment).
+        NSIS_URL: https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.11/nsis-3.11.zip
+        NSIS_SHA1: EF7FF767E5CBD9EDD22ADD3A32C9B8F4500BB10D
+        NSIS_UTILS_URL: https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll
+        NSIS_UTILS_SHA1: 75197FEE3C6A814FE035788D1C34EAD39349B860
         WIX_URL: https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip
         WIX_SHA256: 6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31
       run: |
         $ErrorActionPreference = "Stop"
         $toolsDir = Join-Path $env:LOCALAPPDATA "tauri"
         New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
-
-        function Test-FileHash {
-          param(
-            [Parameter(Mandatory = $true)][string]$Path,
-            [Parameter(Mandatory = $true)][string]$Algorithm,
-            [Parameter(Mandatory = $true)][string]$ExpectedHash
-          )
-          return (Test-Path $Path) -and ((Get-FileHash $Path -Algorithm $Algorithm).Hash -eq $ExpectedHash)
-        }
 
         function Get-VerifiedFile {
           param(
@@ -67,7 +50,7 @@ runs:
             [Parameter(Mandatory = $true)][string]$Algorithm,
             [Parameter(Mandatory = $true)][string]$ExpectedHash
           )
-          if (Test-FileHash $Destination $Algorithm $ExpectedHash) {
+          if ((Test-Path $Destination) -and ((Get-FileHash $Destination -Algorithm $Algorithm).Hash -eq $ExpectedHash)) {
             Write-Host "Using cached $(Split-Path $Destination -Leaf)"
             return
           }
@@ -88,12 +71,8 @@ runs:
           throw "Could not download $Url after 5 attempts"
         }
 
-        # Tauri 2.13 looks for NSIS-3.13/NSIS.exe and validates that file's
-        # SHA-1 before reusing the cache. Check both the required layout and the
-        # hash so a partial or stale cache is rebuilt instead of trusted.
-        $nsisDir = Join-Path $toolsDir "NSIS-3.13"
+        $nsisDir = Join-Path $toolsDir "NSIS"
         $nsisFiles = @(
-          "NSIS.exe",
           "makensis.exe",
           "Bin/makensis.exe",
           "Stubs/lzma-x86-unicode",
@@ -107,66 +86,34 @@ runs:
           "Include/Win/Propkey.nsh",
           "Include/Win/RestartManager.nsh"
         )
-        $nsisMissing = @($nsisFiles | Where-Object { -not (Test-Path (Join-Path $nsisDir $_)) })
-        $nsisExeValid = Test-FileHash (Join-Path $nsisDir "NSIS.exe") "Sha1" $env:NSIS_EXE_SHA1
-        if ($nsisMissing.Count -gt 0 -or -not $nsisExeValid) {
-          $nsisZip = Join-Path $env:RUNNER_TEMP "nsis-3.13.zip"
+        $nsisMissing = $nsisFiles | Where-Object { -not (Test-Path (Join-Path $nsisDir $_)) }
+        if ($nsisMissing) {
+          $nsisZip = Join-Path $env:RUNNER_TEMP "nsis-3.11.zip"
           Get-VerifiedFile $env:NSIS_URL $nsisZip "Sha1" $env:NSIS_SHA1
           $staging = Join-Path $env:RUNNER_TEMP "nsis-staging"
           Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
           Expand-Archive -Path $nsisZip -DestinationPath $staging -Force
           # The archive's top-level folder is versioned by tauri-bundler; do not
-          # assume it is literally `nsis-3.13`. Discover what was extracted.
+          # assume it is literally `nsis-3.11`. Discover what was extracted.
           $extracted = @(Get-ChildItem -Path $staging -Directory)
           $named = @($extracted | Where-Object { $_.Name -match '^nsis-' })
           if ($named.Count -eq 1) { $extracted = $named }
           if ($extracted.Count -ne 1) {
             throw "Expected one extracted NSIS directory in $staging, found $($extracted.Count): $($extracted.Name -join ', ')"
           }
-          if (-not (Test-FileHash (Join-Path $extracted[0].FullName "NSIS.exe") "Sha1" $env:NSIS_EXE_SHA1)) {
-            throw "Extracted NSIS.exe failed SHA-1 verification"
-          }
           if (Test-Path $nsisDir) { Remove-Item $nsisDir -Recurse -Force }
           Move-Item $extracted[0].FullName $nsisDir
         }
 
-        # Tauri 2.13 extracts nsis_tauri_utils into
-        # NSIS-plugins/nsis_tauri_utils-0.6.1/Plugins/<target>/ and verifies each
-        # DLL by SHA-256 on every build. Populate the exact layout and validate
-        # the hashes so the bundler never falls back to its own download.
-        $pluginDir = Join-Path $toolsDir "NSIS-plugins\nsis_tauri_utils-0.6.1"
-        $pluginHashes = @{
-          "x86-unicode" = $env:NSIS_UTILS_DLL_X86_UNICODE_SHA256
-          "x86-ansi" = $env:NSIS_UTILS_DLL_X86_ANSI_SHA256
-          "amd64-unicode" = $env:NSIS_UTILS_DLL_AMD64_UNICODE_SHA256
-        }
-        $pluginsValid = $true
-        foreach ($target in $pluginHashes.Keys) {
-          $dll = Join-Path $pluginDir "Plugins/$target/nsis_tauri_utils.dll"
-          if (-not (Test-FileHash $dll "Sha256" $pluginHashes[$target])) {
-            $pluginsValid = $false
-          }
-        }
-        if (-not $pluginsValid) {
-          $pluginZip = Join-Path $env:RUNNER_TEMP "nsis_tauri_utils-0.6.1.zip"
-          Get-VerifiedFile $env:NSIS_UTILS_URL $pluginZip "Sha256" $env:NSIS_UTILS_SHA256
-          $pluginStaging = Join-Path $env:RUNNER_TEMP "nsis-tauri-utils-staging"
-          Remove-Item $pluginStaging -Recurse -Force -ErrorAction SilentlyContinue
-          Expand-Archive -Path $pluginZip -DestinationPath $pluginStaging -Force
-          foreach ($target in $pluginHashes.Keys) {
-            $dll = Join-Path $pluginStaging "Plugins/$target/nsis_tauri_utils.dll"
-            if (-not (Test-FileHash $dll "Sha256" $pluginHashes[$target])) {
-              throw "Extracted nsis_tauri_utils.dll for $target failed SHA-256 verification"
-            }
-          }
-          if (Test-Path $pluginDir) { Remove-Item $pluginDir -Recurse -Force }
-          New-Item -ItemType Directory -Force -Path (Split-Path $pluginDir -Parent) | Out-Null
-          Move-Item $pluginStaging $pluginDir
+        # tauri-bundler verifies this plugin's SHA-1 on every build, so a stale
+        # or partial cache would otherwise trigger its own network download.
+        $utilsDll = Join-Path $nsisDir "Plugins/x86-unicode/additional/nsis_tauri_utils.dll"
+        if (-not ((Test-Path $utilsDll) -and ((Get-FileHash $utilsDll -Algorithm Sha1).Hash -eq $env:NSIS_UTILS_SHA1))) {
+          New-Item -ItemType Directory -Force -Path (Split-Path $utilsDll -Parent) | Out-Null
+          Get-VerifiedFile $env:NSIS_UTILS_URL $utilsDll "Sha1" $env:NSIS_UTILS_SHA1
         }
 
-        # Tauri 2.13 caches WiX under WixTools-3.14.1 (older releases used
-        # WixTools314); the old directory name would force a fresh download.
-        $wixDir = Join-Path $toolsDir "WixTools-3.14.1"
+        $wixDir = Join-Path $toolsDir "WixTools314"
         $wixFiles = @(
           "candle.exe",
           "candle.exe.config",
@@ -179,8 +126,8 @@ runs:
           "WixUIExtension.dll",
           "WixUtilExtension.dll"
         )
-        $wixMissing = @($wixFiles | Where-Object { -not (Test-Path (Join-Path $wixDir $_)) })
-        if ($wixMissing.Count -gt 0) {
+        $wixMissing = $wixFiles | Where-Object { -not (Test-Path (Join-Path $wixDir $_)) }
+        if ($wixMissing) {
           $wixZip = Join-Path $env:RUNNER_TEMP "wix314-binaries.zip"
           Get-VerifiedFile $env:WIX_URL $wixZip "Sha256" $env:WIX_SHA256
           if (Test-Path $wixDir) { Remove-Item $wixDir -Recurse -Force }

@@ -106,12 +106,10 @@ pub fn sandbox_escape_hatch_enabled() -> bool {
 
 /// The default for a fresh install and for `TerminalTool::default()`.
 ///
-/// On macOS and Linux, where the OS enforces filesystem write confinement,
-/// shells start sandboxed whenever the platform mechanism is available. On
-/// Windows the Job Object only confines the process tree (no filesystem
-/// isolation), so the sandbox stays an explicit opt-in. The developer escape
-/// hatch forces a fresh install unsandboxed and also overrides a previously
-/// stored opt-in (see [`effective_sandbox_enabled`]).
+/// Off on every platform until the user explicitly opts in from
+/// Settings → Terminal sandbox. Availability alone never enables it. The
+/// developer escape hatch keeps a fresh install unsandboxed, and now also
+/// overrides a previously stored opt-in (see [`effective_sandbox_enabled`]).
 pub fn sandbox_default_enabled() -> bool {
     sandbox_default_enabled_with(sandbox_escape_hatch_enabled(), os_sandbox_available())
 }
@@ -120,17 +118,13 @@ pub fn sandbox_default_enabled() -> bool {
 ///
 /// Split out so the regression test can cover every branch without mutating
 /// the process-global environment (which would race other tests).
-fn sandbox_default_enabled_with(escape_hatch: bool, os_available: bool) -> bool {
+fn sandbox_default_enabled_with(escape_hatch: bool, _os_available: bool) -> bool {
     if escape_hatch {
         tracing::warn!(
             "MIXD_UNSANDBOXED_TERMINAL is set: terminal shells start without OS sandboxing"
         );
-        return false;
     }
-    // Windows deliberately stays opt-in: its Job Object does not confine
-    // file writes at the OS level, so enabling it by default would overstate
-    // the protection the setting actually provides.
-    os_available && !cfg!(windows)
+    false
 }
 
 /// Resolve a *stored* `sandbox_terminal` value against the host and the escape

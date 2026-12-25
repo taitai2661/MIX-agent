@@ -55,7 +55,7 @@ pub struct ProviderRequest {
     /// Stable conversation identity for transports that need it.
     ///
     /// The ChatGPT/Codex transport uses this for `session-id` / `thread-id` and
-    /// as the prompt-cache key. OpenAI also uses it for cache routing. Keeping it separate
+    /// as the prompt-cache key. Other adapters ignore it. Keeping it separate
     /// from `model`/messages means two conversations that start with the same
     /// text never share a provider-side thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -275,44 +275,23 @@ pub enum StreamEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Usage {
-    /// Uncached input only. All three input buckets are disjoint for pricing and budgets.
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
-    /// Total prompt occupancy, including cache reads and writes, when reported.
+    /// Tokens that occupy the model's context window for this turn.
+    ///
+    /// This is not derivable from the other fields: Anthropic reports cached
+    /// tokens *alongside* `input_tokens`, while OpenAI and Gemini include the
+    /// cached tokens *inside* their prompt count. Adding `cache_read_tokens` to
+    /// `input_tokens` would therefore double-count on two of the three cloud
+    /// transports. Each adapter sets this from the provider's own prompt count
+    /// (or the sum of Anthropic's three input buckets) so the context meter is
+    /// accurate regardless of the wire format. `None` on a hand-built `Usage`
+    /// means the caller did not report it; consumers fall back to the input
+    /// buckets rather than guessing.
     #[serde(default)]
     pub context_tokens: Option<u64>,
-}
-
-impl Usage {
-    /// OpenAI and Gemini include cache reads in the reported prompt total.
-    fn from_inclusive_prompt(prompt: u64, cached: u64, output: u64) -> Self {
-        let cached = cached.min(prompt);
-        Self {
-            input_tokens: prompt - cached,
-            output_tokens: output,
-            cache_read_tokens: cached,
-            cache_write_tokens: 0,
-            context_tokens: Some(prompt),
-        }
-    }
-}
-
-#[cfg(test)]
-mod usage_tests {
-    use super::Usage;
-
-    #[test]
-    fn cached_prompt_tokens_are_counted_once() {
-        for cached in [0, 600, 1000, 1200] {
-            let usage = Usage::from_inclusive_prompt(1000, cached, 10);
-            assert_eq!(usage.input_tokens + usage.cache_read_tokens, 1000);
-            assert_eq!(usage.cache_read_tokens, cached.min(1000));
-            assert_eq!(usage.context_tokens, Some(1000));
-            assert_eq!(usage.output_tokens, 10);
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,5 +1,4 @@
 import type { StateCreator } from "zustand";
-import { noteNavigation } from "../navBridge";
 import { recordUxEvent } from "../uxEvents";
 import { getString, setString } from "../storage";
 import type { UiState } from "./mod";
@@ -167,18 +166,14 @@ export const createSurfaceSlice: StateCreator<UiState, [], [], SurfaceSlice> = (
     initialSurface === "desktop-agent" ? initialAgentMode : initialChatMode;
   return {
     view: "chat",
-    setView: (view) => {
-      set({ view });
-      noteNavigation();
-    },
+    setView: (view) => set({ view }),
     settingsTab: readSettingsTab(),
     setSettingsTab: (settingsTab) => {
       recordUxEvent("settings_opened", { tab: settingsTab });
       setString(SETTINGS_TAB_KEY, settingsTab);
       set({ settingsTab });
-      noteNavigation();
     },
-    openSettings: (tab) => {
+    openSettings: (tab) =>
       set((state) => {
         const settingsTab = tab ?? state.settingsTab;
         recordUxEvent("settings_opened", { tab: settingsTab });
@@ -186,9 +181,7 @@ export const createSurfaceSlice: StateCreator<UiState, [], [], SurfaceSlice> = (
         // default tab even when the user was deep in another section.
         setString(SETTINGS_TAB_KEY, settingsTab);
         return { view: "settings", settingsTab };
-      });
-      noteNavigation();
-    },
+      }),
     surface: initialSurface,
     setSurface: (surface) => {
       setString(SURFACE_KEY, surface);
@@ -231,7 +224,6 @@ export const createSurfaceSlice: StateCreator<UiState, [], [], SurfaceSlice> = (
           sidePanelMode: "split",
         };
       });
-      noteNavigation();
     },
     threadFilter: readThreadFilter(),
     setThreadFilter: (threadFilter) => {

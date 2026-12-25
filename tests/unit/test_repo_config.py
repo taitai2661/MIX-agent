@@ -6,7 +6,6 @@ reasons, so the duplication is asserted instead of left to drift.
 """
 
 import configparser
-import json
 import re
 import tomllib
 from pathlib import Path
@@ -92,30 +91,6 @@ def test_ruff_covers_every_python_surface():
         "packages",
     ):
         assert surface in linted, f"{surface} is not linted in CI"
-
-
-def test_windows_bundle_tool_prefetch_matches_pinned_tauri_cli():
-    # The prefetch action hardcodes tauri-bundler's NSIS/WiX tool versions and
-    # cache directory names. A CLI bump that forgets the action leaves it
-    # populating stale directories, so the bundler re-downloads at the end of
-    # the Windows build and hits the flaky asset endpoints again.
-    desktop = json.loads((ROOT / "apps/desktop/package.json").read_text(encoding="utf-8"))
-    cli_version = desktop["devDependencies"]["@tauri-apps/cli"]
-    # Exact pin only: a caret range can resolve a new bundler without a diff.
-    assert re.fullmatch(r"\d+\.\d+\.\d+", cli_version), (
-        "@tauri-apps/cli must be pinned exactly so the prefetch action stays in lockstep; "
-        f"got {cli_version!r}"
-    )
-    action = (ROOT / ".github/actions/prefetch-tauri-windows-tools/action.yml").read_text(encoding="utf-8")
-    expected = {
-        "2.13.0": ("NSIS-3.13", "WixTools-3.14.1", "nsis_tauri_utils-0.6.1"),
-    }
-    assert cli_version in expected, (
-        "Add the tauri-bundler tool markers for the new @tauri-apps/cli pin and sync "
-        ".github/actions/prefetch-tauri-windows-tools/action.yml"
-    )
-    for marker in expected[cli_version]:
-        assert marker in action, f"prefetch action is missing {marker} for @tauri-apps/cli {cli_version}"
 
 
 def test_compose_test_database_has_no_committed_password():

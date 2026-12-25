@@ -1,5 +1,3 @@
-import { clearSetup } from "./setupDraft";
-import { getString, setString } from "@/lib/storage";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   ArrowLeft,
@@ -94,21 +92,10 @@ export function Onboarding({
   onComplete: () => void;
   onDefer: () => void;
 }) {
-  const [step, setStep] = useState(() => {
-    const raw = getString("mix-setup-step");
-    return raw === "0" || raw === "1" || raw === "2" ? Number(raw) : WELCOME;
-  });
-  useEffect(() => {
-    setString("mix-setup-step", String(step));
-  }, [step]);
+  const [step, setStep] = useState(WELCOME);
   // The folder is chosen in step 2 but summarised in step 3, and step 3 has no
   // back button that would re-run the pick, so the result is held here.
-  const [projectName, setProjectName] = useState<string | null>(
-    () => getString("mix-setup-project") || null,
-  );
-  useEffect(() => {
-    setString("mix-setup-project", projectName ?? "");
-  }, [projectName]);
+  const [projectName, setProjectName] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   // A step change replaces the task surface, which used to drop focus onto
@@ -294,10 +281,7 @@ export function Onboarding({
                     {step === 2 && (
                       <StepStart
                         projectName={projectName}
-                        onStart={() => {
-                          clearSetup();
-                          onComplete();
-                        }}
+                        onStart={onComplete}
                       />
                     )}
                   </div>

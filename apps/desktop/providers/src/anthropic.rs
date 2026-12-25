@@ -220,7 +220,7 @@ impl Provider for AnthropicProvider {
         let base_url = self.base_url.trim_end_matches('/').to_string();
         let url = format!("{}/v1/messages", base_url);
 
-        let (system, mut messages) = build_messages(&req);
+        let (inlined_system, mut messages) = build_messages(&req);
         // Cache the whole prompt prefix up to the end of this turn: the next
         // step reuses it instead of paying for every earlier message again.
         if let Some(last) = messages.last_mut() {
@@ -246,6 +246,15 @@ impl Provider for AnthropicProvider {
             }
             Some(tools)
         };
+        // The block form (rather than a bare string) is what lets the system
+        // prompt carry a cache breakpoint.
+        let system = inlined_system.map(|text| {
+            vec![AnthropicSystemBlock {
+                kind: "text",
+                text,
+                cache_control: Some(CacheControl::ephemeral()),
+            }]
+        });
         let mut thinking = match req.reasoning {
             Some(ReasoningControl::Low) => Some(AnthropicThinking {
                 kind: "enabled",
@@ -494,11 +503,15 @@ fn an_sse_stream(
     }
 }
 
-fn build_messages(
-    req: &ProviderRequest,
-) -> (Option<Vec<AnthropicSystemBlock>>, Vec<AnthropicMessage>) {
+fn build_messages(req: &ProviderRequest) -> (Option<String>, Vec<AnthropicMessage>) {
     let mut out: Vec<AnthropicMessage> = Vec::new();
     let mut system_parts: Vec<String> = Vec::new();
+    if let Some(system) = req.system.as_deref() {
+        if !system.trim().is_empty() {
+            system_parts.push(system.to_string());
+        }
+    }
+
     // Tool-use ids awaited by the most recent assistant turn. A `tool` message
     // is only kept when its id appears here: a `tool_result` with no matching
     // `tool_use` is rejected by the API, and that is exactly what a truncated
@@ -611,23 +624,12 @@ fn build_messages(
     }
     out.retain(|m| !m.content.is_empty());
 
-    // Keep the breakpoint before per-step task state and compressed history.
-    let mut system = Vec::new();
-    if let Some(base) = req.system.as_ref().filter(|text| !text.trim().is_empty()) {
-        system.push(AnthropicSystemBlock {
-            kind: "text",
-            text: base.clone(),
-            cache_control: Some(CacheControl::ephemeral()),
-        });
-    }
-    if !system_parts.is_empty() {
-        system.push(AnthropicSystemBlock {
-            kind: "text",
-            text: system_parts.join("\n\n"),
-            cache_control: system.is_empty().then(CacheControl::ephemeral),
-        });
-    }
-    ((!system.is_empty()).then_some(system), out)
+    let system = if system_parts.is_empty() {
+        None
+    } else {
+        Some(system_parts.join("\n\n"))
+    };
+    (system, out)
 }
 
 impl AnthropicMessage {
@@ -866,32 +868,12 @@ mod tests {
     }
 
     #[test]
-    fn task_updates_preserve_the_cached_system_block() {
-        let blocks = |state: &str| {
-            let mut req = request(vec![
-                Message::text("system", state),
-                Message::text("user", "hi"),
-            ]);
-            req.system = Some("Stable instructions".into());
-            serde_json::to_value(build_messages(&req).0).expect("serialize system")
-        };
-        let first = blocks("planning");
-        let next = blocks("testing");
-        assert_eq!(first[0], next[0]);
-        assert_eq!(first[0]["cache_control"]["type"], "ephemeral");
-        assert_eq!(next[1]["text"], "testing");
-        assert!(next[1].get("cache_control").is_none());
-    }
-
-    #[test]
     fn system_messages_are_folded_into_the_system_field() {
         let (system, messages) = build_messages(&request(vec![
             Message::text("system", "<task_state>goal</task_state>"),
             Message::text("user", "hi"),
         ]));
-        assert!(system.expect("system text")[0]
-            .text
-            .contains("<task_state>"));
+        assert!(system.expect("system text").contains("<task_state>"));
         assert_eq!(messages.len(), 1);
     }
 

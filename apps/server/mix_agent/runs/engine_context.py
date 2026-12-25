@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 
 from mix_agent.auth.security import read_secret
 from mix_agent.context import budget as context_budget
@@ -303,11 +302,6 @@ def _persist_trace(db, run, snapshot, history, estimated, total, tool_cost, summ
     if history and history[0].get("role") == "system":
         head_text = str(history[0].get("content") or "")
     head_tokens = context_tokens.count(head_text, model_id)
-    # Cache visibility: the stable half of the head is what a provider can keep
-    # cached across steps, so record its size and a digest. A digest that keeps
-    # changing between steps of one Run is a cache regression, visible without
-    # reading provider usage.
-    stable_head, dynamic_head = head_blocks.split_cacheable(head_text)
     conversation_tokens = max(0, estimated - head_tokens)
     window = (snapshot.get("context_window_info") or {}).get("context_window")
     trace = {
@@ -319,9 +313,6 @@ def _persist_trace(db, run, snapshot, history, estimated, total, tool_cost, summ
         "estimated_input_tokens": estimated,
         "tool_schema_tokens": tool_cost,
         "head_tokens": head_tokens,
-        "head_stable_tokens": context_tokens.count(stable_head, model_id),
-        "head_dynamic_tokens": context_tokens.count(dynamic_head, model_id),
-        "head_stable_hash": hashlib.sha256(stable_head.encode("utf-8")).hexdigest()[:16],
         "conversation_tokens": conversation_tokens,
         "budget_utilization": round(estimated / total, 3) if total else None,
         "history_messages": len(history),

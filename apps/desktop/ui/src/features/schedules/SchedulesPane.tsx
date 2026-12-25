@@ -4,7 +4,6 @@ import { Clock3, Pause, Pencil, Play, X, Zap } from "lucide-react";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import { t, tf } from "@/lib/i18n";
-import { absoluteTime } from "@/lib/format";
 import type { Mode } from "@/lib/ui";
 import { Card, DataTable, Page, Row, td, tdStrong } from "@/components/layout";
 import {
@@ -45,12 +44,6 @@ export function SchedulesPane() {
   const jobs = useQuery({
     queryKey: ["schedule_jobs"],
     queryFn: api.listScheduleJobs,
-  });
-  const activeRuns = useQuery({
-    queryKey: ["active-runs"],
-    queryFn: api.listActiveRuns,
-    refetchInterval: 5_000,
-    refetchIntervalInBackground: false,
   });
   const models = useModels();
   const [draftName, setDraftName] = useState("");
@@ -170,20 +163,6 @@ export function SchedulesPane() {
     !draftPrompt.trim() ||
     !!cronError;
 
-  const jobList = jobs.data ?? [];
-  const enabledCount = jobList.filter((job) => job.enabled).length;
-  const stoppedCount = jobList.length - enabledCount;
-  const nextRuns = jobList
-    .filter((job) => job.enabled && job.next_run_at)
-    .map((job) => Date.parse(job.next_run_at!))
-    .filter((at) => Number.isFinite(at))
-    .sort((a, b) => a - b);
-  const nextRunLabel =
-    nextRuns.length > 0
-      ? absoluteTime(new Date(nextRuns[0]).toISOString())
-      : "—";
-  const runningCount = activeRuns.data?.length ?? 0;
-
   return (
     <Page
       title={t("スケジュール")}
@@ -207,32 +186,6 @@ export function SchedulesPane() {
           </div>
         </Alert>
       )}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="flex flex-col gap-1 rounded-xl border border-line bg-surface px-4 py-3 shadow-xs">
-          <span className="text-2xs text-faint">{t("有効なジョブ")}</span>
-          <span className="font-mono text-2xl leading-tight tabular-nums text-fg">
-            {enabledCount}
-          </span>
-        </div>
-        <div className="flex flex-col gap-1 rounded-xl border border-line bg-surface px-4 py-3 shadow-xs">
-          <span className="text-2xs text-faint">{t("停止中")}</span>
-          <span className="font-mono text-2xl leading-tight tabular-nums text-fg">
-            {stoppedCount}
-          </span>
-        </div>
-        <div className="flex flex-col gap-1 rounded-xl border border-line bg-surface px-4 py-3 shadow-xs">
-          <span className="text-2xs text-faint">{t("次回の実行")}</span>
-          <span className="truncate text-sm leading-7 font-medium text-fg">
-            {nextRunLabel}
-          </span>
-        </div>
-        <div className="flex flex-col gap-1 rounded-xl border border-line bg-surface px-4 py-3 shadow-xs">
-          <span className="text-2xs text-faint">{t("実行中のRun")}</span>
-          <span className="font-mono text-2xl leading-tight tabular-nums text-fg">
-            {runningCount}
-          </span>
-        </div>
-      </div>
       <Card
         title={editingId ? t("ジョブを編集") : t("定期ジョブを追加")}
         icon={<Clock3 size={13} />}
@@ -269,21 +222,14 @@ export function SchedulesPane() {
         {cronError && <ErrorBox error={cronError} />}
         {preview && (
           <p className="m-0 text-xs text-muted">
-            {t("次回")} ({Intl.DateTimeFormat().resolvedOptions().timeZone}):{" "}
+            {t("次回")}:{" "}
             {preview
               .slice(0, 3)
               .map((ts) => {
                 const date = new Date(ts);
                 return Number.isNaN(date.getTime())
                   ? "—"
-                  : date.toLocaleString(undefined, {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      timeZoneName: "short",
-                    });
+                  : date.toLocaleString();
               })
               .join(" · ")}
           </p>

@@ -63,8 +63,6 @@ COPY experiments/ /workspace/experiments/
 # instead of being silently absent under /workspace.
 COPY pytest.ini ruff.toml compose.yaml thresholds.yaml /workspace/
 COPY apps/server/pyproject.toml /workspace/apps/server/pyproject.toml
-COPY apps/desktop/package.json /workspace/apps/desktop/package.json
-COPY .github/actions/prefetch-tauri-windows-tools/action.yml /workspace/.github/actions/prefetch-tauri-windows-tools/action.yml
 COPY .github/workflows/ci.yml /workspace/.github/workflows/ci.yml
 # tests/unit/test_gate_scripts.py imports scripts/check-async-db.py through
 # importlib; without the gate scripts in the image pytest fails at collection.

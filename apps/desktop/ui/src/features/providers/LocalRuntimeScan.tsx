@@ -139,11 +139,7 @@ export function LocalRuntimeScan({
           onClick={() => void scan.refetch()}
         >
           {scan.isFetching ? <Spinner size={12} /> : <Radar size={12} />}
-          {scan.isFetching
-            ? t("検出中…")
-            : scan.data && !scan.data.any_online
-              ? t("再検出")
-              : t("検出")}
+          {scan.isFetching ? t("検出中…") : t("検出")}
         </Button>
         {intro && !scan.data && !scan.isFetching && (
           <span className="text-xs text-muted">{intro}</span>

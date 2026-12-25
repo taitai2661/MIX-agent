@@ -5,17 +5,20 @@ description: Fail unless every required workflow has a completed, successful pus
 # pull_request runs for the same SHA (including feature-branch PRs). Accepting
 # any `success` run therefore lets a never-landed feature branch publish a
 # release. Pin all four fields and check every required workflow explicitly.
-# The caller needs actions: read. All main jobs must pass, including matrix jobs.
+#
+# Requires `actions: read` on the calling job (the release preflights already
+# declare it). `validate-release.yml` is triggered on push to main as well as
+# on pull_request so that its run for the tagged SHA exists here.
+#
+# A workflow run can be `success` while some of its jobs failed (for example a
+# `continue-on-error` gate), so the matching run's jobs are fetched and checked
+# individually. Unreadable job lists and empty job lists fail closed.
 
 inputs:
   workflows:
     description: Comma-separated workflow file names that must all be green.
     required: false
-    default: "ci.yml"
-  sha:
-    description: Commit SHA whose push-to-main runs must be green. Defaults to github.sha (the tagged commit).
-    required: false
-    default: ""
+    default: "ci.yml,validate-release.yml"
 
 runs:
   using: composite
@@ -25,7 +28,7 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         WORKFLOWS: ${{ inputs.workflows }}
-        TARGET_SHA: ${{ inputs.sha != '' && inputs.sha || github.sha }}
+        TARGET_SHA: ${{ github.sha }}
         TARGET_REPO: ${{ github.repository }}
       run: |
         set -euo pipefail
@@ -67,17 +70,16 @@ runs:
                 echo "::error::$workflow run $run_id reported no jobs. Refusing to publish."
                 failed=1
               else
-                # Every job must be `success`; `skipped` (including a job
-                # skipped by a path filter) and null for an unfinished job
-                # both block the release.
+                # `skipped` is legitimate for conditional jobs; anything else
+                # (including null for an unfinished job) blocks the release.
                 not_green="$(printf '%s' "$jobs" | jq -c '[.[] | select(
-                  .conclusion != "success") |
+                  .conclusion != "success" and .conclusion != "skipped") |
                   {name: .name, conclusion: .conclusion}]')"
                 if [[ "$not_green" != "[]" ]]; then
                   echo "::error::$workflow run $run_id has non-green jobs: $not_green. Refusing to publish."
                   failed=1
                 else
-                  echo "All $job_count jobs in $workflow run $run_id are green."
+                  echo "All $job_count jobs in $workflow run $run_id are green or legitimately skipped."
                 fi
               fi
             fi

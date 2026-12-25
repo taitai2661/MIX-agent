@@ -1,3 +1,11 @@
+/// Composer toolbar: attach / mention / mode controls on the left, model,
+/// project, voice and send/stop actions on the right.
+///
+/// Fixed toolbar: every control is always rendered with truncation, so the row
+/// never gains or loses buttons while the window or side panels move.
+/// (Container queries used to hide the mode label / project picker below
+/// 18–24rem, which flickered the whole row during every panel drag.)
+
 import {
   ArrowUp,
   AtSign,
@@ -5,14 +13,13 @@ import {
   Check,
   Mic,
   Paperclip,
-  Plus,
   Square,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { chord } from "@/lib/platform";
 import type { SendShortcut } from "@/lib/ui";
-import type { ModelView, ProviderView } from "@/lib/types";
+import type { ModelView, ProjectView, ProviderView } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,7 +34,7 @@ import { ALL_MODES } from "./composerModes";
 import type { ComposerMode } from "./composerTypes";
 import { LocalRuntimeStatusChip } from "./LocalRuntimeStatusChip";
 import { ModelPicker } from "./ModelPicker";
-
+import { ProjectMenu } from "./ProjectMenu";
 import { MAX_ATTACHMENTS } from "./useAttachments";
 
 interface ComposerToolbarProps {
@@ -39,8 +46,12 @@ interface ComposerToolbarProps {
   modelId: string;
   setModelId: (id: string) => void;
   providers: ProviderView[];
+  projects: ProjectView[];
+  projectId: string | null;
+  onProjectChange?: (id: string | null) => void;
+  onCreateProject?: (name: string) => Promise<string | null>;
   modelsPending: boolean;
-
+  projectsPending: boolean;
   attachmentCount: number;
   attaching: boolean;
   onAttach: () => void | Promise<void>;
@@ -67,8 +78,6 @@ interface ComposerToolbarProps {
   onStop: () => void;
 }
 
-const TOOL_BUTTON = "shrink-0 text-muted hover:text-fg";
-
 export function ComposerToolbar({
   mode,
   setMode,
@@ -77,8 +86,12 @@ export function ComposerToolbar({
   modelId,
   setModelId,
   providers,
+  projects,
+  projectId,
+  onProjectChange,
+  onCreateProject,
   modelsPending,
-
+  projectsPending,
   attachmentCount,
   attaching,
   onAttach,
@@ -101,85 +114,83 @@ export function ComposerToolbar({
   onStop,
 }: ComposerToolbarProps) {
   // Narrow the master mode list down to what the active surface allows. When
-  // the surface only allows one mode we show a static tag instead of a menu.
+  // the surface only allows one mode we hide the dropdown entirely below.
   const MODES =
     allowedModes && allowedModes.length > 0
       ? ALL_MODES.filter((m) => allowedModes.includes(m.id))
       : ALL_MODES;
   const activeMode = MODES.find((m) => m.id === mode) ?? MODES[0];
-  const full = attaching || attachmentCount >= MAX_ATTACHMENTS;
+  // Project context only matters for the agent surface; chat surface hides
+  // the picker to keep the toolbar minimal.
+  const showProjectPicker = MODES.some((m) => m.id === "agent");
+
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1 px-2 pt-1 pb-2">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("添付と参照")}
-            title={t("添付と参照")}
-            className={cn(TOOL_BUTTON, "rounded-full bg-hover")}
-          >
-            {attaching ? <Spinner size={12} /> : <Plus size={16} />}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          side="top"
-          onCloseAutoFocus={(event) => {
-            if (document.activeElement instanceof HTMLTextAreaElement)
-              event.preventDefault();
-          }}
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-2 border-t border-line px-3 pt-2 pb-2">
+      <Button
+        variant="ghost"
+        size="icon"
+        onClick={() => void onAttach()}
+        disabled={attaching || attachmentCount >= MAX_ATTACHMENTS}
+        title={`${t("画像を添付")} — ${t("貼り付け・ドロップにも対応")}`}
+        aria-label={t("画像を添付")}
+        className="shrink-0 rounded-full"
+      >
+        {attaching ? <Spinner size={16} /> : <Paperclip size={16} />}
+      </Button>
+
+      {onScreenshot && (
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => void onScreenshot()}
+          disabled={
+            !screenshotAvailable ||
+            attaching ||
+            attachmentCount >= MAX_ATTACHMENTS
+          }
+          title={
+            screenshotAvailable
+              ? `${t("スクショを撮って添付")} — ${t("共有する画面を選択")}`
+              : t("この環境では画面キャプチャに対応していません")
+          }
+          aria-label={t("スクショを撮って添付")}
+          className="shrink-0 rounded-full"
         >
-          <DropdownMenuItem
-            disabled={full}
-            onSelect={() => void onAttach()}
-            description={t("貼り付け・ドロップにも対応")}
-          >
-            <Paperclip size={16} />
-            {t("画像を添付")}
-          </DropdownMenuItem>
-          {onScreenshot && (
-            <DropdownMenuItem
-              disabled={!screenshotAvailable || full}
-              onSelect={() => void onScreenshot()}
-              description={
-                screenshotAvailable
-                  ? t("共有する画面を選択")
-                  : t("この環境では画面キャプチャに対応していません")
-              }
-            >
-              <Camera size={16} />
-              {t("スクショを撮って添付")}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem
-            description={t(
-              "@ でファイル・スキル・エージェント・メモリを参照できます",
-            )}
-            onSelect={onInsertMention}
-          >
-            <AtSign size={16} />
-            {t("ファイル・スキルを参照")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {/* Run mode — the single mode control. */}
+          <Camera size={16} />
+        </Button>
+      )}
+
+      <Button
+        variant="ghost"
+        size="icon"
+        onClick={onInsertMention}
+        title={t("@ でファイル・スキル・エージェント・メモリを参照できます")}
+        aria-label={t(
+          "@ でファイル・スキル・エージェント・メモリを参照できます",
+        )}
+        className="shrink-0 rounded-full"
+      >
+        <AtSign size={16} />
+      </Button>
+
       {MODES.length > 1 ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <DropdownMenuTriggerButton
               aria-label={t("モード")}
               title={t(activeMode.label)}
-              className="h-8 max-w-32 shrink-0 border-transparent bg-transparent px-2 text-muted hover:bg-hover hover:text-fg sm:max-w-48"
+              className="max-w-28 shrink rounded-full border-transparent bg-transparent hover:bg-hover sm:max-w-56"
             >
               <activeMode.Icon
                 size={13}
-                className="shrink-0"
+                className="shrink-0 text-muted"
                 aria-hidden="true"
               />
               {/* Always visible with truncation: hiding the label at narrow
                   widths used to reflow the whole toolbar mid-resize. */}
-              <span className="min-w-0 truncate">{t(activeMode.label)}</span>
+              <span className="min-w-0 max-w-20 truncate">
+                {t(activeMode.label)}
+              </span>
             </DropdownMenuTriggerButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
@@ -210,22 +221,24 @@ export function ComposerToolbar({
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
-        // Single-mode surface (e.g. desktop-agent → "agent"): render a static
-        // tag so the toolbar still announces what mode is active.
+        // Single-mode surface (e.g. desktop-agent → "agent"): render a
+        // static badge so the toolbar still announces what mode is active.
         <span
           title={t(activeMode.label)}
-          className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 px-2 text-xs font-medium text-fg"
+          className="inline-flex h-control min-w-0 shrink items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-fg"
         >
           <activeMode.Icon
             size={13}
             className="shrink-0 text-muted"
             aria-hidden="true"
           />
-          <span className="min-w-0 truncate">{t(activeMode.label)}</span>
+          <span className="min-w-0 max-w-20 truncate">
+            {t(activeMode.label)}
+          </span>
         </span>
       )}
 
-      <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-1 gap-y-1">
+      <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 gap-y-2">
         <ModelPicker
           models={models}
           value={modelId}
@@ -243,17 +256,27 @@ export function ComposerToolbar({
               providers={providers}
             />
           }
-          className="h-8 min-w-24 max-w-40 shrink border-transparent bg-transparent px-1.5 text-muted hover:bg-hover hover:text-fg sm:max-w-44 sm:px-2"
+          className="max-w-32 min-w-0 flex-1 rounded-full sm:max-w-44 sm:flex-none"
         />
 
-        <span
-          aria-hidden="true"
-          className="mx-0.5 hidden h-5 w-px shrink-0 bg-line min-[480px]:block"
-        />
+        {showProjectPicker && (
+          <ProjectMenu
+            projects={projects}
+            projectId={projectId}
+            onProjectChange={onProjectChange}
+            onCreateProject={onCreateProject}
+            pending={projectsPending}
+          />
+        )}
+
+        {/* Thin divider groups the text controls (left) from the voice +
+            send actions (right), so the model name, mic and send button no
+            longer read as one crowded run. */}
+        <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line" />
 
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           onClick={toggleVoiceInput}
           disabled={!speechSupported}
           title={
@@ -263,22 +286,19 @@ export function ComposerToolbar({
           }
           aria-label={t("音声入力")}
           aria-disabled={!speechSupported}
-          className={cn(
-            "shrink-0",
-            listening ? "relative text-fg" : TOOL_BUTTON,
-          )}
+          className={cn("shrink-0 rounded-full", listening && "relative")}
         >
           <Mic size={16} />
           {listening && (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-md border border-current opacity-60 animate-mix-pulse motion-reduce:animate-none"
+              className="pointer-events-none absolute inset-0 rounded-full border border-current opacity-60 animate-mix-pulse motion-reduce:animate-none"
             />
           )}
         </Button>
 
-        {/* Stop and send share one `size="icon"` slot, so both glyphs are the
-            same 16px and swapping between them does not shift the row. */}
+        {/* Stop and send share one `size="icon"` slot, so both glyphs are
+            the same 18px and swapping between them does not shift the row. */}
         {busy ? (
           <div className="flex shrink-0 items-center gap-1.5">
             {canSteer && (
@@ -299,7 +319,7 @@ export function ComposerToolbar({
               onClick={onStop}
               aria-label={t("停止")}
               title={t("停止")}
-              className="shrink-0 rounded-full shadow-xs"
+              className="shrink-0 rounded-full bg-surface text-fg shadow-xs"
             >
               <Square size={16} />
             </Button>
@@ -324,7 +344,7 @@ export function ComposerToolbar({
               sendDisabledReason ??
               `${t("送信")} (${sendShortcut === "modifier" ? chord("Mod", "Enter") : "Enter"})`
             }
-            className="shrink-0 rounded-full bg-brand text-on-solid hover:bg-brand-hover active:scale-95 disabled:bg-active disabled:text-faint"
+            className="shrink-0 rounded-full bg-brand text-on-solid hover:bg-brand-hover disabled:bg-active disabled:text-faint"
           >
             <ArrowUp size={16} />
           </Button>

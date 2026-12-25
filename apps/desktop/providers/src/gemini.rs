@@ -372,11 +372,17 @@ fn ge_sse_stream(
                     Err(_) => continue,
                 };
                 if let Some(u) = chunk.usage_metadata {
-                    usage = Some(Usage::from_inclusive_prompt(
-                        u.prompt_token_count,
-                        u.cached_content_token_count,
-                        u.candidates_token_count.saturating_add(u.thoughts_token_count),
-                    ));
+                    usage = Some(Usage {
+                        input_tokens: u.prompt_token_count,
+                        // Thinking tokens are neither prompt nor cache tokens;
+                        // they belong in the output count.
+                        output_tokens: u.candidates_token_count + u.thoughts_token_count,
+                        cache_read_tokens: u.cached_content_token_count,
+                        cache_write_tokens: 0,
+                        // Gemini's prompt count already includes cached
+                        // content tokens.
+                        context_tokens: Some(u.prompt_token_count),
+                    });
                 }
                 for candidate in chunk.candidates {
                     if let Some(content) = candidate.content {

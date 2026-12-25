@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type Ref } from "react";
-import { DEFAULT_RIGHT_PANEL_WIDTH } from "@/lib/ui/panel";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { prefersReducedMotion } from "@/lib/motion";
@@ -205,11 +204,7 @@ export function RightPanel({
       label={t("サイドパネルの幅を変更")}
       onChange={setResizingWidth}
       onCommit={commitWidth}
-      onReset={
-        rightPanel === "browser"
-          ? resetBrowserRatio
-          : () => commitWidth(DEFAULT_RIGHT_PANEL_WIDTH)
-      }
+      onReset={rightPanel === "browser" ? resetBrowserRatio : undefined}
       edge="left"
     />
   );

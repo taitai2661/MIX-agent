@@ -20,14 +20,7 @@ fn settings_and_terminal_agree_on_the_sandbox_default() {
         mixd_tools::terminal::sandbox_default_enabled()
     );
     // Windows deliberately stays off: a Job Object is not filesystem
-    // confinement, and `sandbox_status` must say so explicitly. Everywhere
-    // else the default tracks OS write-confinement availability.
-    if !cfg!(windows) {
-        assert_eq!(
-            SettingsView::default().sandbox_terminal,
-            mixd_tools::terminal::os_sandbox_available()
-        );
-    }
+    // confinement, and `sandbox_status` must say so explicitly.
     let status = sandbox_status();
     if cfg!(windows) {
         assert!(!SettingsView::default().sandbox_terminal);

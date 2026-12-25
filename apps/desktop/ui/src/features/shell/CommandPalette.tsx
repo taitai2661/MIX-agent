@@ -9,11 +9,8 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import {
   AppWindow,
-  ArrowLeft,
-  ArrowRight,
   Bot,
   CornerDownLeft,
-  FileCode,
   FolderTree,
   GitCompareArrows,
   Globe,
@@ -32,11 +29,9 @@ import { t } from "@/lib/i18n";
 import { chord, isMacPlatform } from "@/lib/platform";
 import {
   MODELS_QUERY_KEY,
-  useActiveProject,
   useConversationSearch,
   useRecentConversations,
 } from "@/lib/queries";
-import { useThrottledValue } from "@/lib/useThrottledValue";
 import {
   loadPaletteUsage,
   rankByFrecency,
@@ -74,8 +69,7 @@ interface PaletteItem {
     | "settings"
     | "model"
     | "thread"
-    | "message"
-    | "file";
+    | "message";
   run: () => void;
 }
 
@@ -87,7 +81,6 @@ const KIND_LABEL: Record<PaletteItem["kind"], string> = {
   model: "モデル",
   thread: "スレッド",
   message: "メッセージ",
-  file: "ファイル",
 };
 
 /** Subsequence fuzzy match: `mdl` matches "model". Case-insensitive. */
@@ -130,7 +123,6 @@ const SETTINGS_TARGETS: { tab: SettingsTab; label: string }[] = [
 ];
 
 export function CommandPalette() {
-  const deletingIds = useUi((s) => s.deletingIds);
   const open = useUi((s) => s.paletteOpen);
   const setOpen = useUi((s) => s.setPaletteOpen);
   const setView = useUi((s) => s.setView);
@@ -144,27 +136,11 @@ export function CommandPalette() {
   const addUnifiedTab = useUi((s) => s.addUnifiedTab);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const toggleFileTree = useUi((s) => s.toggleFileTree);
-  const goBack = useUi((s) => s.goBack);
-  const goForward = useUi((s) => s.goForward);
-  const canGoBack = useUi((s) => s.navPast.length > 0);
-  const canGoForward = useUi((s) => s.navFuture.length > 0);
   const locale = useUi((s) => s.locale);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const [usage, setUsage] = useState<PaletteUsage>(() => loadPaletteUsage());
   const deferredQuery = useDeferredValue(query);
-  // Files come from the active project's workspace. The walk is throttled and
-  // only runs for a non-empty query so opening the palette stays instant.
-  const activeProject = useActiveProject();
-  const rootPath = activeProject?.rootPath ?? null;
-  const trimmedQuery = deferredQuery.trim();
-  const fileQuery = useThrottledValue(trimmedQuery, 140);
-  const workspaceFiles = useQuery({
-    queryKey: ["palette_workspace_files", rootPath, fileQuery],
-    queryFn: () => api.findWorkspaceFiles(rootPath!, fileQuery, 12),
-    enabled: open && !!rootPath && fileQuery.length > 0,
-    staleTime: 5_000,
-  });
 
   // Title search is server-side, so it covers every thread rather than the
   // first page the palette happened to receive. With no query the recent
@@ -220,72 +196,44 @@ export function CommandPalette() {
     const threadRows = deferredQuery.trim()
       ? (titleSearch.data ?? [])
       : (recent.data?.items ?? []);
-    const threads: PaletteItem[] = threadRows
-      .filter((c) => !deletingIds.has(c.id))
-      .map((c) => ({
-        id: `thread:${c.id}`,
-        label: c.title,
-        hint: t(
-          c.mode === "agent"
-            ? "自動実行"
-            : c.mode === "plan"
-              ? "計画"
-              : c.mode === "thinking"
-                ? "思考"
-                : "チャット",
-        ),
-        icon: <MessageSquare size={15} />,
-        kind: "thread",
-        run: () => {
-          setSurface(surfaceForMode(c.mode));
-          setConversationId(c.id);
-          setView("chat");
-        },
-      }));
+    const threads: PaletteItem[] = threadRows.map((c) => ({
+      id: `thread:${c.id}`,
+      label: c.title,
+      hint: t(
+        c.mode === "agent"
+          ? "自動実行"
+          : c.mode === "plan"
+            ? "計画"
+            : c.mode === "thinking"
+              ? "思考"
+              : "チャット",
+      ),
+      icon: <MessageSquare size={15} />,
+      kind: "thread",
+      run: () => {
+        setSurface(surfaceForMode(c.mode));
+        setConversationId(c.id);
+        setView("chat");
+      },
+    }));
     // Full-text hits are only shown once the query is indexable; otherwise the
     // title filter still gives immediate feedback while typing.
     const messageHits: PaletteItem[] =
       deferredQuery.trim().length >= 3
-        ? (messageSearch.data ?? [])
-            .filter((hit) => !deletingIds.has(hit.conversation_id))
-            .map((hit) => ({
-              id: `message:${hit.message_id}`,
-              label:
-                hit.excerpt.replace(/\s+/g, " ").trim().slice(0, 96) ||
-                hit.conversation_title,
-              hint: hit.conversation_title,
-              icon: <MessageSquare size={15} />,
-              kind: "message",
-              run: () => {
-                setSurface(surfaceForMode(hit.conversation_mode));
-                setConversationId(hit.conversation_id);
-                setView("chat");
-              },
-            }))
-        : [];
-    const fileHits: PaletteItem[] =
-      rootPath && fileQuery.length > 0 && fileQuery === trimmedQuery
-        ? (workspaceFiles.data ?? []).slice(0, 12).map((path) => {
-            const slash = path.lastIndexOf("/");
-            const name = slash >= 0 ? path.slice(slash + 1) : path;
-            const dir = slash > 0 ? path.slice(0, slash) : "";
-            return {
-              id: `file:${path}`,
-              label: name,
-              hint: dir || activeProject?.name,
-              icon: <FileCode size={15} />,
-              kind: "file" as const,
-              run: () => {
-                // A file preview lives on the agent workspace; opening one
-                // from Chat switches there so the panel is actually rendered.
-                if (useUi.getState().surface !== "desktop-agent") {
-                  setSurface("desktop-agent");
-                }
-                if (useUi.getState().view !== "chat") setView("chat");
-                useUi.getState().openFilePreview(path);
-              },
-            };
-          })
+        ? (messageSearch.data ?? []).map((hit) => ({
+            id: `message:${hit.message_id}`,
+            label:
+              hit.excerpt.replace(/\s+/g, " ").trim().slice(0, 96) ||
+              hit.conversation_title,
+            hint: hit.conversation_title,
+            icon: <MessageSquare size={15} />,
+            kind: "message",
+            run: () => {
+              setSurface(surfaceForMode(hit.conversation_mode));
+              setConversationId(hit.conversation_id);
+              setView("chat");
+            },
+          }))
         : [];
     const surfaces: PaletteItem[] = (
       ["chat", "desktop-agent"] as Surface[]
@@ -311,30 +259,6 @@ export function CommandPalette() {
         },
       }));
     return [
-      ...(canGoBack
-        ? [
-            {
-              id: "action:back",
-              label: t("前の画面に戻る"),
-              keys: chord("Mod", "["),
-              icon: <ArrowLeft size={15} />,
-              kind: "action" as const,
-              run: goBack,
-            },
-          ]
-        : []),
-      ...(canGoForward
-        ? [
-            {
-              id: "action:forward",
-              label: t("次の画面に進む"),
-              keys: chord("Mod", "]"),
-              icon: <ArrowRight size={15} />,
-              kind: "action" as const,
-              run: goForward,
-            },
-          ]
-        : []),
       {
         id: "action:new-thread",
         label: t("新規スレッド"),
@@ -428,7 +352,6 @@ export function CommandPalette() {
       // show five commands and two workspace switches while the history — the
       // thing users actually search for — sat below the fold.
       ...threads,
-      ...fileHits,
       ...messageHits,
       ...surfaces,
       ...views,
@@ -436,7 +359,6 @@ export function CommandPalette() {
       ...modelItems,
     ];
   }, [
-    deletingIds,
     titleSearch.data,
     recent.data?.items,
     messageSearch.data,
@@ -453,15 +375,6 @@ export function CommandPalette() {
     addUnifiedTab,
     toggleSidebar,
     toggleFileTree,
-    goBack,
-    goForward,
-    canGoBack,
-    canGoForward,
-    rootPath,
-    activeProject?.name,
-    fileQuery,
-    trimmedQuery,
-    workspaceFiles.data,
     locale,
   ]);
 
@@ -471,31 +384,23 @@ export function CommandPalette() {
     // capped number of previously-used rows, so the primary actions stay near
     // the top even after months of use.
     if (!q) return rankByFrecency(items, usage).slice(0, 12);
-    // Full-text message hits and workspace file hits are already matched by
-    // their source. Applying the generic substring/fuzzy test again dropped OR
-    // hits whose excerpt or directory did not contain the whole query. Keep
-    // them out of that filter and append them after exact command/title matches.
-    const searchHits = items.filter(
-      (item) => item.kind === "message" || item.kind === "file",
-    );
+    // Full-text message hits are already matched by SQLite. Applying the
+    // generic substring/fuzzy test again dropped OR hits whose excerpt did not
+    // contain the whole query (e.g. "hello" for "hello world"). Keep them out
+    // of that filter and append them after exact command/title matches.
+    const searchHits = items.filter((item) => item.kind === "message");
     // Substring matches rank first, subsequence fuzzy matches follow — a
     // short typo-tolerant query still finds the row instead of an empty list.
     const exact: PaletteItem[] = [];
     const fuzzy: PaletteItem[] = [];
     for (const item of items) {
-      if (item.kind === "message" || item.kind === "file") continue;
+      if (item.kind === "message") continue;
       const label = item.label.toLowerCase();
-      if (
-        label.includes(q) ||
-        actionAliases[item.id]?.some((alias) => alias.includes(q))
-      )
-        exact.push(item);
+      if (label.includes(q)) exact.push(item);
       else if (fuzzyMatch(label, q)) fuzzy.push(item);
       if (exact.length + fuzzy.length >= 20) break;
     }
-    // Keep a slot budget for the backend-matched file and message hits so a
-    // broad query with many command matches cannot crowd them out entirely.
-    return [...exact.slice(0, 10), ...searchHits, ...fuzzy].slice(0, 20);
+    return [...exact, ...searchHits, ...fuzzy].slice(0, 20);
   }, [items, query, usage]);
 
   // Record the activation before running it: a command that opens another
@@ -537,12 +442,7 @@ export function CommandPalette() {
   const threadPending = deferredQuery.trim()
     ? titleSearch.isPending
     : recent.isPending;
-  const filePending =
-    !!rootPath &&
-    trimmedQuery.length > 0 &&
-    (fileQuery !== trimmedQuery || workspaceFiles.isPending);
-  const pending =
-    threadPending || models.isPending || (filtered.length === 0 && filePending);
+  const pending = threadPending || models.isPending;
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
@@ -581,11 +481,7 @@ export function CommandPalette() {
       >
         <DialogTitle className="sr-only">{t("コマンドパレット")}</DialogTitle>
         <DialogDescription className="sr-only">
-          {t(
-            rootPath
-              ? "コマンドやスレッド、ファイルを検索します。"
-              : "コマンドやスレッドを検索します。",
-          )}
+          {t("コマンドやスレッドを検索します。")}
         </DialogDescription>
         <div className="flex shrink-0 items-center gap-2.5 border-b border-line bg-inset px-3.5">
           <Search
@@ -603,16 +499,8 @@ export function CommandPalette() {
             aria-controls="palette-listbox"
             aria-activedescendant={filtered.length > 0 ? activeId : undefined}
             aria-autocomplete="list"
-            aria-label={t(
-              rootPath
-                ? "スレッド・メッセージ・コマンド・ファイルを検索…"
-                : "スレッド・メッセージ・コマンドを検索…",
-            )}
-            placeholder={t(
-              rootPath
-                ? "スレッド・メッセージ・コマンド・ファイルを検索…"
-                : "スレッド・メッセージ・コマンドを検索…",
-            )}
+            aria-label={t("スレッド・メッセージ・コマンドを検索…")}
+            placeholder={t("スレッド・メッセージ・コマンドを検索…")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKey}
@@ -723,15 +611,3 @@ export function CommandPalette() {
     </Dialog>
   );
 }
-
-const actionAliases: Record<string, string[]> = {
-  "action:review-changes": ["差分", "変更", "diff", "git", "changes"],
-  "action:new-thread": ["チャット", "会話", "new chat", "thread"],
-  "action:toggle-sidebar": ["sidebar", "サイドバー"],
-  "action:toggle-file-tree": ["explorer", "ファイル", "file tree"],
-  "action:open-browser": ["web", "ブラウザ", "browser"],
-  "action:new-terminal": ["shell", "terminal", "シェル", "端末"],
-  "action:settings": ["環境設定", "preferences", "settings"],
-  "action:shortcuts": ["キー操作", "keybindings", "shortcuts"],
-  "action:new-window": ["window", "ウィンドウ"],
-};

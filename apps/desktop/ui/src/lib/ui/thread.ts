@@ -1,5 +1,4 @@
 import type { StateCreator } from "zustand";
-import { noteNavigation } from "../navBridge";
 import { getString, removeKey, setString } from "../storage";
 import { readSurface } from "./surface";
 import type { UiState } from "./mod";
@@ -41,7 +40,6 @@ export interface ThreadSlice {
 
 export const createThreadSlice: StateCreator<UiState, [], [], ThreadSlice> = (
   set,
-  get,
 ) => {
   const initialSurface = readSurface();
   const initialChatConv = readStoredConversation(CHAT_CONVERSATION_KEY);
@@ -52,8 +50,7 @@ export const createThreadSlice: StateCreator<UiState, [], [], ThreadSlice> = (
     conversationId: initialConv,
     chatConversationId: initialChatConv,
     agentConversationId: initialAgentConv,
-    setConversationId: (id) => {
-      if (id && get().deletingIds.has(id)) return;
+    setConversationId: (id) =>
       set((state) => {
         // The Activity/Diff/File panels describe one thread. Leaving their
         // targets in place while switching threads showed the previous task's
@@ -86,13 +83,11 @@ export const createThreadSlice: StateCreator<UiState, [], [], ThreadSlice> = (
             ...cleared,
           };
         }
-      });
-      noteNavigation();
-    },
+      }),
     newThreadDraft: false,
     chatNewThreadDraft: false,
     agentNewThreadDraft: false,
-    startNewThread: () => {
+    startNewThread: () =>
       set((state) => {
         const cleared = {
           activityRunId: null,
@@ -118,34 +113,27 @@ export const createThreadSlice: StateCreator<UiState, [], [], ThreadSlice> = (
           newThreadDraft: true,
           ...cleared,
         };
-      });
-      noteNavigation();
-    },
+      }),
     setChatConversationId: (id) => {
-      if (id && get().deletingIds.has(id)) return;
       if (id) setString(CHAT_CONVERSATION_KEY, id);
       else removeKey(CHAT_CONVERSATION_KEY);
       set((state) => ({
         chatConversationId: id,
         chatNewThreadDraft: false,
-        newThreadDraft: state.surface === "chat" ? false : state.newThreadDraft,
+        newThreadDraft: false,
         conversationId: state.surface === "chat" ? id : state.conversationId,
       }));
-      noteNavigation();
     },
     setAgentConversationId: (id) => {
-      if (id && get().deletingIds.has(id)) return;
       if (id) setString(AGENT_CONVERSATION_KEY, id);
       else removeKey(AGENT_CONVERSATION_KEY);
       set((state) => ({
         agentConversationId: id,
         agentNewThreadDraft: false,
-        newThreadDraft:
-          state.surface === "desktop-agent" ? false : state.newThreadDraft,
+        newThreadDraft: false,
         conversationId:
           state.surface === "desktop-agent" ? id : state.conversationId,
       }));
-      noteNavigation();
     },
     runId: null,
     setRunId: (id) => set({ runId: id }),

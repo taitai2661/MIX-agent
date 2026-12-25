@@ -128,15 +128,6 @@ export function ResizableHandle({
         "after:bg-transparent after:transition-colors hover:after:bg-brand/50",
         "focus-visible:after:bg-brand focus-visible:after:w-0.5 data-[dragging=true]:after:bg-brand data-[dragging=true]:after:w-0.5",
       )}
-    >
-      {dragging && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-md border border-line bg-surface px-2 py-1 text-xs tabular-nums shadow-sm"
-        >
-          {Math.round(value)}px
-        </span>
-      )}
-    </div>
+    />
   );
 }

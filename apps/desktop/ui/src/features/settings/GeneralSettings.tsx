@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Brain,
@@ -20,7 +20,7 @@ import { useUi } from "@/lib/ui";
 import { useOnboardingGate } from "@/features/onboarding/useOnboardingGate";
 import { Card, Field, Row, Section } from "@/components/layout";
 import { ToggleRow } from "@/components/common";
-import { Input, Select, Textarea } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { useConfirm } from "@/components/ui/dialog";
@@ -89,8 +89,6 @@ export function GeneralSettings() {
   const onboarding = useOnboardingGate();
   const models = useModels();
   const providers = useProviders();
-  const composition = useRef({ busy: false, end: 0 });
-  const [trial, setTrial] = useState(false);
   const sendShortcut = useUi((s) => s.sendShortcut);
   const setSendShortcut = useUi((s) => s.setSendShortcut);
   const { confirm, dialog } = useConfirm();
@@ -473,41 +471,6 @@ export function GeneralSettings() {
               {modifierSendLabel}
             </SegmentedOption>
           </Segmented>
-          <Textarea
-            rows={2}
-            aria-label={t("送信キーの試し打ち")}
-            placeholder={t("送信キーの試し打ち")}
-            onChange={() => setTrial(false)}
-            onCompositionStart={() => {
-              composition.current.busy = true;
-            }}
-            onCompositionEnd={() => {
-              composition.current = { busy: false, end: Date.now() };
-            }}
-            onKeyDown={(e) => {
-              if (
-                e.key !== "Enter" ||
-                e.nativeEvent.isComposing ||
-                composition.current.busy ||
-                e.keyCode === 229 ||
-                Date.now() - composition.current.end < 60
-              )
-                return;
-              if (
-                e.ctrlKey ||
-                e.metaKey ||
-                (sendShortcut === "enter" && !e.shiftKey)
-              ) {
-                e.preventDefault();
-                setTrial(true);
-              }
-            }}
-          />
-          <p role="status" className="text-xs text-muted">
-            {trial
-              ? t("送信キーを検出しました。実際には送信されません。")
-              : t("入力内容は保存・送信されません。")}
-          </p>
         </div>
       </Card>
 

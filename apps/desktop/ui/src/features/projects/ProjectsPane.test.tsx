@@ -51,34 +51,6 @@ function renderPane() {
 }
 
 describe("ProjectsPane creation", () => {
-  it("saves project notes with the selected project's instructions", async () => {
-    const project = {
-      id: "p2",
-      name: "notes-demo",
-      instructions: "keep me",
-      rootPath: "/tmp/project",
-      additionalPaths: [],
-      sources: [],
-      verifyCommand: null,
-      formatCommand: null,
-      verifyCandidates: [],
-      created_at: "",
-      updated_at: "",
-    };
-    mockedApi.listProjects.mockResolvedValueOnce([project]);
-    mockedApi.updateProject.mockResolvedValueOnce(project);
-    const user = userEvent.setup();
-    renderPane();
-    await user.click(await screen.findByText("notes-demo"));
-    await user.type(screen.getByLabelText("プロジェクトメモ"), "use pnpm");
-    await user.click(screen.getByRole("button", { name: "指示を保存" }));
-    await waitFor(() =>
-      expect(mockedApi.updateProject).toHaveBeenCalledWith("p2", {
-        instructions: "keep me\n\n## MIX-agent Project Notes\nuse pnpm",
-      }),
-    );
-  });
-
   it("cannot create a project without a folder", async () => {
     const user = userEvent.setup();
     renderPane();

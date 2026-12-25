@@ -1,8 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bot, Brain, FileCode, Sparkles } from "lucide-react";
-import { preferredFiles } from "../files/recentEdits";
-import { useUi } from "@/lib/ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -71,20 +69,11 @@ export const MentionPopover = memo(function MentionPopover({
     staleTime: 60_000,
   });
 
-  const current = useUi((s) => s.filePreviewPath);
   const candidates = useMemo(() => {
     const shows = (kind: MentionKind) =>
       !parsed.kinds || parsed.kinds.includes(kind);
-    const preferred = preferredFiles(rootPath, current);
-    const files = [...new Set([...preferred, ...(filesQuery.data ?? [])])];
-    const ranked = fileMentionCandidates(files, search);
-    const priority = fileMentionCandidates(preferred, search).sort(
-      (a, b) => preferred.indexOf(a.value) - preferred.indexOf(b.value),
-    );
     return mergeMentionCandidates([
-      shows("file")
-        ? [...priority, ...ranked.filter((m) => !preferred.includes(m.value))]
-        : [],
+      shows("file") ? fileMentionCandidates(filesQuery.data ?? [], search) : [],
       shows("skill")
         ? skillMentionCandidates(skillsQuery.data ?? [], search)
         : [],
@@ -96,8 +85,6 @@ export const MentionPopover = memo(function MentionPopover({
         : [],
     ]);
   }, [
-    current,
-    rootPath,
     filesQuery.data,
     skillsQuery.data,
     agentsQuery.data,

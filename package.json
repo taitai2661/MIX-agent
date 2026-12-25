@@ -1,13 +1,9 @@
 {
   "name": "mix-agent-monorepo",
-  "version": "0.6.1",
+  "version": "0.6.0",
   "private": true,
   "description": "MIX-agent — Unified Monorepo for MIX-agent (Docker/Server/Web) and Desktop",
   "license": "Apache-2.0",
-  "engines": {
-    "node": ">=22.0.0",
-    "pnpm": ">=10.0.0"
-  },
   "packageManager": "pnpm@10.11.0",
   "scripts": {
     "web:dev": "pnpm --dir apps/web dev",

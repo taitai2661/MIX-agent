@@ -47,10 +47,10 @@ export const ACCENTS: AccentOption[] = [
     id: "blue",
     label: "青",
     palette: {
-      // Ink blue: white on the fill clears 6:1, and the dark member is a
-      // lighter sky-ink so the same hue reads on graphite.
-      light: { brand: "#2f55d4", hover: "#2a4dc4", strong: "#1d3792" },
-      dark: { brand: "#86a2ff", hover: "#9bb3ff", strong: "#b6c7ff" },
+      // Nudged a hair darker than the CSS default (#3b6ef0): white on the
+      // original fill is 4.49:1, just under the 4.5:1 `on-solid` minimum.
+      light: { brand: "#3a6ceb", hover: "#2f5fdc", strong: "#2749a8" },
+      dark: { brand: "#6f96ff", hover: "#8aa9ff", strong: "#9db8ff" },
     },
   },
   {

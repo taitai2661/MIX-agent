@@ -80,7 +80,7 @@ This document lists third-party software components and dependencies used by MIX
 | `pyee` | `13.0.1` | Python |
 | `pygments` | `2.21.0` | Python |
 | `pyjwt` | `2.15.1` | Python |
-| `pypdf` | `7.2.0` | Python |
+| `pypdf` | `6.21.4` | Python |
 | `pyright` | `1.1.414` | Python |
 | `pytest` | `9.1.1` | Python |
 | `pytest-asyncio` | `1.4.0` | Python |

@@ -1,20 +1,39 @@
-import { MessageRunLog } from "./MessageRunLog";
 /// One transcript row: persisted user / assistant messages with inline edit,
 /// retry and run-error surfaces.
 ///
 /// Presentational row renderer used by `Transcript.tsx`. It is memoized with
 /// stable props so each row only re-renders when its own message/run changes.
 ///
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+/// Virtualization hook point: `Transcript.tsx` currently maps every message to
+/// a `MessageRow`. To virtualize, wrap that `.map` with `useVirtualizer` from
+/// `@tanstack/react-virtual` (already a dependency) and render one
+/// `MessageRow` per virtual item — no row changes are needed because the row
+/// is already memoized on its message/run props.
+
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   FileText,
   GitFork,
+  Undo2,
+  ListChecks,
+  MessageSquare,
   Pencil,
   RefreshCw,
+  Sparkles,
   Square,
-  Undo2,
+  Wrench,
 } from "lucide-react";
+import { api } from "@/lib/api";
+import { reduceRunEvents } from "@/lib/runEvents";
 import { Markdown } from "@/components/Markdown";
 import { CopyButton } from "@/components/CopyButton";
 import { t, tf } from "@/lib/i18n";
@@ -23,21 +42,20 @@ import { cn } from "@/lib/cn";
 import {
   absoluteTime,
   displayModelName,
-  formatDuration,
   relativeTime,
   stripLeakedMarkup,
 } from "@/lib/format";
 import type { MessageView, ModelView, RunView } from "@/lib/types";
 import { Reasoning } from "./LiveBlock";
+import { ToolGroups } from "./ToolGroupRow";
 import { MessageFeedback } from "./MessageFeedback";
-import { TurnRail } from "./TurnRail";
 import { useUi } from "@/lib/ui";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Kbd } from "@/components/layout";
-
+import { TodoListItems, todoProgress } from "./TodoListItems";
 export interface MessageRowProps {
   message: MessageView;
   runs: Map<string, RunView>;
@@ -59,36 +77,6 @@ export interface MessageRowProps {
   /** Shared minute clock from `Transcript`; keeps relative labels fresh without
    *  one interval per row. */
   now: number;
-}
-
-/** Hover-reveal on precise pointers; always visible on touch and keyboard. */
-const REVEAL_ACTIONS =
-  "flex items-center gap-0.5 transition-opacity duration-(--duration-feedback) ease-(--ease) [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/msg:opacity-100 [@media(hover:hover)]:group-focus-within/msg:opacity-100";
-
-/** Shared icon-button treatment for row actions so they stay a quiet set. */
-const ACTION_BUTTON = "shrink-0 text-faint hover:text-fg";
-
-function runMetrics(run: RunView | undefined): {
-  tokens: number | null;
-  elapsed: number | null;
-} {
-  if (!run) return { tokens: null, elapsed: null };
-  const usage = run.usage;
-  const tokens =
-    usage != null
-      ? usage.input_tokens +
-        usage.output_tokens +
-        usage.cache_read_tokens +
-        usage.cache_write_tokens
-      : null;
-  const elapsedMs =
-    run.status === "running"
-      ? Number.NaN
-      : new Date(run.updated_at).getTime() - new Date(run.started_at).getTime();
-  return {
-    tokens: tokens != null && tokens > 0 ? tokens : null,
-    elapsed: Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : null,
-  };
 }
 
 export const MessageRow = memo(function MessageRow({
@@ -127,29 +115,34 @@ export const MessageRow = memo(function MessageRow({
     );
   }
 
-  const { tokens, elapsed } = runMetrics(run);
-  const footerElapsed = run?.tool_call_count ? null : elapsed;
-  const canRegenerate =
-    showRunError &&
-    !!onRetry &&
-    !!run &&
-    run.status !== "cancelled" &&
-    run.status !== "failed";
-
   return (
-    <div className="message-row group/msg relative flex gap-2.5 sm:gap-3">
-      <TurnRail />
+    <div className="message-row group/msg flex gap-3">
+      <span
+        aria-hidden="true"
+        className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg border border-line bg-gradient-to-b from-surface to-inset text-muted shadow-xs"
+      >
+        <Sparkles size={12} />
+      </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-faint">
+        <div
+          className={cn(
+            "flex items-center gap-1.5 text-xs text-faint",
+            // Hover-reveal on precise pointers; always visible on touch
+            // (no hover) and small screens so the copy action is reachable.
+            "[&_.actions]:ml-auto [&_.actions]:opacity-100",
+            "[@media(hover:hover)]:[&_.actions]:opacity-0",
+            "[@media(hover:hover)]:group-hover/msg:[&_.actions]:opacity-100 focus-within:[&_.actions]:opacity-100",
+          )}
+        >
           <span
-            className="max-w-56 truncate font-medium text-muted"
+            className="max-w-48 truncate font-medium text-muted"
             title={message.model_id ?? undefined}
           >
             {displayModelName(message.model_id, models)}
           </span>
           {message.auto_selection && (
             <Badge
-              tone="neutral"
+              tone="info"
               size="sm"
               title={message.auto_reason ?? undefined}
               aria-label={message.auto_reason ?? "Auto"}
@@ -157,9 +150,7 @@ export const MessageRow = memo(function MessageRow({
               Auto
             </Badge>
           )}
-          <span aria-hidden="true" className="text-line-strong">
-            ·
-          </span>
+          <span aria-hidden="true">·</span>
           <time
             className="shrink-0 tabular-nums"
             dateTime={message.created_at}
@@ -167,15 +158,93 @@ export const MessageRow = memo(function MessageRow({
           >
             {relativeTime(message.created_at, new Date(now))}
           </time>
+          {run && run.tool_call_count > 0 && (
+            <Badge asChild tone="info" size="sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setActivityRunId(run.id);
+                  setRightPanel("activity");
+                }}
+              >
+                <MessageSquare size={10} /> {run.tool_call_count}{" "}
+                {t("件のツール")}
+              </button>
+            </Badge>
+          )}
+          {run && (run.failed_tool_count ?? 0) > 0 && (
+            <Badge asChild tone="danger" size="sm">
+              <button
+                type="button"
+                onClick={() => {
+                  setActivityRunId(run.id);
+                  setRightPanel("activity");
+                }}
+              >
+                <Wrench size={10} />{" "}
+                {tf("{count}件失敗", { count: run.failed_tool_count ?? 0 })}
+              </button>
+            </Badge>
+          )}
+          <span className="actions">
+            {message.auto_selection && (
+              <MessageFeedback
+                key={message.id}
+                messageId={message.id}
+                initial={message.feedback ?? null}
+              />
+            )}
+            {showRunError &&
+              onRetry &&
+              run &&
+              run.status !== "cancelled" &&
+              run.status !== "failed" && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={retryDisabled}
+                  onClick={() => void onRetry()}
+                  title={t("この回答を破棄して再生成")}
+                  aria-label={t("回答を再生成")}
+                >
+                  <RefreshCw size={13} aria-hidden="true" />
+                </Button>
+              )}
+            {onFork && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={editDisabled}
+                onClick={() => void onFork(message.id)}
+                title={t("このメッセージから分岐")}
+                aria-label={t("このメッセージから分岐")}
+              >
+                <GitFork size={13} aria-hidden="true" />
+              </Button>
+            )}
+            {onRollback && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={editDisabled}
+                onClick={() => void onRollback(message.id)}
+                title={t("このメッセージまで巻き戻す")}
+                aria-label={t("このメッセージまで巻き戻す")}
+              >
+                <Undo2 size={13} aria-hidden="true" />
+              </Button>
+            )}
+            <CopyButton value={message.content} />
+          </span>
         </div>
         {message.reasoning && <Reasoning text={message.reasoning} />}
-        <div className="min-w-0 text-fg">
+        <div className="text-sm text-fg">
           <Markdown>{stripLeakedMarkup(message.content)}</Markdown>
         </div>
         {run?.replay_truncated && (
           <div
             role="status"
-            className="flex items-start gap-1.5 rounded-lg border border-warning/40 bg-warning-soft px-2.5 py-1.5 text-2xs text-muted"
+            className="flex items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-2xs text-muted"
           >
             <AlertTriangle
               size={12}
@@ -194,7 +263,7 @@ export const MessageRow = memo(function MessageRow({
             role="status"
             className="flex flex-wrap items-center gap-1.5 text-xs text-muted"
           >
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-0.5 text-2xs">
+            <span className="inline-flex items-center gap-1 rounded-full border border-line bg-inset px-2 py-0.5">
               <Square size={10} aria-hidden="true" />
               {t("停止しました")}
             </span>
@@ -211,15 +280,7 @@ export const MessageRow = memo(function MessageRow({
           </div>
         )}
         {run && run.tool_call_count > 0 && (
-          <MessageRunLog
-            run={run}
-            elapsed={elapsed}
-            failedCount={run.failed_tool_count ?? 0}
-            onOpenActivity={() => {
-              setActivityRunId(run.id);
-              setRightPanel("activity");
-            }}
-          />
+          <MessageToolsAccordion runId={run.id} />
         )}
         {showRunError && run?.error && (
           <RunErrorAlert
@@ -228,86 +289,93 @@ export const MessageRow = memo(function MessageRow({
             retryDisabled={retryDisabled}
           />
         )}
-        <div className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <div className={REVEAL_ACTIONS}>
-            {message.auto_selection && (
-              <MessageFeedback
-                key={message.id}
-                messageId={message.id}
-                initial={message.feedback ?? null}
-              />
-            )}
-            {canRegenerate && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled={retryDisabled}
-                onClick={() => void onRetry?.()}
-                title={t("この回答を破棄して再生成")}
-                aria-label={t("回答を再生成")}
-                className={ACTION_BUTTON}
-              >
-                <RefreshCw size={13} aria-hidden="true" />
-              </Button>
-            )}
-            {onFork && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled={editDisabled}
-                onClick={() => void onFork(message.id)}
-                title={t("このメッセージから分岐")}
-                aria-label={t("このメッセージから分岐")}
-                className={ACTION_BUTTON}
-              >
-                <GitFork size={13} aria-hidden="true" />
-              </Button>
-            )}
-            {onRollback && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled={editDisabled}
-                onClick={() => void onRollback(message.id)}
-                title={
-                  editDisabled
-                    ? t("実行中は巻き戻せません")
-                    : t("このメッセージまで巻き戻す")
-                }
-                aria-label={t("このメッセージまで巻き戻す")}
-                className={ACTION_BUTTON}
-              >
-                <Undo2 size={13} aria-hidden="true" />
-              </Button>
-            )}
-            <CopyButton value={message.content} className={ACTION_BUTTON} />
-          </div>
-          {(tokens != null || footerElapsed != null) && (
-            <div className="ms-auto flex shrink-0 items-center gap-2 font-mono text-2xs text-faint tabular-nums">
-              {tokens != null && (
-                <span title={t("トークン使用量")}>
-                  {tokens.toLocaleString()} tok
-                </span>
-              )}
-              {tokens != null && footerElapsed != null && (
-                <span aria-hidden="true" className="text-line-strong">
-                  ·
-                </span>
-              )}
-              {footerElapsed != null && (
-                <span title={t("実行時間")}>
-                  {formatDuration(footerElapsed)}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );
 });
 
-/** A user turn with its inline editor. Kept separate from `MessageRow` so the
+function MessageToolsAccordion({ runId }: { runId: string }) {
+  // A run with a failed edit/command must not look like a clean success: open
+  // the details by default so the failure is on screen without a click.
+  // フラット表示のためeager取得。履歴50件でのN+1に注意
+  const events = useQuery({
+    queryKey: ["run_events", runId],
+    queryFn: () => api.listRunEvents(runId),
+    staleTime: Infinity,
+  });
+
+  const timeline = useMemo(
+    () => (events.data ? reduceRunEvents(runId, events.data) : null),
+    [events.data, runId],
+  );
+
+  const todos = timeline?.todos ?? [];
+  const completedCount = todoProgress(todos);
+  const toolCount = timeline?.tools.length ?? 0;
+  const failedCount =
+    timeline?.tools.filter((tool) => tool.status === "error").length ?? 0;
+
+  // スクショ風のフラットな行で直接並べる。外側のカードは作らない。
+  return (
+    <div className="mt-1 flex flex-col gap-1 text-xs">
+      {(toolCount > 0 || todos.length > 0) && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted"
+        >
+          {toolCount > 0 && (
+            <span>{tf("実行ツール {count}件", { count: toolCount })}</span>
+          )}
+          {failedCount > 0 && (
+            <span className="font-medium text-danger">
+              {tf("失敗 {count}件", { count: failedCount })}
+            </span>
+          )}
+          {todos.length > 0 && (
+            <span>
+              {tf("計画 {done}/{total}", {
+                done: completedCount,
+                total: todos.length,
+              })}
+            </span>
+          )}
+        </div>
+      )}
+      {events.isLoading && (
+        <div className="flex items-center gap-1.5 py-1 text-faint">
+          <Spinner size={12} />
+          <span>{t("読み込み中…")}</span>
+        </div>
+      )}
+      {timeline?.replayTruncated && (
+        <div className="rounded-md border border-line bg-inset p-2 text-2xs text-muted">
+          {timeline.replayOmitted
+            ? tf("{count}件のイベントを省略しました", {
+                count: timeline.replayOmitted.toLocaleString(),
+              })
+            : t(
+                "イベント数が上限を超えたため、この実行のログの一部は省略されています。",
+              )}
+        </div>
+      )}
+      {todos.length > 0 && (
+        <div className="flex flex-col gap-1 rounded-md border border-line bg-inset p-2">
+          <div className="flex items-center gap-1.5 font-medium text-fg">
+            <ListChecks size={13} className="text-muted" />
+            <span>{t("計画")}</span>
+            <span className="text-faint text-2xs">
+              ({completedCount}/{todos.length})
+            </span>
+          </div>
+          <TodoListItems items={todos} dense />
+        </div>
+      )}
+      {timeline && <ToolGroups tools={timeline.tools} />}
+    </div>
+  );
+}
+
+/** A user turn with its inline editor. Kept separate from `MessageItem` so the
  *  editing state does not re-render the (memoised) assistant rows, and so the
  *  textarea's hooks only run for messages that actually carry them. */
 function UserMessage({
@@ -400,181 +468,167 @@ function UserMessage({
   };
 
   return (
-    <div className="message-row group/msg relative flex gap-2.5 sm:gap-3">
-      <div
-        className={cn(
-          "ms-auto flex min-w-0 flex-col gap-1.5",
-          editing ? "w-full" : "max-w-[88%] items-end",
-        )}
-      >
-        <div className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-faint">
-          <span className="font-medium text-muted">{t("あなた")}</span>
-          <span aria-hidden="true" className="text-line-strong">
-            ·
-          </span>
-          <time
-            className="tabular-nums"
-            dateTime={message.created_at}
-            title={absoluteTime(message.created_at)}
-          >
-            {relativeTime(message.created_at, new Date(now))}
-          </time>
-          {!editing && (
-            <div className={cn(REVEAL_ACTIONS, "ms-auto")}>
-              {onFork && (
+    <div className="message-row group/msg flex flex-col items-end gap-1">
+      {(message.attachments ?? []).length > 0 && (
+        <div className="flex max-w-full min-w-0 flex-wrap justify-end gap-1.5">
+          {(message.attachments ?? []).map((a, i) => {
+            const attachmentName = a.filename ?? a.mime_type;
+            return (
+              <span
+                key={i}
+                className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md border border-line bg-inset px-1.5 py-0.5 text-xs text-muted"
+              >
+                <FileText size={12} className="shrink-0" />
+                <span className="truncate" title={attachmentName}>
+                  {attachmentName}
+                </span>
+              </span>
+            );
+          })}
+        </div>
+      )}
+      {editing ? (
+        <div className="flex w-full max-w-[85%] flex-col items-end gap-1.5">
+          <textarea
+            ref={textareaRef}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                closeEditor();
+                return;
+              }
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                void save();
+              }
+            }}
+            rows={Math.min(8, draft.split("\n").length)}
+            aria-label={t("メッセージを編集")}
+            className="max-h-56 w-full resize-none rounded-2xl rounded-br-md border border-line-strong bg-surface px-3.5 py-2.5 text-sm leading-6 text-fg outline-none focus:border-brand focus:ring-2 focus:ring-focus-solid/70"
+          />
+          <div className="flex items-center gap-1.5 px-1">
+            <span className="text-xs text-faint">
+              {hintWithKeys(saveHintText, [saveHint])}
+            </span>
+            <Button size="sm" disabled={saving} onClick={closeEditor}>
+              {t("キャンセル")}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={!canSave}
+              onClick={() => void save()}
+            >
+              {saving ? <Spinner size={12} /> : t("保存")}
+            </Button>
+          </div>
+          {confirming && (
+            <div
+              role="alert"
+              className="flex w-full flex-col gap-2 rounded-xl border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-fg"
+            >
+              <p className="m-0">
+                {tf(
+                  "この後の{count}件のメッセージとツール実行履歴を削除して、この発言から再生成します。元に戻せません。",
+                  { count: tailCount },
+                )}
+              </p>
+              <div className="flex items-center justify-end gap-1.5">
                 <Button
+                  size="sm"
                   variant="ghost"
-                  size="icon-sm"
-                  onClick={() => void onFork(message.id)}
-                  disabled={editDisabled}
-                  aria-label={t("このメッセージから分岐")}
-                  title={t("このメッセージから分岐")}
-                  className={ACTION_BUTTON}
+                  onClick={() => setConfirming(false)}
                 >
-                  <GitFork size={13} aria-hidden="true" />
+                  {t("キャンセル")}
                 </Button>
-              )}
-              {onRollback && (
                 <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => void onRollback(message.id)}
-                  disabled={editDisabled}
-                  aria-label={t("このメッセージまで巻き戻す")}
-                  title={
-                    editDisabled
-                      ? t("実行中は巻き戻せません")
-                      : t("このメッセージまで巻き戻す")
-                  }
-                  className={ACTION_BUTTON}
+                  size="sm"
+                  variant="danger"
+                  disabled={saving}
+                  onClick={() => void save()}
                 >
-                  <Undo2 size={13} aria-hidden="true" />
+                  {saving ? <Spinner size={12} /> : t("削除して保存")}
                 </Button>
-              )}
-              {onEdit && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={(event) => {
-                    editTriggerRef.current = event.currentTarget;
-                    setEditing(true);
-                  }}
-                  disabled={editDisabled}
-                  aria-label={t("メッセージを編集")}
-                  title={
-                    editDisabled
-                      ? t("実行中は編集できません")
-                      : t("メッセージを編集")
-                  }
-                  className={ACTION_BUTTON}
-                >
-                  <Pencil size={13} aria-hidden="true" />
-                </Button>
-              )}
+              </div>
             </div>
           )}
         </div>
-        {(message.attachments ?? []).length > 0 && (
-          <div className="flex max-w-full min-w-0 flex-wrap gap-1.5">
-            {(message.attachments ?? []).map((a, i) => {
-              const attachmentName = a.filename ?? a.mime_type;
-              return (
-                <span
-                  key={i}
-                  className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-1 text-xs text-muted"
-                >
-                  <FileText size={12} className="shrink-0" aria-hidden="true" />
-                  <span className="truncate" title={attachmentName}>
-                    {attachmentName}
-                  </span>
-                </span>
-              );
-            })}
-          </div>
-        )}
-        {editing ? (
-          <div className="flex w-full flex-col gap-2">
-            <textarea
-              ref={textareaRef}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  closeEditor();
-                  return;
-                }
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault();
-                  void save();
-                }
-              }}
-              rows={Math.min(10, Math.max(2, draft.split("\n").length))}
-              aria-label={t("メッセージを編集")}
-              className="max-h-64 w-full resize-none rounded-xl border border-brand bg-surface px-4 py-3 text-base leading-6 text-fg shadow-xs outline-none"
-            />
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-2xs text-faint">
-                {hintWithKeys(saveHintText, [saveHint])}
-              </span>
-              <span className="flex-1" />
-              <Button size="sm" disabled={saving} onClick={closeEditor}>
-                {t("キャンセル")}
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!canSave}
-                onClick={() => void save()}
-              >
-                {saving ? <Spinner size={12} /> : t("保存")}
-              </Button>
-            </div>
-            {confirming && (
-              <div
-                role="alert"
-                className="flex w-full flex-col gap-2 rounded-xl border border-warning/40 bg-warning-soft px-3.5 py-3 text-xs text-fg"
-              >
-                <p className="m-0">
-                  {tf(
-                    "この後の{count}件のメッセージとツール実行履歴を削除して、この発言から再生成します。元に戻せません。",
-                    { count: tailCount },
-                  )}
-                </p>
-                <div className="flex items-center justify-end gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setConfirming(false)}
-                  >
-                    {t("キャンセル")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={saving}
-                    onClick={() => void save()}
-                  >
-                    {saving ? <Spinner size={12} /> : t("削除して保存")}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="max-w-full rounded-2xl rounded-br-md bg-hover px-4 py-2.5 text-base leading-7 whitespace-pre-wrap [overflow-wrap:anywhere] text-fg">
+      ) : (
+        <>
+          <div className="min-w-0 max-w-[85%] rounded-2xl rounded-br-md border border-line bg-inset px-3.5 py-2.5 text-sm leading-6 whitespace-pre-wrap break-words text-fg">
             {message.content}
           </div>
-        )}
-        {showRunError && run?.error && (
-          <RunErrorAlert
-            error={run.error}
-            onRetry={onRetry}
-            retryDisabled={retryDisabled}
-            className="w-full"
-          />
-        )}
-      </div>
+          <div className="flex items-center gap-1 px-1 text-xs text-faint">
+            <time
+              className="tabular-nums"
+              dateTime={message.created_at}
+              title={absoluteTime(message.created_at)}
+            >
+              {relativeTime(message.created_at, new Date(now))}
+            </time>
+            {onFork && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => void onFork(message.id)}
+                disabled={editDisabled}
+                aria-label={t("このメッセージから分岐")}
+                title={t("このメッセージから分岐")}
+                className="text-faint hover:text-fg [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/msg:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+              >
+                <GitFork size={13} aria-hidden="true" />
+              </Button>
+            )}
+            {onRollback && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => void onRollback(message.id)}
+                disabled={editDisabled}
+                aria-label={t("このメッセージまで巻き戻す")}
+                title={
+                  editDisabled
+                    ? t("実行中は巻き戻せません")
+                    : t("このメッセージまで巻き戻す")
+                }
+                className="text-faint hover:text-fg [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/msg:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+              >
+                <Undo2 size={13} aria-hidden="true" />
+              </Button>
+            )}
+            {onEdit && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={(event) => {
+                  editTriggerRef.current = event.currentTarget;
+                  setEditing(true);
+                }}
+                disabled={editDisabled}
+                aria-label={t("メッセージを編集")}
+                title={
+                  editDisabled
+                    ? t("実行中は編集できません")
+                    : t("メッセージを編集")
+                }
+                className="text-faint hover:text-fg [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/msg:opacity-100 [@media(hover:hover)]:focus-visible:opacity-100"
+              >
+                <Pencil size={13} aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+      {showRunError && run?.error && (
+        <RunErrorAlert
+          error={run.error}
+          onRetry={onRetry}
+          retryDisabled={retryDisabled}
+          className="w-full"
+        />
+      )}
     </div>
   );
 }

@@ -41,13 +41,6 @@ ALLOWED_BIND_MOUNTS = ("/var/run/docker.sock",)
 # A tag without an entry is an error on purpose: a wrong one-liner published
 # to the store is worse than a failed generation.
 RELEASE_META = {
-    "v0.6.1": {
-        "update_at": "2026-12-25",
-        "notes": {
-            "en_US": "MIX-agent v0.6.1 merry christmas",
-            "ja_JP": "MIX-agent v0.6.1 merry christmas",
-        },
-    },
     "v0.6.0": {
         "update_at": "2026-12-19",
         "notes": {

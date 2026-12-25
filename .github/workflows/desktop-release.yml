@@ -64,21 +64,12 @@ jobs:
       actions: read
       contents: read
     steps:
-      # Require successful push-to-main CI on the exact release commit.
+      # A green pull_request run on a feature branch must not authorize a
+      # release: require completed push-to-main runs for ci.yml and
+      # validate-release.yml on this exact tagged SHA.
       # The gate is a local composite action, so the checkout must precede it.
-      # A manual publish can name a tag other than the dispatched branch's
-      # HEAD, so check out the requested ref and resolve its commit; using
-      # github.sha here would approve the tag against main's tip instead.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-      - name: Resolve target commit
-        id: target
-        shell: bash
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/require-green-ci
-        with:
-          sha: ${{ steps.target.outputs.sha }}
 
   bundle:
     name: ${{ matrix.target }}
@@ -246,7 +237,7 @@ jobs:
 
       # macOS Live Activities bundle a WidgetKit extension compiled with
       # ActivityKit (macOS SDK 27.3+). GitHub's macos-latest image may default to
-      # an Xcode with an older SDK, and the bundler hook fails closed when the SDK is too old,
+      # an older Xcode, and the bundler hook fails closed when the SDK is too old,
       # so select a compatible Xcode up front instead of failing after the build.
       - name: Select macOS SDK 27.3+ for Live Activity extension
         if: runner.os == 'macOS'
@@ -678,7 +669,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install uv
-        run: pip install uv==0.13.4
+        run: pip install uv==0.12.7
       - name: Export locked runtime requirements
         working-directory: apps/server
         run: uv export --frozen --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"

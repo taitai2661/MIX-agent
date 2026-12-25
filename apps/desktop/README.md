@@ -262,7 +262,7 @@ Desktop 版の Agent は、ローカルマシンでの作業を最大限効率�
 - バックアップ（`MIXBAK`）はパスワード由来の Argon2id + AES-256-GCM で暗号化されますが、**API キーは含みません**。復元後に再入力が必要です。
 
 ### ターミナル / ブラウザの隔離
-- ターミナル隔離は macOS / Linux では OS の隔離機能が利用可能な場合に既定でONです（macOS は `sandbox-exec`、Linux は `bubblewrap`、なければ `firejail` で書き込みをワークスペース等に制限）。設定画面から無効化できます。**Windows は Job Object によるプロセスツリー隔離のみ**で、ファイルシステムの書き込み隔離は未対応のため既定OFFです（コマンド文字列によるベストエフォート検出のみ）。
+- ターミナル隔離は既定OFFです。設定画面から有効化すると、macOS は `sandbox-exec`、Linux は `bubblewrap`（なければ `firejail`）で書き込みをワークスペース等に制限します。**Windows は Job Object によるプロセスツリー隔離のみ**で、ファイルシステムの書き込み隔離は未対応です（コマンド文字列によるベストエフォート検出のみ）。
 - `MIXD_UNSANDBOXED_TERMINAL=1` を設定するとサンドボックスを無効化できます。`--doctor` と設定画面に警告が出ますが、実行は止めません。信頼できないコードを安全に実行する用途には使わないでください。
 - ブラウザは Chromium を同梱せず OS の WebView を使います。JS ラッパーによる private IP 遮断はベストエフォートで、DNS rebinding・リダイレクト後の再解決・JS を通らないサブリソースは完全には塞げません。スクリーンショットは macOS のみ実装、Windows / Linux は未実装です。
 

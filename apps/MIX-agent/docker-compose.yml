@@ -2,7 +2,7 @@
 name: mix-agent
 services:
   init:
-    image: ghcr.io/taitai2661/mix-agent-init:v0.6.1
+    image: ghcr.io/taitai2661/mix-agent-init:v0.6.0
     entrypoint:
     - python
     - /bootstrap.py
@@ -128,7 +128,7 @@ services:
         condition: service_healthy
       db-backup:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.6.1
+    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0
   app:
     restart: unless-stopped
     read_only: true
@@ -193,7 +193,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.6.1
+    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0
   execution-runner:
     restart: unless-stopped
     read_only: true
@@ -228,7 +228,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-execution:v0.6.1
+    image: ghcr.io/taitai2661/mix-agent-execution:v0.6.0
   browser-runner:
     restart: unless-stopped
     read_only: true
@@ -262,7 +262,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.6.1
+    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.6.0
   browser-provisioner:
     restart: unless-stopped
     read_only: true
@@ -295,7 +295,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.6.1
+    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.6.0
   mcp-runner:
     restart: unless-stopped
     read_only: true
@@ -331,7 +331,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-mcp:v0.6.1
+    image: ghcr.io/taitai2661/mix-agent-mcp:v0.6.0
   docker-socket-proxy:
     image: tecnativa/docker-socket-proxy:0.3
     restart: unless-stopped
@@ -380,7 +380,7 @@ services:
     pids_limit: 128
     logging: *id003
     tmpfs: *id004
-    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.1
+    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.0
     user: 1000:1000
     environment:
       TOKEN_FILE: /tokens/manager.token
@@ -388,7 +388,7 @@ services:
       MCP_WORKLOAD_TOKEN_VOLUME: mix-agent_mcp-workload-token
       POLICY_FILE: /policy/mcp-policy.json
       DOCKER_HOST: http://docker-socket-proxy:2375
-      MCP_RUNTIME_IMAGE: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.1
+      MCP_RUNTIME_IMAGE: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.0
       MCP_EGRESS_CONTAINER: mix-agent-egress-proxy-1
     volumes:
     - manager-token:/tokens:ro
@@ -456,7 +456,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-egress:v0.6.1
+    image: ghcr.io/taitai2661/mix-agent-egress:v0.6.0
     container_name: mix-agent-egress-proxy-1
 networks:
   database:
@@ -513,8 +513,9 @@ x-casaos:
   category: AI
   architectures:
   - amd64
-  version: 0.6.1
-  update_at: '2026-12-25'
+  version: 0.6.0
+  update_at: '2026-12-19'
   release_notes:
-    en_US: MIX-agent v0.6.1 merry christmas
-    ja_JP: MIX-agent v0.6.1 merry christmas
+    en_US: 'Feature release: macOS Live Activities, provider quota usage amounts and currency with Desktop/Web parity,
+      and terminal, editor, Git and chat reliability improvements.'
+    ja_JP: 機能リリース。macOS Live Activities、使用額・通貨を含むProvider使用枠のDesktop/Web共通対応、ターミナル・エディタ・Git・チャットの信頼性改善など。

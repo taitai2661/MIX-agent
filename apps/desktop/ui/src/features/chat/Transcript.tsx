@@ -1,6 +1,3 @@
-import { NAV_HISTORY_LIMIT } from "@/lib/ui";
-import type { Welcome as WelcomeData } from "./greeting";
-import { Welcome } from "./Welcome";
 import {
   Fragment,
   useEffect,
@@ -10,19 +7,41 @@ import {
   useState,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import {
+  ArrowDown,
+  ChevronDown,
+  CircleAlert,
+  ChevronUp,
+  Clock3,
+  Database,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
 import { isImeConfirm } from "@/lib/ime";
 import { t, tf } from "@/lib/i18n";
+import { chord } from "@/lib/platform";
 import { useNow } from "@/lib/clock";
-import { dayKey, dayLabel } from "@/lib/format";
+import { dayKey, dayLabel, formatDuration } from "@/lib/format";
 import { prefersReducedMotion } from "@/lib/motion";
+import {
+  promptDetail,
+  welcomeNote,
+  greetingText,
+  suggestionLabelId,
+  type Suggestion,
+  type Welcome,
+} from "./greeting";
+import { usePromptInsert } from "@/lib/promptInsert";
 import { LiveBlock } from "./LiveBlock";
 import { useRunEvents } from "@/lib/runStore";
 import type { MessageView, ModelView, RunView } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { ErrorBox, ListSkeleton } from "@/components/shared";
-import { MessageItem } from "./MessageItem";
+import { useUi } from "@/lib/ui";
 
 type TranscriptRow =
   | { kind: "error"; key: string }
@@ -41,16 +60,58 @@ const VIRTUALIZE_AFTER = 40;
  *  and the old code always reopened a thread at the bottom. */
 const scrollPositions = new Map<string, { top: number; stuck: boolean }>();
 
-function rememberPosition(
-  id: string,
-  position: { top: number; stuck: boolean },
-) {
-  scrollPositions.delete(id);
-  scrollPositions.set(id, position);
-  if (scrollPositions.size > NAV_HISTORY_LIMIT + 1) {
-    const oldest = scrollPositions.keys().next().value;
-    if (oldest !== undefined) scrollPositions.delete(oldest);
+/** DSH-style compact turn summary. Only exact, persisted numbers are shown:
+ *  a partial or contradictory accounting is hidden rather than guessed. */
+function TurnStats({ run }: { run: RunView }) {
+  const usage = run.usage;
+  const tokens =
+    usage != null
+      ? usage.input_tokens +
+        usage.output_tokens +
+        usage.cache_read_tokens +
+        usage.cache_write_tokens
+      : null;
+  const elapsedMs =
+    run.status === "running"
+      ? null
+      : new Date(run.updated_at).getTime() - new Date(run.started_at).getTime();
+  const elapsed =
+    elapsedMs !== null && Number.isFinite(elapsedMs) && elapsedMs >= 0
+      ? elapsedMs
+      : null;
+
+  if (
+    (tokens == null || tokens === 0) &&
+    elapsed == null &&
+    run.tool_call_count === 0
+  ) {
+    return null;
   }
+
+  const pill =
+    "inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-1.5 font-mono text-2xs text-muted";
+
+  return (
+    <div className="ms-auto mt-1 flex w-fit flex-wrap items-center justify-end gap-1">
+      {tokens != null && tokens > 0 && (
+        <span className={pill} title={t("トークン使用量")}>
+          <Database size={11} aria-hidden="true" />
+          {tokens.toLocaleString()}
+        </span>
+      )}
+      {elapsed != null && (
+        <span className={pill} title={t("実行時間")}>
+          <Clock3 size={11} aria-hidden="true" />
+          {formatDuration(elapsed)}
+        </span>
+      )}
+      {run.tool_call_count > 0 && (
+        <span className={pill}>
+          {tf("ツール {count}", { count: run.tool_call_count })}
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function Transcript({
@@ -87,7 +148,7 @@ export function Transcript({
   error?: unknown;
   /** Empty-state copy. Null while the workspace snapshot is still loading,
    * in which case the brand line renders on its own. */
-  welcome?: WelcomeData | null;
+  welcome?: Welcome | null;
   /** Edit a user turn and regenerate; absent on read-only transcripts. */
   onEditMessage?: (messageId: string, content: string) => Promise<void>;
   /** Regenerate from the last user turn after a failure. Shown in the run-error
@@ -144,7 +205,7 @@ export function Transcript({
       const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
       setStuck(atBottom);
       if (conversationId) {
-        rememberPosition(conversationId, {
+        scrollPositions.set(conversationId, {
           top: el.scrollTop,
           stuck: atBottom,
         });
@@ -165,17 +226,15 @@ export function Transcript({
     }
   }, [messages.length, savedPosition]);
 
-  useLayoutEffect(
+  useEffect(
     () => () => {
       if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
       if (stickRafRef.current) window.cancelAnimationFrame(stickRafRef.current);
       const el = scrollRef.current;
-      if (el && conversationId && restoredRef.current) {
-        rememberPosition(conversationId, {
+      if (el && conversationId) {
+        scrollPositions.set(conversationId, {
           top: el.scrollTop,
-          stuck: rafRef.current
-            ? el.scrollHeight - el.scrollTop - el.clientHeight < 48
-            : stuckRef.current,
+          stuck: stuckRef.current,
         });
       }
     },
@@ -336,7 +395,7 @@ export function Transcript({
     estimateSize: (index) => {
       const row = rows[index];
       if (!row) return 120;
-      if (row.kind === "day") return 52;
+      if (row.kind === "day") return 48;
       if (row.kind === "older") return 44;
       if (row.kind === "announce") return 1;
       return 260;
@@ -491,7 +550,7 @@ export function Transcript({
               size="sm"
               onClick={onLoadOlder}
               disabled={loadingOlder}
-              className="rounded-full text-muted"
+              className="text-muted"
             >
               {loadingOlder
                 ? t("読み込み中…")
@@ -504,12 +563,10 @@ export function Transcript({
           <div
             role="separator"
             aria-label={dayLabel(row.at)}
-            className="flex items-center gap-3 pt-1 text-2xs text-faint"
+            className="flex items-center gap-3 pt-2 text-2xs text-faint"
           >
             <span className="h-px flex-1 bg-line" aria-hidden="true" />
-            <span className="rounded-full border border-line bg-bg px-2.5 py-0.5">
-              {dayLabel(row.at)}
-            </span>
+            <span>{dayLabel(row.at)}</span>
             <span className="h-px flex-1 bg-line" aria-hidden="true" />
           </div>
         );
@@ -518,9 +575,9 @@ export function Transcript({
           <div
             data-message-id={row.message.id}
             className={cn(
-              "scroll-mt-6 rounded-xl transition-[background-color,box-shadow] duration-(--duration-feedback) ease-(--ease)",
+              "rounded-2xl transition-shadow duration-(--duration-feedback) ease-(--ease)",
               flashMessageId === row.message.id &&
-                "bg-brand-soft ring-1 ring-brand/25 ring-offset-4 ring-offset-bg",
+                "ring-2 ring-brand/50 ring-offset-2 ring-offset-bg",
             )}
           >
             <MessageItem
@@ -542,6 +599,11 @@ export function Transcript({
               }
               now={now}
             />
+            {row.message.role === "assistant" &&
+              row.message.run_id &&
+              runs.get(row.message.run_id) && (
+                <TurnStats run={runs.get(row.message.run_id)!} />
+              )}
           </div>
         );
       case "live":
@@ -558,16 +620,16 @@ export function Transcript({
   };
 
   return (
-    <div className="conversation-scroll relative min-h-0 flex-1">
+    <div className="relative min-h-0 flex-1">
       {findOpen && (
         <div
           role="search"
           aria-label={t("スレッド内を検索")}
-          className="absolute top-3 right-4 z-30 flex items-center gap-0.5 rounded-xl border border-line bg-surface/95 py-1 pl-3 pr-1 shadow-pop backdrop-blur-md"
+          className="absolute top-3 right-4 z-30 flex items-center gap-1 rounded-xl border border-line bg-surface/95 p-1.5 shadow-pop backdrop-blur-md"
         >
           <Search
             size={13}
-            className="me-0.5 shrink-0 text-faint"
+            className="ms-1 shrink-0 text-faint"
             aria-hidden="true"
           />
           <input
@@ -635,10 +697,10 @@ export function Transcript({
       >
         <div
           className={cn(
-            "mx-auto flex w-full max-w-content flex-col gap-8 px-4 py-8 sm:px-6",
+            "mx-auto flex w-full max-w-content flex-col gap-6 px-4 py-8 sm:px-6",
             // The empty state sits in the vertical middle of the pane, like a
-            // title page, instead of hugging the top edge under the titlebar.
-            isEmpty && !error && "min-h-full justify-center py-4",
+            // landing page, instead of hugging the top edge under the titlebar.
+            isEmpty && !error && "min-h-full justify-center py-10 sm:py-14",
           )}
           role="log"
           aria-label={t("スレッド")}
@@ -669,7 +731,7 @@ export function Transcript({
                     transform: `translateY(${item.start}px)`,
                   }}
                 >
-                  <div className="pb-8">{renderRow(rows[item.index]!)}</div>
+                  <div className="pb-6">{renderRow(rows[item.index]!)}</div>
                 </div>
               ))}
             </div>
@@ -713,17 +775,13 @@ export function Transcript({
               title={turn.content.slice(0, 50)}
               aria-label={tf("ターン {n} へ移動", { n: index + 1 })}
               onClick={() => jumpToTurn(turn.id)}
-              className="group/tick pointer-events-auto grid h-3 w-5 shrink-0 place-items-center"
-            >
-              <span
-                className={cn(
-                  "block h-0.5 rounded-full transition-[width,background-color] duration-(--duration-feedback) ease-(--ease)",
-                  index === turns.length - 1
-                    ? "w-4 bg-brand"
-                    : "w-2.5 bg-line-strong group-hover/tick:w-4 group-hover/tick:bg-faint",
-                )}
-              />
-            </button>
+              className={cn(
+                "pointer-events-auto h-2.5 w-1 shrink-0 rounded-full transition-colors duration-(--duration-feedback)",
+                index === turns.length - 1
+                  ? "bg-brand"
+                  : "bg-line-strong hover:bg-faint",
+              )}
+            />
           ))}
         </div>
       )}
@@ -740,12 +798,12 @@ export function Transcript({
               });
             setStuck(true);
           }}
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full border-line bg-surface/95 px-3.5 py-1.5 shadow-float backdrop-blur-md transition-colors hover:bg-elevated"
+          className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full border-line-strong bg-surface px-3.5 py-1.5 shadow-sm transition-colors hover:bg-hover"
           title={t("最新のメッセージへスクロール")}
         >
           {showLive ? (
             <span className="relative flex size-2 shrink-0">
-              <span className="absolute inline-flex h-full w-full animate-mix-pulse rounded-full bg-brand opacity-70 motion-reduce:animate-none" />
+              <span className="absolute inline-flex h-full w-full animate-mix-pulse rounded-full bg-brand opacity-75 motion-reduce:animate-none" />
               <span className="relative inline-flex size-2 rounded-full bg-brand" />
             </span>
           ) : (
@@ -759,6 +817,116 @@ export function Transcript({
     </div>
   );
 }
+
+function Welcome({
+  welcome,
+  hasModels,
+  error,
+  onReload,
+}: {
+  welcome: Welcome | null;
+  hasModels: boolean;
+  error?: unknown;
+  onReload?: () => void;
+}) {
+  const setOnboardingForcedOpen = useUi((s) => s.setOnboardingForcedOpen);
+
+  return (
+    <div className="relative flex w-full max-w-content flex-col items-center gap-6 px-4 text-center animate-rise">
+      <div className="flex flex-col gap-3">
+        <h2 className="mx-auto text-display-sm font-medium tracking-tight text-fg sm:text-display">
+          {t("何を手伝いましょうか？")}
+        </h2>
+        {welcome && (
+          <p className="mx-auto flex max-w-lg flex-wrap items-center justify-center gap-1.5 text-xs text-muted">
+            <ShieldCheck size={14} aria-hidden="true" />
+            {welcomeNote(welcome)}
+          </p>
+        )}
+      </div>
+      {error != null ? (
+        // A failed history fetch used to render as "no models configured",
+        // hiding the failure behind setup advice. Show a recovery action.
+        <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 rounded-2xl border border-danger/30 bg-danger-soft p-5 text-center">
+          <div className="flex items-center gap-2 text-sm font-medium text-danger">
+            <CircleAlert size={16} aria-hidden="true" />
+            <span>
+              {tf("{program} が失敗しました: {detail}", {
+                program: t("読み込み"),
+                detail: errorMessage(error) || t("エラー"),
+              })}
+            </span>
+          </div>
+          {onReload && (
+            <Button variant="primary" size="sm" onClick={onReload}>
+              {t("再試行")}
+            </Button>
+          )}
+        </div>
+      ) : !hasModels ? (
+        <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 rounded-2xl border border-warning/30 bg-warning-soft p-5 text-center">
+          <div className="flex items-center gap-2 text-sm font-medium text-warning">
+            <Sparkles size={16} />
+            <span>{t("モデル提供元が接続されていません")}</span>
+          </div>
+          <p className="text-xs text-muted">
+            {t(
+              "スレッドを始めるには、Ollamaなどのローカルモデルを検出するか、APIキーを設定してください。",
+            )}
+          </p>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setOnboardingForcedOpen(true)}
+          >
+            {t("初期設定ウィザードを開く")}
+          </Button>
+        </div>
+      ) : welcome ? (
+        <WelcomeSuggestions suggestions={welcome.suggestions} />
+      ) : (
+        <p className="mx-auto max-w-md text-sm text-muted">
+          {hintWithKeys(
+            tf("何でも質問してください。/ でコマンド、{shortcut} で検索。", {
+              shortcut: chord("Mod", "K"),
+            }),
+            ["/", chord("Mod", "K")],
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Context-driven starters. Each one fills the composer, like the quick
+ * prompts it replaces, so nothing is sent without an explicit keystroke. */
+function WelcomeSuggestions({
+  suggestions,
+}: {
+  suggestions: readonly Suggestion[];
+}) {
+  const insertPrompt = usePromptInsert((s) => s.insertPrompt);
+  return (
+    <div className="grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
+      {suggestions.map((suggestion) => (
+        <Button
+          key={suggestion.id}
+          variant="default"
+          onClick={() => {
+            const detail = promptDetail(suggestion);
+            insertPrompt(detail.text, detail.mode);
+          }}
+          className="h-auto min-h-10 w-full items-center justify-start rounded-xl px-4 py-2 text-start"
+        >
+          <span className="min-w-0 text-sm font-normal leading-5 text-muted">
+            {greetingText(suggestionLabelId(suggestion.id), suggestion.label)}
+          </span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+import { MessageItem, hintWithKeys } from "./MessageItem";
 
 /** The only component that subscribes to the streaming timeline.
  *

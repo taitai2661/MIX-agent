@@ -1,4 +1,3 @@
-import { useSetupField } from "./setupDraft";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Folder } from "lucide-react";
@@ -33,8 +32,8 @@ export function StepFolder({
   const queryClient = useQueryClient();
   const projects = useProjects();
   const setActiveProjectId = useUi((s) => s.setActiveProjectId);
-  const [root, setRoot] = useSetupField("folder");
-  const [name, setName] = useSetupField("name");
+  const [root, setRoot] = useState<string | null>(null);
+  const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const create = useMutation({
@@ -102,7 +101,7 @@ export function StepFolder({
                 className="max-w-full truncate font-mono text-xs text-muted"
                 title={root ?? undefined}
               >
-                {root || t("未設定")}
+                {root ?? t("未設定")}
               </code>
             </div>
             <Button
