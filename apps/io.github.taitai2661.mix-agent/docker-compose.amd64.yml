@@ -2,7 +2,7 @@
 name: mix-agent
 services:
   init:
-    image: ghcr.io/taitai2661/mix-agent-init:v0.6.0@sha256:7bb89aac3a03746c67e85915defc32da3692884f1b58f65a658498c35148a165
+    image: ghcr.io/taitai2661/mix-agent-init:v0.6.1@sha256:51bb91c39d8dd04ac3dfa9284cda03b4c34e0bd476913dbafe010b54cc22d452
     entrypoint:
       - python
       - /bootstrap.py
@@ -128,7 +128,7 @@ services:
         condition: service_healthy
       db-backup:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0@sha256:2310f75074d149856b53427d477a2578cb01f4d873c96531fbd3ceb71a1a36e3
+    image: ghcr.io/taitai2661/mix-agent-app:v0.6.1@sha256:f75d2ef2dba396e9fb51e663560a64f738e347da98ad754b364d19b9c238e799
   app:
     restart: unless-stopped
     read_only: true
@@ -190,7 +190,7 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-app:v0.6.0@sha256:2310f75074d149856b53427d477a2578cb01f4d873c96531fbd3ceb71a1a36e3
+    image: ghcr.io/taitai2661/mix-agent-app:v0.6.1@sha256:f75d2ef2dba396e9fb51e663560a64f738e347da98ad754b364d19b9c238e799
   execution-runner:
     restart: unless-stopped
     read_only: true
@@ -225,7 +225,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-execution:v0.6.0@sha256:ec4466ed44fd1cd28d03f63b15f9af56bde716bfc00a31a132d458a82b4b4b5d
+    image: ghcr.io/taitai2661/mix-agent-execution:v0.6.1@sha256:7271fb19526a92cb3809e755360e911fef265b5cb1cf9e045ed559619986f2bd
   browser-runner:
     restart: unless-stopped
     read_only: true
@@ -259,7 +259,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.6.0@sha256:96110d7539a3fe5ffff8b135f312be8032e34a043b569c03e9b1db6e9efb2d33
+    image: ghcr.io/taitai2661/mix-agent-browser-runner:v0.6.1@sha256:371c276cd82ccc6a2f329df89c7d59de119f1280190c94c998c8ca11bca11fe1
   browser-provisioner:
     restart: unless-stopped
     read_only: true
@@ -292,7 +292,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.6.0@sha256:e543656fafdf31d18d90e1732892628aa06314ffa144ab070a92b656c82436c1
+    image: ghcr.io/taitai2661/mix-agent-browser-provisioner:v0.6.1@sha256:83ab126fe7dd41d003f5580d82eb4bf98492a0a8c8b2901bd6c9856ccaa9266e
   mcp-runner:
     restart: unless-stopped
     read_only: true
@@ -328,7 +328,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-mcp:v0.6.0@sha256:2e2914a319ce7701fd10ba37a474d15f9c96505a2d3828211a854f1bf7b37750
+    image: ghcr.io/taitai2661/mix-agent-mcp:v0.6.1@sha256:fdbe5a38bf5081b6f50c6992880e0cbe0ec0569fa372a6430e9924bfe74039ee
   docker-socket-proxy:
     image: tecnativa/docker-socket-proxy:0.3@sha256:2f92c6e85a1199b3403c99d7439695898a162c69689b11130450ffadb352f0a0
     restart: unless-stopped
@@ -377,7 +377,7 @@ services:
     pids_limit: 128
     logging: *id003
     tmpfs: *id004
-    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.0@sha256:e4b4ea40956dd95306826f2a2a75645fa8d897f217a4f8a2fc2f959c91ccb88c
+    image: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.1@sha256:7f4362da6d7676c0ff4e5c41cf7c6f8d8bb67cd7fb4eaff53168286e39fadbc0
     user: 1000:1000
     environment:
       TOKEN_FILE: /tokens/manager.token
@@ -385,7 +385,7 @@ services:
       MCP_WORKLOAD_TOKEN_VOLUME: mix-agent_mcp-workload-token
       POLICY_FILE: /policy/mcp-policy.json
       DOCKER_HOST: http://docker-socket-proxy:2375
-      MCP_RUNTIME_IMAGE: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.0
+      MCP_RUNTIME_IMAGE: ghcr.io/taitai2661/mix-agent-mcp-runtime:v0.6.1
       MCP_EGRESS_CONTAINER: mix-agent-egress-proxy-1
     volumes:
       - manager-token:/tokens:ro
@@ -453,7 +453,7 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
-    image: ghcr.io/taitai2661/mix-agent-egress:v0.6.0@sha256:2043b04d34b2bff1e80f2e097630d47d786e3c85919db107454fdd02f37ce703
+    image: ghcr.io/taitai2661/mix-agent-egress:v0.6.1@sha256:fb562a14f033812e55e342508cf1de944e7fa2a5eb5f5d2312ad6582c71afe67
     container_name: mix-agent-egress-proxy-1
 networks:
   database:
@@ -491,5 +491,5 @@ x-casaos:
   title:
     en_US: MIX-agent
     ja_JP: MIX-agent
-  version: 0.6.0
+  version: 0.6.1
   icon: https://cdn.jsdelivr.net/gh/taitai2661/MIX-agent@gh-pages/apps/io.github.taitai2661.mix-agent/assets/icon.png
