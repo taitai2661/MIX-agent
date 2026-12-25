@@ -897,6 +897,7 @@ mod tests {
     #[test]
     fn strict_profile_cannot_be_enabled_without_the_sandbox() {
         let view = SettingsView {
+            sandbox_terminal: false,
             sandbox_terminal_strict: true,
             ..Default::default()
         };

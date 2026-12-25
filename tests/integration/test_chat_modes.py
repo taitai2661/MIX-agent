@@ -479,7 +479,8 @@ async def test_run_uses_resolved_policy_without_enforcing_step_limit(signed, mon
     # existing one-shot user-facing-answer repair because this fake returned empty text.
     assert len(requests) == 3
     assert requests[0][0]
-    assert requests[1][0] == requests[2][0] == []
+    assert requests[1][0] == requests[2][0] == requests[0][0]
+    assert [settings["_tools_disabled"] for _, settings in requests] == [False, True, True]
     assert all(
         s["_resolved_reasoning"]["policy"] == ("auto" if mode == "chat" else "required") for _, s in requests
     )
@@ -677,7 +678,7 @@ async def test_tool_call_limit_gives_model_a_final_turn_without_tools(signed, mo
             pass
 
         async def stream(self, model, history, tools, actual_mode, settings):
-            requests.append((history, tools))
+            requests.append((history, tools, settings["_tools_disabled"]))
             if len(requests) == 1:
                 yield {
                     "kind": "response",
@@ -701,7 +702,8 @@ async def test_tool_call_limit_gives_model_a_final_turn_without_tools(signed, mo
     monkeypatch.setattr(engine_tools, "execute", execute)
     await engine.drive(run_id)
     assert len(requests) == 2
-    assert requests[1][1] == []
+    assert requests[1][1] == requests[0][1]
+    assert not requests[0][2] and requests[1][2]
     assert "tool-call limit" in requests[1][0][-1]["content"]
     with SessionLocal() as db:
         run = db.get(Run, run_id)
