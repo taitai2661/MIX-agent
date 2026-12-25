@@ -1,5 +1,10 @@
 import type { SendShortcut } from "@/lib/ui";
-import type { ModelView, ProjectView, ProviderView } from "@/lib/types";
+import type {
+  ModelView,
+  ProjectView,
+  ProviderView,
+  RunUsage,
+} from "@/lib/types";
 
 export interface DraftAttachment {
   kind: string;
@@ -40,6 +45,11 @@ export interface ComposerProps {
   projectsError?: unknown;
   /** Refetch the failed lists (wired by ChatComposerProvider). */
   onDataRetry?: () => void;
+  /** Usage of the newest Run in this thread (live or persisted). Drives the
+   *  context-window meter under the composer; omitted in standalone previews. */
+  contextUsage?: RunUsage | null;
+  /** Selected model's context window, used when `contextUsage` lacks one. */
+  modelContextWindow?: number;
   busy: boolean;
   onSend: (
     content: string,

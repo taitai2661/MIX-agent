@@ -1,6 +1,9 @@
 import { memo, useMemo, useState } from "react";
 import { Check, Copy, Timer } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { appendDraft } from "./draftInsert";
+import { Button } from "@/components/ui/button";
+import { LogLinks } from "../terminal/LogLinks";
 import { Badge } from "@/components/ui/badge";
 import { AnsiText } from "@/components/AnsiText";
 
@@ -11,6 +14,8 @@ interface TerminalResultViewProps {
 export const TerminalResultView = memo(function TerminalResultView({
   result,
 }: TerminalResultViewProps) {
+  const [center, setCenter] = useState(0);
+  const [radius, setRadius] = useState(3);
   const [copied, setCopied] = useState(false);
 
   const res = result && typeof result === "object" ? result : null;
@@ -42,6 +47,10 @@ export const TerminalResultView = memo(function TerminalResultView({
     [stdout, stderr],
   );
 
+  const lines = useMemo(() => outputText.split("\n"), [outputText]);
+  const excerpt = lines
+    .slice(Math.max(0, center - radius), center + radius + 1)
+    .join("\n");
   if (!res) return null;
 
   const copyOutput = async () => {
@@ -94,6 +103,50 @@ export const TerminalResultView = memo(function TerminalResultView({
         )}
       </div>
 
+      {outputText && (
+        <details>
+          <summary className="cursor-pointer text-muted">
+            {t("ログを引用")}
+          </summary>
+          <label>
+            {t("対象行")}{" "}
+            <input
+              type="number"
+              min={1}
+              max={lines.length}
+              value={center + 1}
+              onChange={(e) =>
+                setCenter(
+                  Math.max(
+                    0,
+                    Math.min(lines.length - 1, Number(e.target.value) - 1),
+                  ),
+                )
+              }
+            />
+          </label>
+          <label>
+            {t("前後の行数")}{" "}
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={radius}
+              onChange={(e) =>
+                setRadius(Math.max(0, Math.min(100, Number(e.target.value))))
+              }
+            />
+          </label>
+          <pre className="max-h-40 overflow-auto">{excerpt}</pre>
+          <Button
+            size="sm"
+            onClick={() => appendDraft("\n```text\n" + excerpt + "\n```")}
+          >
+            {t("下書きに追加")}
+          </Button>
+        </details>
+      )}
+      {outputText && <LogLinks text={outputText} />}
       <div className="max-h-64 overflow-x-auto overflow-y-auto rounded-md bg-inset p-2 font-mono leading-relaxed whitespace-pre-wrap break-all">
         <AnsiText
           text={outputText}

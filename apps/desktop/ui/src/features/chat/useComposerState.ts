@@ -5,6 +5,7 @@
 /// the draft or reads the textarea selection lives here so `Composer.tsx` stays
 /// a composition of the toolbar, attachment row and textarea.
 
+import { listenDraft } from "./draftInsert";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   Dispatch,
@@ -36,40 +37,6 @@ import type {
 import type { SlashCommand } from "./SlashCommandPopover";
 import { useAttachments } from "./useAttachments";
 import { useVoiceInput } from "./useVoiceInput";
-
-/**
- * Collect pasted images synchronously, while the paste event is still being
- * dispatched. `preventDefault()` is only effective inside that same tick, so
- * the caller must be able to decide before any async file reading starts.
- * `clipboardData.files` covers Explorer/Finder drops; a screenshot copied with
- * PrintScreen / Cmd-Shift-Ctrl-4 usually arrives only as an `items` entry with
- * an empty `files` list, hence both sources are read and de-duplicated.
- */
-export function collectPasteImages(e: {
-  clipboardData?: DataTransfer | null;
-}): File[] {
-  const dt = e.clipboardData;
-  if (!dt) return [];
-  const fromFiles = [...(dt.files ?? [])].filter((f) =>
-    f.type.startsWith("image/"),
-  );
-  const fromItems: File[] = [];
-  if (typeof dt.items !== "undefined") {
-    for (const item of [...dt.items]) {
-      if (item.kind === "file" && item.type.startsWith("image/")) {
-        const f = item.getAsFile();
-        if (f) fromItems.push(f);
-      }
-    }
-  }
-  const seen = new Set<string>();
-  return [...fromFiles, ...fromItems].filter((f) => {
-    const key = `${f.name}:${f.size}:${f.lastModified}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
 
 interface UseComposerStateArgs {
   setMode: (mode: ComposerMode) => void;
@@ -174,6 +141,14 @@ export function useComposerState({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isComposingRef = useRef(false);
   const compositionEndTimestampRef = useRef(0);
+  useEffect(
+    () =>
+      listenDraft(draftKey, (text) => {
+        setDraft((previous) => [previous, text].filter(Boolean).join("\n"));
+        textareaRef.current?.focus();
+      }),
+    [draftKey],
+  );
   const draftKeyRef = useRef<string | null>(draftKey);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -295,6 +270,14 @@ export function useComposerState({
 
       requestAnimationFrame(() => {
         el.focus();
+        const field = /\{\{[^{}\n]+\}\}/.exec(command.prompt);
+        if (field) {
+          el.setSelectionRange(
+            replaceStart + field.index,
+            replaceStart + field.index + field[0].length,
+          );
+          return;
+        }
         const nextPos = replaceStart + command.prompt.length;
         el.setSelectionRange(nextPos, nextPos);
       });
@@ -663,6 +646,23 @@ export function useComposerState({
       e.keyCode === 229 ||
       Date.now() - compositionEndTimestampRef.current < 60;
 
+    if (
+      e.key === "Tab" &&
+      !isImeComposing &&
+      mentionQuery === null &&
+      slashQuery === null
+    ) {
+      const el = e.currentTarget;
+      const fields = Array.from(el.value.matchAll(/\{\{[^{}\n]+\}\}/g));
+      const next = e.shiftKey
+        ? fields.reverse().find((field) => field.index! < el.selectionStart)
+        : fields.find((field) => field.index! >= el.selectionEnd);
+      if (next) {
+        e.preventDefault();
+        el.setSelectionRange(next.index!, next.index! + next[0].length);
+        return;
+      }
+    }
     if (mentionQuery !== null) {
       if (e.key === "Escape") {
         e.preventDefault();

@@ -88,6 +88,17 @@ pub async fn update_steering(
     Ok(state.engine.update_steering(id, seq, content).await)
 }
 
+#[tauri::command]
+pub async fn move_steering(
+    state: State<'_, AppState>,
+    run_id: String,
+    seq: u64,
+    target: u64,
+) -> Result<bool, String> {
+    let id = Uuid::parse_str(&run_id).map_err(crate::error::cmd_err)?;
+    Ok(state.engine.move_steering(id, seq, target).await)
+}
+
 /// Remove a queued steering message before it is folded into the next turn.
 #[tauri::command]
 pub async fn remove_steering(

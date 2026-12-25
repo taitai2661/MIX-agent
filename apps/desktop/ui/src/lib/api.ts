@@ -406,6 +406,8 @@ export const api = {
     invoke<SteeringMessageView[]>("list_steering", { runId }),
   updateSteering: (runId: string, seq: number, content: string) =>
     invoke<boolean>("update_steering", { runId, seq, content }),
+  moveSteering: (runId: string, seq: number, target: number) =>
+    invoke<boolean>("move_steering", { runId, seq, target }),
   removeSteering: (runId: string, seq: number) =>
     invoke<boolean>("remove_steering", { runId, seq }),
   /** Restores files the Run changed via edit/files; returns the count. */

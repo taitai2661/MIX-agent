@@ -6,10 +6,12 @@ import json
 import logging
 from urllib.parse import urlsplit
 
+import anthropic
 import httpx
 from anthropic import AsyncAnthropic
 from google import genai
 from google.genai import types
+from mix_agent.providers import anthropic_wire, prompt_cache
 from mix_agent.providers import chatgpt as chatgpt_oauth
 from mix_agent.providers.adapter_errors import (
     EmbeddingNotSupported,
@@ -585,13 +587,19 @@ class Adapter:
             )
         if settings.get("_tool_probe"):
             args["tool_choice"] = {"type": "function", "name": "mix_tool_probe"}
-        if self.chatgpt is not None:
-            if not tools:
-                args.pop("tools", None)
-            # ChatGPT derives cache affinity from this key, and the Codex
-            # backend expects it to stay stable across a run.
-            if settings.get("_session_id"):
-                args["prompt_cache_key"] = settings["_session_id"]
+        elif settings.get("_tools_disabled") and args.get("tools"):
+            # Keep the tool list (the first cached prefix segment) and forbid
+            # calls instead, so a limit-reached turn still hits the cache.
+            args["tool_choice"] = "none"
+        if not tools:
+            args.pop("tools", None)
+        # OpenAI derives cache affinity from this key, and the Codex backend
+        # expects it to stay stable across a run. A gateway pinned to
+        # /responses may reject the field, so only the first-party endpoints
+        # send it; the fallback keeps the key stable for probes and jobs that
+        # carry no conversation.
+        if self.chatgpt is not None or self.preset.get("id") == "openai":
+            args["prompt_cache_key"] = settings.get("_session_id") or self.session_id
         return args
 
     async def _openai(self, model, messages, tools, mode, settings):
@@ -724,7 +732,12 @@ class Adapter:
             elif event.type in ("response.failed", "response.incomplete", "error"):
                 raise RuntimeError("Provider stopped before completing the response")
 
-    async def _compatible(self, model, messages, tools, mode, settings):
+    def _compatible_args(self, model, messages, tools, settings):
+        """Build one chat-completions request.
+
+        A compatible endpoint may reject `tool_choice: none`, so a turn that
+        must not call tools drops the list instead of keeping it for the cache.
+        """
         wire = []
         for m in messages:
             if m["role"] == "tool":
@@ -744,7 +757,7 @@ class Adapter:
             "stream": True,
             "max_tokens": settings.get("max_output_tokens", 4096),
         }
-        if tools:
+        if tools and not settings.get("_tools_disabled"):
             args["tools"] = [
                 {
                     "type": "function",
@@ -761,6 +774,10 @@ class Adapter:
         args.update(request_options(settings) or {})
         if settings.get("_tool_probe"):
             args["tool_choice"] = {"type": "function", "function": {"name": "mix_tool_probe"}}
+        return args
+
+    async def _compatible(self, model, messages, tools, mode, settings):
+        args = self._compatible_args(model, messages, tools, settings)
         content, calls, finished = "", {}, False
         reasoning_details, raw_reasoning = {}, ""
         usage = None
@@ -862,61 +879,23 @@ class Adapter:
             return await client.chat.completions.create(**args)
 
     async def _anthropic(self, model, messages, tools, mode, settings):
-        wire, system = [], ""
-        for m in messages:
-            if m["role"] == "system":
-                system = m["content"]
-                continue
-            if m["role"] == "tool":
-                entry = {
-                    "role": "user",
-                    "content": [
-                        {"type": "tool_result", "tool_use_id": m["call_id"], "content": m["content"]}
-                    ],
-                }
-            else:
-                content = m.get("native") or [{"type": "text", "text": m["content"] or " "}]
-                for image in m.get("images", []):
-                    mime, encoded = image[5:].split(";base64,", 1)
-                    content.append(
-                        {"type": "image", "source": {"type": "base64", "media_type": mime, "data": encoded}}
-                    )
-                entry = {"role": m["role"], "content": content}
-            if wire and wire[-1]["role"] == entry["role"]:
-                wire[-1]["content"].extend(entry["content"])
-            else:
-                wire.append(entry)
-        wire_tools = [
-            {"name": t["model_name"], "description": t["description"], "input_schema": t["input_schema"]}
-            for t in tools
-        ]
-        # Prompt caching (Anthropic first-party only): the system head is a
-        # stable prefix resent every step. Marking it cacheable cuts input
-        # cost ~90% on cache hits with zero behavior change. Gateways speaking
-        # the Anthropic wire format may reject cache_control, so leave them
-        # on the legacy path.
-        if system and self.kind == "anthropic":
-            system_arg = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
-        else:
-            system_arg = system
-        if wire_tools and self.kind == "anthropic":
-            wire_tools[-1] = {**wire_tools[-1], "cache_control": {"type": "ephemeral"}}
-        args = {
-            "model": model,
-            "system": system_arg,
-            "messages": wire,
-            "max_tokens": settings.get("max_output_tokens", 4096),
-            "tools": wire_tools,
-        }
-        options = request_options(settings)
-        if options is not None:
-            args.update(options)
-            if not tools:
-                args.pop("tools", None)
-        elif mode != "chat":
-            args["thinking"] = {"type": "enabled", "budget_tokens": min(1024, args["max_tokens"] - 1)}
-        if settings.get("_tool_probe"):
-            args["tool_choice"] = {"type": "tool", "name": "mix_tool_probe"}
+        cache = prompt_cache.wants_prompt_cache(self.provider)
+        while True:
+            args = anthropic_wire.build_request(model, messages, tools, mode, settings, cache=cache)
+            try:
+                async for event in self._anthropic_stream(args, mode, settings):
+                    yield event
+                return
+            except anthropic.APIStatusError as exc:
+                # A gateway speaking the Anthropic wire format may reject the
+                # cache markers outright; retry once without them rather than
+                # failing the Run. The rejection happens before any token is
+                # streamed, so nothing is replayed.
+                if not cache or not prompt_cache.rejects_cache_control(exc):
+                    raise
+                cache = False
+
+    async def _anthropic_stream(self, args, mode, settings):
         async with (
             _provider_http_client(self.allow_private, timeout=PROVIDER_TIMEOUT) as http_client,
             AsyncAnthropic(

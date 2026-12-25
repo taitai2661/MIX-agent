@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import {
   Activity,
+  ChevronUp,
   CircleAlert,
   ClipboardCheck,
   Gauge,
@@ -45,9 +46,16 @@ export function BrowserNewTabPage({
 }) {
   const surface = useUi((s) => s.surface);
   const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const tabs = RIGHT_PANEL_TABS.filter((tab) =>
     isPanelAvailable(tab.value, surface === "desktop-agent"),
   );
+
+  const primary: RightPanelTab[] = ["activity", "changes", "terminal", "usage"];
+  const ordered = [
+    ...primary.flatMap((kind) => tabs.filter((tab) => tab.value === kind)),
+    ...tabs.filter((tab) => !primary.includes(tab.value)),
+  ];
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -58,10 +66,10 @@ export function BrowserNewTabPage({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-surface">
-      <div className="flex min-h-32 flex-1 items-center justify-center px-6 py-8">
+    <div className="@container flex h-full min-h-0 flex-col overflow-y-auto bg-surface px-4 py-6">
+      <div className="mx-auto my-auto w-full max-w-xl">
         <form onSubmit={submit} className="w-full max-w-xl">
-          <div className="flex h-12 items-center gap-3 rounded-full border border-line bg-surface px-5 shadow-xs transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-focus-solid/70">
+          <div className="flex h-12 items-center gap-3 rounded-full border border-line bg-inset px-5 shadow-xs transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-focus-solid/70">
             <Search
               size={16}
               className="shrink-0 text-muted"
@@ -77,37 +85,53 @@ export function BrowserNewTabPage({
             />
           </div>
         </form>
-      </div>
 
-      <section className="mx-auto w-full max-w-xl px-6 pb-10">
-        <div className="mb-3 flex items-center justify-between px-1">
-          <h2 className="m-0 text-xs font-medium text-muted">{t("開く")}</h2>
-          <MoreHorizontal size={16} className="text-faint" aria-hidden="true" />
-        </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {tabs.map((tab) => {
-            const Icon = TAB_ICONS[tab.value];
-            return (
+        <section className="mt-8">
+          <div className="mb-3 flex items-center justify-between px-1">
+            <h2 className="m-0 text-xs font-medium text-muted">{t("開く")}</h2>
+            {ordered.length > 4 && (
               <button
-                key={tab.value}
                 type="button"
-                onClick={() => onSelect(tab.value)}
-                className="flex aspect-[1.5] min-w-0 flex-col justify-between rounded-xl bg-inset p-4 text-start transition-colors hover:bg-hover"
+                className="grid size-7 place-items-center rounded-md text-muted hover:bg-hover"
+                aria-expanded={expanded}
+                aria-label={
+                  expanded ? t("折りたたむ") : t("すべてのパネルを表示")
+                }
+                onClick={() => setExpanded(!expanded)}
               >
-                <span
-                  aria-hidden="true"
-                  className="grid size-7 shrink-0 place-items-center rounded-full border border-line-strong text-fg"
-                >
-                  <Icon size={14} />
-                </span>
-                <span className="truncate text-sm font-medium text-fg">
-                  {t(tab.label)}
-                </span>
+                {expanded ? (
+                  <ChevronUp size={16} />
+                ) : (
+                  <MoreHorizontal size={16} />
+                )}
               </button>
-            );
-          })}
-        </div>
-      </section>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2 @min-[28rem]:grid-cols-4">
+            {(expanded ? ordered : ordered.slice(0, 4)).map((tab) => {
+              const Icon = TAB_ICONS[tab.value];
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  onClick={() => onSelect(tab.value)}
+                  className="flex h-22 min-w-0 flex-col justify-between rounded-xl bg-inset p-3 text-start transition-colors hover:bg-hover"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="grid size-5 shrink-0 place-items-center text-fg"
+                  >
+                    <Icon size={14} />
+                  </span>
+                  <span className="truncate text-xs font-medium text-fg">
+                    {t(tab.label)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

@@ -86,7 +86,7 @@ export const QuestionCard = memo(function QuestionCard({
       data-question-card
       role="group"
       aria-label={`${t("質問があります")}: ${card.question}`}
-      className="rounded-lg border border-line bg-inset outline-none"
+      className="rounded-xl border border-line bg-surface shadow-xs outline-none"
     >
       <span role="status" className="sr-only">
         {`${t("質問があります")}: ${card.question}`}
@@ -112,7 +112,7 @@ export const QuestionCard = memo(function QuestionCard({
           return (
             <label
               key={option.label}
-              className="flex cursor-pointer items-start gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-sm transition-colors hover:bg-hover has-checked:border-brand/50"
+              className="flex cursor-pointer items-start gap-2 rounded-lg border border-line bg-bg px-3 py-2 text-sm transition-colors duration-(--duration-feedback) hover:border-line-strong has-checked:border-brand/60 has-checked:bg-brand-soft/40"
             >
               <input
                 type={multi ? "checkbox" : "radio"}
@@ -161,7 +161,7 @@ export const QuestionCard = memo(function QuestionCard({
             if (e.key === "Enter" && canSubmit) void answer();
           }}
           placeholder={t("選択肢にない希望があれば書いてください")}
-          className="w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-fg outline-none placeholder:text-faint focus:border-brand"
+          className="h-control w-full rounded-md border border-line bg-bg px-2.5 text-sm text-fg outline-none placeholder:text-faint focus:border-brand focus:ring-2 focus:ring-focus-solid"
         />
       </div>
       <div className="flex items-center justify-end gap-2 px-3 py-2">

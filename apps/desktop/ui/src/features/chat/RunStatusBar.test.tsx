@@ -117,4 +117,46 @@ describe("RunStatusBar", () => {
     const { container } = render(<RunStatusBar conversationId="conv-1" />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("shows plan progress, current step and context spend while running", () => {
+    setLive("running", [], null, {
+      todos: [
+        { id: 1, content: "調査する", status: "completed" },
+        { id: 2, content: "修正する", status: "in_progress" },
+        { id: 3, content: "検証する", status: "pending" },
+      ],
+      usage: {
+        input_tokens: 100,
+        output_tokens: 25,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        context_tokens: 32_000,
+        context_window: 128_000,
+        estimated_cost_usd: 0.012,
+      },
+    });
+    render(<RunStatusBar conversationId="conv-1" />);
+    expect(screen.getByText("計画 1/3")).toBeInTheDocument();
+    expect(screen.getAllByText("修正する").length).toBeGreaterThan(0);
+    expect(screen.getByTitle("コンテキスト 25%")).toBeInTheDocument();
+    expect(screen.getByTitle("推定コスト")).toHaveTextContent("$0.012");
+    expect(screen.getByRole("button", { name: "アクティビティを開く" })).toBeInTheDocument();
+  });
+
+  it("names parallel sub-agents and their tasks", () => {
+    setLive("running", [
+      {
+        id: "agent-1",
+        name: "agent",
+        arguments: { agent: "explorer", task: "find the failing test" },
+        status: "running",
+      },
+    ]);
+    render(<RunStatusBar conversationId="conv-1" />);
+    expect(
+      screen.getByText("サブエージェント 1 件が並行実行中"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("explorer")).toBeInTheDocument();
+    expect(screen.getByText("find the failing test")).toBeInTheDocument();
+  });
 });

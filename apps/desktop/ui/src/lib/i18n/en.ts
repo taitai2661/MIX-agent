@@ -16,6 +16,75 @@
 import { sharedEn } from "./shared";
 
 export const en: Record<string, string> = {
+  "この操作を今後自動で許可します。対象と内容を確認してください。":
+    "This operation will be allowed automatically in the future. Review its target and details.",
+  "画像入力に対応": "Image input",
+  "ツール実行に対応": "Tool calling",
+  "接続前でも履歴や作業フォルダのファイルを閲覧できます。":
+    "You can browse history and workspace files before connecting.",
+  "ローカル：このPCの推論サーバーに送信。モデルの導入と起動が必要です。通常はAPI利用料がかかりません。":
+    "Local sends requests to a server on this PC. Install and start a model. API fees usually do not apply.",
+  "クラウド：接続先の事業者に送信。APIキーやログインが必要で、契約に応じて料金が発生します。":
+    "Cloud sends requests to your provider. Sign in or use an API key. Charges depend on your plan.",
+  "送信キーの試し打ち": "Try the send shortcut",
+  "送信キーを検出しました。実際には送信されません。":
+    "Send detected. Nothing was sent.",
+  "入力内容は保存・送信されません。": "Nothing typed here is saved or sent.",
+  "表示幅": "Viewport width",
+  "利用可能な幅": "Available width",
+  "スマホ": "Phone",
+  "タブレット": "Tablet",
+  "パネルを広げてください": "Widen the panel",
+  "サーバーの起動状態とポート番号を確認してください。":
+    "Check the server and port number.",
+  "ホスト名とDNSの設定を確認してください。":
+    "Check the hostname and DNS settings.",
+  "ネットワーク接続を確認し、時間をおいて再読み込みしてください。":
+    "Check your network and reload later.",
+  "ログを引用": "Quote log",
+  "対象行": "Line number",
+  "前後の行数": "Lines of context",
+  "保留して下書きに戻す": "Hold in draft",
+  "指示を上へ": "Move instruction up",
+  "指示を下へ": "Move instruction down",
+  "指示はすでに処理されました": "The instruction has already been processed",
+  "下書きに戻せませんでした": "Unable to restore to draft",
+  "選択行を下書きに追加": "Add selected lines to draft",
+  "送信内容を確認": "Review draft",
+  "送信先は実行時に決定します": "Destination determined at run time",
+  "{count}行": "{count} lines",
+  "外す": "Remove",
+  "最新版と比較": "Compare with latest",
+  "最新版に置換": "Use latest",
+  "ファイルを比較できませんでした": "Could not compare file",
+  "送信内容を編集": "Edit draft",
+  "エラーと再現手順を指定して調査":
+    "Investigate an error and reproduction steps",
+  "追加行": "Added line",
+  "削除行": "Removed line",
+  "空白・改行のみの変更を隠す（{count}行）":
+    "Hide whitespace-only edits ({count} lines)",
+  "未ステージの変更あり": "Also has unstaged changes",
+  "{file} を更新": "Update {file}",
+  "ステージ済み差分から下書き": "Draft from staged diff",
+  "依頼テンプレート": "Prompt templates",
+  "下書きをこのプロジェクトに保存": "Save draft for this project",
+  "可変部分は {{名前}} で囲みます。": "Wrap variables in {{name}}.",
+  "下書きに追加": "Append to draft",
+  "テンプレートを保存できませんでした": "Could not save templates",
+  "ファイル・スキルを参照": "Reference files or skills",
+  "添付と参照": "Attach or reference",
+  "ニュートラル配色": "Neutral colours",
+  "アーカイブから戻す": "Unarchive",
+  "アーカイブ": "Archive",
+  "コンテキスト使用率は未取得です": "Context usage is not available yet",
+  "新しいスレッド": "New thread",
+  "作業履歴": "Task history",
+  "選択してください": "Select a run",
+  "変更履歴": "Release history",
+  "プロジェクトメモ": "Project notes",
+  "保存したメモはこのプロジェクトの指示に追加され、以降の会話でモデルに送信されます。":
+    "Saved notes are appended to project instructions and sent to the model in future conversations.",
   // Shared keys are generated from packages/i18n/en.shared.json. Only
   // edition-specific labels belong below.
   ...sharedEn,
@@ -45,6 +114,8 @@ export const en: Record<string, string> = {
   "言語": "Language",
   "システムに従う": "Follow system",
   "コマンドパレット": "Command palette",
+  "前の画面に戻る": "Go back",
+  "次の画面に進む": "Go forward",
 
   // Chat composer
   "MIX-agent に話しかける…": "Message MIX-agent…",
@@ -100,7 +171,6 @@ export const en: Record<string, string> = {
   "待機中…": "Queued…",
   "{tool} を実行中…": "Running {tool}…",
   "このRunの経過時間": "Time elapsed for this run",
-  "件のツール": " tools",
   "差分": "Diff",
   "出力をコピー": "Copy output",
   "エラー内容をコピー": "Copy error message",
@@ -488,6 +558,11 @@ export const en: Record<string, string> = {
   "スレッドを開始するとブラウザを使えます。":
     "Start a thread to use the browser.",
   "新しいタブ": "New tab",
+  "すべてのパネルを表示": "Show all panels",
+  "チャットとブラウザを 1：2 に分割": "Split chat and browser 1:2",
+  "タブを検索": "Search tabs",
+  "タイトル・URL・種類で検索": "Search by title, URL or type",
+  "一致するタブがありません": "No matching tabs",
   "タブを追加": "Add tab",
   "ターミナル1": "Terminal 1",
   "レビュー": "Review",
@@ -573,6 +648,8 @@ export const en: Record<string, string> = {
   "キーの一覧です。? でも開けます。":
     "Lists the available shortcuts. Press ? to open it again.",
   "コマンドやスレッドを検索します。": "Search commands and threads.",
+  "コマンドやスレッド、ファイルを検索します。":
+    "Search commands, threads and files.",
   "ショートカット一覧": "Show keyboard shortcuts",
   "移動": "Navigate",
   "チャットモードに切り替え": "Switch to Chat mode",
@@ -590,6 +667,7 @@ export const en: Record<string, string> = {
     "With no list, tools can reach any public domain. Wildcard (*) and exact hosts can be mixed.",
 
   // Backup / restore, MCP OAuth, skills export, sidebar landmark
+  "サイドバーを開く": "Open sidebar",
   "サイドバー": "Sidebar",
   "サイドパネル": "Side panel",
   "パネル切り替え": "Switch panel",
@@ -1147,6 +1225,8 @@ export const en: Record<string, string> = {
     "A workspace for file edits and terminal work",
   "スレッド・メッセージ・コマンドを検索…":
     "Search threads, messages and commands…",
+  "スレッド・メッセージ・コマンド・ファイルを検索…":
+    "Search threads, messages, commands and files…",
   "本文検索は3文字以上です。タイトルとコマンドを検索しています。":
     "Message search needs 3+ characters; searching titles and commands.",
   "変更は自動保存されます": "Changes save automatically",
@@ -1549,6 +1629,8 @@ export const en: Record<string, string> = {
     "Apply the sub-agent's changes to the workspace: {files}",
   "取り込む": "Import",
   "取り込みを取り消す": "Undo apply",
+  "適用状態を保存できませんでした。再起動後に状態を確認してください":
+    "Could not save the applied state. Check it after restarting.",
   "取り込みを取り消しました": "Undid applied changes",
   "差分を表示": "Show diff",
 
@@ -1600,4 +1682,67 @@ export const en: Record<string, string> = {
   "非表示": "Hidden",
   "対応OS": "Supported OS",
   "許可済み": "Allowed",
+  // Chat transcript layout
+  "あなた": "You",
+  "実行ログ": "Run log",
+  "アクティビティを開く": "Open activity",
+
+  // Agent workbench strip
+  "ワークベンチ": "Workbench",
+  "編集レビュー": "Review edits",
+  "編集は即時": "Edits apply immediately",
+  "シェル隔離": "Sandboxed shell",
+  "安全設定": "Safety settings",
+  "編集は承認後に反映": "Edits apply after approval",
+  "編集は即時反映": "Edits apply immediately",
+  "シェルはサンドボックス内で実行": "Shell commands run in the sandbox",
+  "シェルはサンドボックスなし": "Shell commands run without a sandbox",
+  "月次予算と使用状況": "Monthly budget and usage",
+  "変更 {count}": "{count} changed",
+
+  // Context meter
+  "コンテキスト {percent}%（{used} / {window} トークン）":
+    "Context {percent}% ({used} / {window} tokens)",
+  "使用状況を開く": "Open usage",
+
+  // Run console
+  "実行フェーズ": "Run phase",
+  "検証": "Verify",
+  "サブエージェント {count} 件が並行実行中":
+    "{count} sub-agents running in parallel",
+  "コンテキスト {percent}%": "Context {percent}%",
+
+  // Run receipt
+  "変更と検証": "Changes and verification",
+  "{count} 件のファイルが変更されました": "{count} files changed",
+  "他 {count} 件": "{count} more",
+  "サブエージェントの分離変更が {count} 件あります。下の実行ログから取り込めます。":
+    "{count} isolated sub-agent changes are ready. Apply them from the run log below.",
+
+  // Schedules summary and background runs
+  "有効なジョブ": "Enabled jobs",
+  "次回の実行": "Next run",
+  "質問待ち": "Waiting for an answer",
+  "一時停止中": "Paused",
+
+  // Agent readiness (empty agent thread)
+  "エージェントの準備": "Agent readiness",
+  "作業するフォルダを選んでください": "Choose a folder to work in",
+  "{count} 件のモデルが利用可能": "{count} models available",
+  "変更後に自動で実行されます": "Runs automatically after edits",
+  "任意。設定すると完了前に検証します":
+    "Optional. When set, changes are verified before completion",
+  "編集は承認後": "Edits after approval",
+  "実行中は、計画・サブエージェント・検証の進行状況が入力欄の上に表示されます。":
+    "While a run is active, plan, sub-agent and verification progress appear above the composer.",
+
+  // Run resume from a checkpoint
+  "実行を再開しました": "Run resumed",
+  "このRunを再開しますか？": "Resume this run?",
+  "最新のチェックポイント（ステップ {step}）から実行を続けます。":
+    "Continue from the latest checkpoint (step {step}).",
+  "再開する": "Resume",
+  "最新のチェックポイントから再開": "Resume from latest checkpoint",
+  "ステップ {step} の状態に戻って続行します":
+    "Continue from the state saved at step {step}",
 };

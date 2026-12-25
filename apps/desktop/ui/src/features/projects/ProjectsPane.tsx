@@ -39,6 +39,7 @@ import type { ProjectView } from "@/lib/types";
 
 const NAME_MAX = 100;
 const INSTRUCTIONS_MAX = 20000;
+const NOTES_SEPARATOR = "\n\n## MIX-agent Project Notes\n";
 const SOURCES_MAX = 20;
 const SOURCE_MAX = 20000;
 
@@ -193,6 +194,9 @@ export function ProjectsPane() {
   };
 
   if (selected && nameDraft !== null && instructionsDraft !== null) {
+    const [instructions, ...parts] = instructionsDraft.split(NOTES_SEPARATOR);
+    const notes = parts.join(NOTES_SEPARATOR);
+    const withNotes = (text: string) => (text ? NOTES_SEPARATOR + text : "");
     return (
       <Page
         title={selected.name}
@@ -351,11 +355,31 @@ export function ProjectsPane() {
 
         <Card title={t("指示")}>
           <Textarea
-            maxLength={INSTRUCTIONS_MAX}
-            value={instructionsDraft}
-            onChange={(e) => setInstructionsDraft(e.target.value)}
+            maxLength={Math.max(0, INSTRUCTIONS_MAX - withNotes(notes).length)}
+            value={instructions}
+            onChange={(e) =>
+              setInstructionsDraft(e.target.value + withNotes(notes))
+            }
             placeholder={t("プロジェクトへの指示…")}
           />
+          <label className="block text-sm">
+            {t("プロジェクトメモ")}
+            <Textarea
+              value={notes}
+              maxLength={Math.max(
+                0,
+                INSTRUCTIONS_MAX - instructions.length - NOTES_SEPARATOR.length,
+              )}
+              onChange={(e) =>
+                setInstructionsDraft(instructions + withNotes(e.target.value))
+              }
+            />
+          </label>
+          <p className="text-xs text-muted">
+            {t(
+              "保存したメモはこのプロジェクトの指示に追加され、以降の会話でモデルに送信されます。",
+            )}
+          </p>
           <Row>
             <Button
               variant="primary"

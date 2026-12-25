@@ -167,13 +167,7 @@ fn usage_from_value(value: &Value) -> Option<Usage> {
         .pointer("/input_tokens_details/cached_tokens")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    Some(Usage {
-        input_tokens: input,
-        output_tokens: output,
-        cache_read_tokens: cached,
-        cache_write_tokens: 0,
-        context_tokens: Some(input),
-    })
+    Some(Usage::from_inclusive_prompt(input, cached, output))
 }
 
 pub(super) fn event_stream(response: reqwest::Response, session: Arc<ChatGptSession>) -> StreamBox {

@@ -43,6 +43,11 @@ function money(value: number | null | undefined): string {
   return "$" + value.toFixed(2);
 }
 
+function percent(value: number | null | undefined): string {
+  if (value == null) return "—";
+  return (value * 100).toFixed(1) + "%";
+}
+
 function csvCell(value: unknown): string {
   const text = String(value ?? "");
   return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
@@ -58,6 +63,9 @@ function downloadCsv(groups: UsageGroup[], days: number) {
     "input_tokens",
     "output_tokens",
     "cached_tokens",
+    "cache_write_tokens",
+    "uncached_input_tokens",
+    "cache_hit_ratio",
     "total_tokens",
     "cost_usd",
     "pricing_source",
@@ -73,6 +81,9 @@ function downloadCsv(groups: UsageGroup[], days: number) {
       g.input_tokens,
       g.output_tokens,
       g.cached_tokens,
+      g.cache_write_tokens ?? 0,
+      g.uncached_input_tokens ?? "",
+      g.cache_hit_ratio ?? "",
       g.total_tokens,
       g.cost_usd ?? "",
       g.unpriced ? "unknown" : g.pricing_source,
@@ -173,6 +184,12 @@ export function Usage() {
                 <span>{t("リクエスト")}</span>
                 <b>{total.requests}</b>
               </div>
+              {total.cache_hit_ratio != null && (
+                <div>
+                  <span>{t("キャッシュヒット率")}</span>
+                  <b>{percent(total.cache_hit_ratio)}</b>
+                </div>
+              )}
             </section>
             {(total.unpriced_requests > 0 ||
               (total.subscription_requests ?? 0) > 0 ||
@@ -209,11 +226,18 @@ export function Usage() {
               </h2>
               <div className="usage-days">
                 {query.data?.days.map((day) => {
-                  const cached = Math.min(
-                    day.input_tokens,
-                    Math.max(0, day.total_tokens - day.output_tokens),
-                  );
-                  const input = Math.max(0, day.input_tokens - cached);
+                  // Prefer the provider-reported split; the old derivation
+                  // (total - output) guessed it and mislabelled every day a
+                  // provider reported no cache data at all.
+                  const cached =
+                    day.cached_tokens ??
+                    Math.min(
+                      day.input_tokens,
+                      Math.max(0, day.total_tokens - day.output_tokens),
+                    );
+                  const input =
+                    day.uncached_input_tokens ??
+                    Math.max(0, day.input_tokens - cached);
                   return (
                     <div
                       className="usage-day"
@@ -288,6 +312,9 @@ export function Usage() {
                           <>
                             {" "}
                             · {t("キャッシュ")} {compact(item.cached_tokens)}
+                            {item.cache_hit_ratio != null && (
+                              <> ({percent(item.cache_hit_ratio)})</>
+                            )}
                           </>
                         )}
                       </p>
@@ -350,6 +377,9 @@ export function Usage() {
                         <>
                           {" "}
                           · {t("キャッシュ")} {compact(item.cached_tokens)}
+                          {item.cache_hit_ratio != null && (
+                            <> ({percent(item.cache_hit_ratio)})</>
+                          )}
                         </>
                       )}
                     </p>

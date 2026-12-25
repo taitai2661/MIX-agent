@@ -23,6 +23,14 @@
 - [ ] `pnpm --dir apps/desktop/ui format:check`
 - [ ] `node scripts/check-desktop-bundle.mjs`（UI を変更した場合）
 
+## 両エディション / 共有契約のチェック（共通機能を変更した場合）
+
+- [ ] 仕様・契約（`docs/*-spec.md` / `packages/tool_contracts`）を更新した
+- [ ] Desktop 版（Rust）と Docker 版（Python）の両方を更新した（片方のみの場合は理由を記載）
+- [ ] 共有 UI 契約（エラーコード・i18n・Run イベント・greeting など）を両 UI へ反映した
+- [ ] 生成物を再生成し `make check-parity` が成功した
+- [ ] 新しい契約差分には `scripts/check-*-parity.py` を追加し、`Makefile` と CI の両方へ登録した
+
 ## 影響範囲
 
 - 対象エディション: Desktop / Docker / 両方

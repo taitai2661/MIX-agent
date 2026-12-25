@@ -1127,7 +1127,7 @@ wheels = [
 
 [[package]]
 name = "mix-agent"
-version = "0.5.8"
+version = "0.6.1"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

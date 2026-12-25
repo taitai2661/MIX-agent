@@ -28,6 +28,7 @@ from mix_agent.api.routes_memories import router as memories_router
 from mix_agent.api.routes_messages import router as messages_router
 from mix_agent.api.routes_notifications import router as notifications_router
 from mix_agent.api.routes_providers import router as providers_router
+from mix_agent.api.routes_run_usage import router as run_usage_router
 from mix_agent.api.routes_runs import router as runs_router
 from mix_agent.api.routes_schedules import router as schedules_router
 from mix_agent.api.routes_settings import router as settings_router
@@ -91,7 +92,7 @@ async def lifespan(app):
 # formatter when MIX_LOG_FORMAT=json is set.
 configure_logging()
 
-app = FastAPI(title="MIX agent", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="MIX agent", version="0.6.1", lifespan=lifespan)
 LOGGER = logging.getLogger("mix_agent.http")
 
 
@@ -444,6 +445,7 @@ app.include_router(messages_router)
 app.include_router(conversation_detail_router)
 app.include_router(conversations_router)
 app.include_router(runs_router)
+app.include_router(run_usage_router)
 app.include_router(skills_router)
 app.include_router(mcp_router)
 app.include_router(router)

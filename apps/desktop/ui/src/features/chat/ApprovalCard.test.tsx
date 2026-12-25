@@ -85,7 +85,7 @@ describe("ApprovalCard", () => {
       ctrlKey: false,
     });
     const fiveMinutes = await screen.findByRole("menuitem", {
-      name: "5分延長",
+      name: /^5分延長.*≈/,
     });
     await act(async () => {
       fireEvent.click(fiveMinutes);
@@ -101,7 +101,7 @@ describe("ApprovalCard", () => {
       ctrlKey: false,
     });
     const fifteenMinutes = await screen.findByRole("menuitem", {
-      name: "15分延長",
+      name: /^15分延長.*≈/,
     });
     await act(async () => {
       fireEvent.click(fifteenMinutes);

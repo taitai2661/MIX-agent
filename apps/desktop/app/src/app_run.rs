@@ -306,6 +306,7 @@ pub fn run() {
             commands::runs::steer_run,
             commands::runs::list_steering,
             commands::runs::update_steering,
+            commands::runs::move_steering,
             commands::runs::remove_steering,
             commands::runs::revert_run,
             commands::runs::run_workspace_changes,

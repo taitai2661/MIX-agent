@@ -73,7 +73,7 @@ const Capabilities = memo(function Capabilities({
 
   if (caps.length === 0) return null;
   return (
-    <span className="flex shrink-0 items-center gap-1.5 text-faint">
+    <span className="hidden shrink-0 items-center gap-1.5 text-faint min-[480px]:flex">
       {caps.map(({ key, Icon, label }) => (
         <span key={key} title={label} aria-label={label} role="img">
           <Icon size={13} aria-hidden="true" />
@@ -154,6 +154,8 @@ export function ModelPicker({
 }) {
   const openSettings = useUi((s) => s.openSettings);
   const [open, setOpen] = useState(false);
+  const [vision, setVision] = useState(false);
+  const [tools, setTools] = useState(false);
   const [query, setQuery] = useState("");
   // Defer filtering so keystrokes stay responsive with hundreds of models.
   const deferredQuery = useDeferredValue(query);
@@ -191,6 +193,8 @@ export function ModelPicker({
       setRecents(getRecentModels());
     } else {
       setQuery("");
+      setVision(false);
+      setTools(false);
     }
   }, [open]);
 
@@ -206,15 +210,18 @@ export function ModelPicker({
       "auto".includes(needle) ||
       t("Auto").toLocaleLowerCase().includes(needle);
     const matches = (m: ModelView) => {
+      if ((vision && !m.supports_vision) || (tools && !m.supports_tool_calling))
+        return false;
       if (!needle) return true;
       return [m.label, m.id, providerLabel(m, providers)].some((v) =>
         v.toLocaleLowerCase().includes(needle),
       );
     };
 
-    if (needle) {
+    if (needle || vision || tools) {
       const out: Row[] = [];
-      if (autoMatches) out.push({ kind: "auto", key: "auto" });
+      if (autoMatches && !vision && !tools)
+        out.push({ kind: "auto", key: "auto" });
       let lastProvider: string | null = null;
       for (const model of models) {
         if (!matches(model)) continue;
@@ -284,7 +291,7 @@ export function ModelPicker({
       group.forEach((model) => pushModel(model, false));
     }
     return out;
-  }, [deferredQuery, favorites, models, providers, recents]);
+  }, [vision, tools, deferredQuery, favorites, models, providers, recents]);
 
   // The keyboard walks a flat list of options; headers are presentational.
   const optionRows = useMemo(
@@ -299,7 +306,7 @@ export function ModelPicker({
   useEffect(() => {
     setActive(0);
     setKeyboardNavigating(false);
-  }, [query, open]);
+  }, [query, open, vision, tools]);
 
   useEffect(() => {
     if (active >= optionRows.length)
@@ -495,6 +502,29 @@ export function ModelPicker({
           </Button>
         </div>
 
+        {models.length > 0 && (
+          <div className="flex flex-wrap gap-3 px-4 py-2 text-xs">
+            <label className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={vision}
+                onChange={(e) => setVision(e.target.checked)}
+              />
+              {t("画像入力に対応")}
+            </label>
+            <label className="flex items-center gap-1">
+              <input
+                type="checkbox"
+                checked={tools}
+                onChange={(e) => setTools(e.target.checked)}
+              />
+              {t("ツール実行に対応")}
+            </label>
+            <span role="status" className="ms-auto text-muted">
+              {optionRows.length} {t("件")}
+            </span>
+          </div>
+        )}
         <div
           id={listboxId}
           ref={listRef}

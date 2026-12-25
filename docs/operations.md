@@ -118,6 +118,35 @@ ChatGPT 以外にも、API キーで使用枠を取得できる Provider は AI 
   「価格未設定」とは分けて表示します。混在する集計行はサブスクリプションと
   表示せず、未設定価格のリクエストも別途計上します。
 
+## プロンプトキャッシュ（入力トークンの再利用）
+
+Provider のプロンプトキャッシュは「tools → system → messages の接頭辞が
+バイト単位で一致する」間だけヒットします。Docker 版（Python）は次のように
+制御しています。
+
+- **system ヘッドの並び**: Memory / Skills / Knowledge を先頭に、実行中に書き換わる
+  要約と Task state を末尾に置きます。`update_plan` で Task state が変わっても、
+  キャッシュ済みの接頭辞は失効しません。
+- **Anthropic**: breakpoint は「ツール一覧の末尾」「system の安定部分の末尾」
+  「直近 2 メッセージの末尾」の最大 4 個です。メッセージ側の breakpoint は
+  Run の 2 回目以降のリクエストだけで付与します（初回は書き込みコストが
+  無駄になるため）。`cache_control` を拒否するゲートウェイでは 1 回だけ
+  マーカーなしで再試行します。Provider ごとに `prompt_caching: false`
+  （`extra_config` でも可）で無効化できます。
+- **OpenAI / ChatGPT**: `prompt_cache_key` に会話 ID（無い場合は URL から導出する
+  安定値）を渡します。ゲートウェイ経由の `/responses` には送りません。
+- **上限到達時の最終ターン**: ツール一覧を落とさず `tool_choice: none` で呼び出しを
+  禁止します（ツール一覧がキャッシュ接頭辞の先頭にあるため）。拡張思考と
+  OpenAI 互換エンドポイントでは従来どおりツール一覧を外します。
+
+ヒット状況は次で確認できます。
+
+- `GET /api/v1/settings/usage`: `cached_tokens` / `cache_write_tokens` /
+  `uncached_input_tokens` / `cache_hit_ratio` をモデル・Provider・日別に出力。
+- `GET /api/v1/runs/{key}/usage`: 1 つの Run の各ステップごとのキャッシュ内訳。
+- Run の `context_trace`: `head_stable_hash` が同一 Run 内で変わらなければ、
+  system の安定接頭辞は保たれています。
+
 ## LAN/VPNとTLS
 
 Dockerの公開ポートへLANのプライベートIPアドレスで直接アクセスする場合は、初期設定を含め、そのIPアドレス・ポートと一致するOriginが自動的に許可されます。localhostからのアクセスも従来どおり利用できます。HTTPS対応Reverse Proxy、独自ドメイン、またはインターネット公開では、ホスト側で `MIX_BIND` と正確な `PUBLIC_ORIGIN` を設定してappを再作成してください。これらはDocker起動境界の設定なのでWeb UIでは変更しません。LAN利用にもHTTPS対応Reverse ProxyまたはVPNを推奨します。不特定ユーザーへ公開する構成ではありません。

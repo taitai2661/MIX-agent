@@ -30,6 +30,8 @@ impl OpenAiProvider {
 
 #[derive(Serialize)]
 struct OpenAiRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_cache_key: Option<String>,
     model: &'a str,
     messages: &'a [OpenAiMessage<'a>],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,6 +199,7 @@ impl Provider for OpenAiProvider {
             _ => None,
         };
         let body = OpenAiRequest {
+            prompt_cache_key: prompt_cache_key(&base_url, req.session_id.as_deref()),
             model: &req.model,
             messages: &messages,
             tools: tools.as_deref(),
@@ -266,16 +269,11 @@ impl Provider for OpenAiProvider {
                         }
                     };
                     if let Some(u) = chunk.usage {
-                        usage = Some(Usage {
-                            input_tokens: u.prompt_tokens,
-                            output_tokens: u.completion_tokens,
-                            cache_read_tokens: u.prompt_tokens_details.cached_tokens,
-                            // The API reports no cache-write count.
-                            cache_write_tokens: 0,
-                            // OpenAI's prompt count already includes the cached
-                            // tokens, so it is the context occupancy verbatim.
-                            context_tokens: Some(u.prompt_tokens),
-                        });
+                        usage = Some(Usage::from_inclusive_prompt(
+                            u.prompt_tokens,
+                            u.prompt_tokens_details.cached_tokens,
+                            u.completion_tokens,
+                        ));
                     }
                     for choice in chunk.choices {
                         if let Some(text) = choice.delta.content {
@@ -426,6 +424,15 @@ struct EmbeddingsEntry {
     embedding: Vec<f64>,
 }
 
+// Strict OpenAI-compatible servers may reject unknown request fields.
+fn prompt_cache_key(base_url: &str, session: Option<&str>) -> Option<String> {
+    let id = session?.trim();
+    if id.is_empty() || url::Url::parse(base_url).ok()?.host_str()? != "api.openai.com" {
+        return None;
+    }
+    Some(format!("mix-{id}"))
+}
+
 /// True for endpoints where an API key is usually not configured: loopback,
 /// private-network, mDNS, container-alias and Tailscale hosts (Ollama, LM
 /// Studio, vLLM, a LAN inference box).
@@ -489,8 +496,20 @@ fn build_messages(req: &ProviderRequest) -> Vec<OpenAiMessage<'_>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_messages, is_local_endpoint, parse_embeddings};
+    use super::{build_messages, is_local_endpoint, parse_embeddings, prompt_cache_key};
     use crate::{AssistantToolCall, AssistantToolCallFn, Message, ProviderRequest};
+
+    #[test]
+    fn cache_routing_is_scoped_to_openai_and_the_conversation() {
+        let url = "https://api.openai.com/v1";
+        assert_eq!(
+            prompt_cache_key(url, Some(" abc ")).as_deref(),
+            Some("mix-abc")
+        );
+        assert_eq!(prompt_cache_key(url, Some(" ")), None);
+        assert_eq!(prompt_cache_key(url, None), None);
+        assert_eq!(prompt_cache_key("https://proxy.test/v1", Some("abc")), None);
+    }
 
     #[test]
     fn detects_local_endpoints() {

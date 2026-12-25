@@ -1,3 +1,4 @@
+import changelog from "./releases.json";
 import { useEffect, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api";
@@ -102,6 +103,23 @@ export function UpdateSettings() {
             </Button>
           </div>
 
+          <details className="text-sm">
+            <summary className="cursor-pointer">{t("変更履歴")}</summary>
+            <div className="max-h-80 overflow-auto py-2">
+              {changelog.map(({ version, items }) => (
+                <details key={version} open={version === "v" + displayVersion}>
+                  <summary className="cursor-pointer py-1 font-medium">
+                    {version}
+                  </summary>
+                  <ul className="ms-4 list-disc text-xs leading-relaxed">
+                    {items.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </details>
+              ))}
+            </div>
+          </details>
           {downloadError && <Alert tone="danger">{downloadError}</Alert>}
           {!downloadError && queryError && (
             <Alert tone="danger">{queryError}</Alert>

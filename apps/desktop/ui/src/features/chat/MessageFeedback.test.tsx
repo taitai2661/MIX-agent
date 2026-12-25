@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
@@ -63,5 +63,26 @@ describe("MessageFeedback", () => {
 
     rerender(<MessageFeedback messageId="m-3" initial="up" />);
     expect(up).toHaveAttribute("aria-pressed", "true");
+  });
+  it("adopts a refetched rating after an in-flight write settles", async () => {
+    let resolve!: (value: "up") => void;
+    feedback.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <MessageFeedback messageId="m-4" initial={null} />,
+    );
+    await user.click(screen.getByRole("button", { name: /高く評価|highly/i }));
+    rerender(<MessageFeedback messageId="m-4" initial="down" />);
+    expect(
+      screen.getByRole("button", { name: /高く評価|highly/i }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await act(async () => resolve("up"));
+    expect(
+      screen.getByRole("button", { name: /低く評価|poorly/i }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 });

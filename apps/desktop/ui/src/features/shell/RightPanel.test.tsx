@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -314,6 +315,36 @@ describe("RightPanel on the chat surface", () => {
     }
   });
 
+  it("docks the browser at two thirds and can restore standard width", async () => {
+    const user = userEvent.setup();
+    useUi.setState({
+      surface: "desktop-agent",
+      rightPanel: "browser",
+      rightPanelDocked: false,
+      sidePanelMode: "split",
+      rightPanelRatio: null,
+    });
+    const { container } = renderPanel({ rightMax: 900, rowWidth: 1200 });
+    const options = () =>
+      user.click(screen.getByRole("button", { name: "パネルの表示設定" }));
+    await options();
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "チャットとブラウザを 1：2 に分割",
+      }),
+    );
+    expect(useUi.getState().rightPanelDocked).toBe(true);
+    const panel = container.querySelector<HTMLElement>(
+      '[data-side-panel="right"]',
+    );
+    expect(panel?.style.width).toBe("800px");
+    await options();
+    await user.click(
+      await screen.findByRole("menuitem", { name: "標準幅に戻す" }),
+    );
+    expect(panel?.style.width).toBe("380px");
+  });
+
   it("uses the browser ratio and records a new one after a drag", () => {
     useUi.setState({
       surface: "desktop-agent",
@@ -524,6 +555,52 @@ describe("RightPanel on the chat surface", () => {
       expect(aside()).not.toBeNull();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("glides the observation-surface pill between header buttons", () => {
+    useUi.setState({
+      surface: "chat",
+      rightPanel: "usage",
+      conversationId: "conv-1",
+      sidePanelMode: "split",
+    });
+    const boxes: Record<string, { left: number; width: number }> = {
+      activity: { left: 8, width: 92 },
+      usage: { left: 104, width: 76 },
+    };
+    const offsetLeft = vi
+      .spyOn(HTMLElement.prototype, "offsetLeft", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return boxes[this.dataset.tabPill ?? ""]?.left ?? 0;
+      });
+    const offsetWidth = vi
+      .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return boxes[this.dataset.tabPill ?? ""]?.width ?? 0;
+      });
+    try {
+      const { container } = renderPanel();
+      const header = container.querySelector<HTMLElement>(
+        "[data-right-panel-chrome]",
+      );
+      const pill = header?.querySelector<HTMLElement>(
+        "[data-tab-pill-indicator]",
+      );
+      expect(pill).not.toBeNull();
+      expect(pill?.style.transform).toBe("translate3d(104px, 0px, 0)");
+      expect(pill?.style.width).toBe("76px");
+
+      if (!header) return;
+      fireEvent.click(
+        within(header).getByRole("button", { name: "アクティビティ" }),
+      );
+      expect(useUi.getState().rightPanel).toBe("activity");
+      expect(pill?.style.transform).toBe("translate3d(8px, 0px, 0)");
+      expect(pill?.style.width).toBe("92px");
+    } finally {
+      offsetLeft.mockRestore();
+      offsetWidth.mockRestore();
     }
   });
 

@@ -180,3 +180,58 @@ it("renders the full usage breakdown, notes, sorting and provider labels", () =>
     html.indexOf("Thinking model"),
   );
 });
+
+it("shows the prompt-cache hit rate from the provider-reported split", () => {
+  const html = renderUsage({
+    retention_days: 30,
+    total: {
+      requests: 2,
+      input_tokens: 1000,
+      output_tokens: 100,
+      cached_tokens: 800,
+      cache_write_tokens: 0,
+      uncached_input_tokens: 200,
+      cache_hit_ratio: 0.8,
+      total_tokens: 1100,
+      cost_usd: 0.002,
+      priced_requests: 2,
+      unpriced_requests: 0,
+      estimated_requests: 0,
+      subscription_requests: 0,
+    },
+    days: [
+      {
+        date: "2026-12-23",
+        requests: 2,
+        input_tokens: 1000,
+        output_tokens: 100,
+        cached_tokens: 800,
+        cache_write_tokens: 0,
+        uncached_input_tokens: 200,
+        cache_hit_ratio: 0.8,
+        total_tokens: 1100,
+        cost_usd: 0.002,
+      },
+    ],
+    groups: [],
+    providers: [
+      {
+        provider_id: "p1",
+        provider_name: "Anthropic",
+        requests: 2,
+        input_tokens: 1000,
+        output_tokens: 100,
+        cached_tokens: 800,
+        cache_write_tokens: 0,
+        uncached_input_tokens: 200,
+        cache_hit_ratio: 0.8,
+        total_tokens: 1100,
+        cost_usd: 0.002,
+        unpriced: false,
+        subscription: false,
+      },
+    ],
+  });
+  expect(html).toContain("キャッシュヒット率");
+  expect(html).toContain("80.0%");
+});

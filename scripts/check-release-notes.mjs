@@ -56,4 +56,15 @@ if (text.trim().length < 200) {
   process.exit(1);
 }
 
+// Every publishable note must also be discoverable from the documentation
+// index. A note that exists only on disk is invisible to readers and was
+// exactly how v0.5.9 went missing from the previous-release history.
+const indexFile = join(root, "docs", "README.md");
+if (!existsSync(indexFile) || !readFileSync(indexFile, "utf8").includes(`release-notes-v${version}.md`)) {
+  console.error(
+    `::error::docs/README.md does not link docs/release-notes-v${version}.md in the release notes list.`,
+  );
+  process.exit(1);
+}
+
 console.log(`Release notes OK: docs/release-notes-v${version}.md`);

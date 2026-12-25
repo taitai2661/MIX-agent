@@ -291,10 +291,10 @@ impl Default for SettingsView {
             project_doc_fallback_filenames: Vec::new(),
             verify_command: None,
             format_command: None,
-            // Off by default on every platform: the user opts in from
-            // Settings → Terminal sandbox. This is the same helper the
-            // TerminalTool itself uses, so a missing row and a fresh tool
-            // cannot disagree about the default.
+            // macOS/Linux default on when OS write confinement is available;
+            // Windows stays opt-in. This is the same helper the TerminalTool
+            // itself uses, so a missing row and a fresh tool cannot disagree
+            // about the default.
             sandbox_terminal: mixd_tools::terminal::sandbox_default_enabled(),
             sandbox_terminal_network: false,
             sandbox_terminal_strict: false,
@@ -886,11 +886,12 @@ mod tests {
             settings.sandbox_terminal,
             mixd_tools::terminal::sandbox_default_enabled()
         );
-        // Fresh installs are never sandboxed implicitly: the user opts in
-        // from Settings, and the developer escape hatch forces it off even
-        // when a previous session stored an opt-in.
-        assert!(!settings.sandbox_terminal);
-        assert!(!mixd_tools::terminal::sandbox_default_enabled());
+        // macOS/Linux with OS write confinement default to sandboxed shells;
+        // Windows remains opt-in. The developer escape hatch forces it off
+        // even when a previous session stored an opt-in.
+        let expected = !cfg!(windows) && mixd_tools::terminal::os_sandbox_available();
+        assert_eq!(settings.sandbox_terminal, expected);
+        assert_eq!(mixd_tools::terminal::sandbox_default_enabled(), expected);
     }
 
     #[test]

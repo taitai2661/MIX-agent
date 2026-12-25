@@ -10,20 +10,10 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { api, type UiErrorPayload } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/lib/ui";
+import { redactForLog } from "@/lib/redact";
 import { Button } from "./ui/button";
 
-/** Best-effort scrub before the payload crosses the WebView boundary. Rust
- *  applies the same redaction to the log event as a second line of defence. */
-export function redactForLog(text: string): string {
-  return text
-    .replace(/:\/\/[^/@\s]+@/g, "://[REDACTED]@")
-    .replace(/\b(bearer\s+)\S+/gi, "$1[REDACTED]")
-    .replace(/\b(sk-|rk-|ghp_|gho_|xox[bp]-|ko-)[\w-]+/gi, "[REDACTED]")
-    .replace(
-      /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|secret|client[_-]?secret|authorization|credential|cookie|session)\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi,
-      "$1[REDACTED]",
-    );
-}
+export { redactForLog };
 
 /** Report a caught render error. Never throws: logging must not break the
  *  fallback UI that is about to be shown. */

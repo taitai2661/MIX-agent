@@ -29,7 +29,7 @@ Node.js 22 以上、pnpm 10.x、Rust 1.91 以上（Desktop 版を触る場合。
 # 依存関係のインストール（リポジトリルート）
 pnpm install
 # Web / Desktop は独立した lockfile を持つため、各エディションも導入する
-pnpm setup
+pnpm run setup
 ```
 
 ### 2. Docker 版の開発・テスト
@@ -39,7 +39,7 @@ Docker 版を変更した場合は、以下のテストとビルド確認を実�
 # バックエンドの単体テスト（使い捨て PostgreSQL コンテナで migration 後に実行）
 docker compose --profile test run --rm test
 
-# カバレッジ込み（CI と同じ。現在の下限は 60%）
+# カバレッジ込み（任意。ローカルの下限は 60%）
 docker compose --profile test run --rm test \
   sh -c "cd /app && export COVERAGE_FILE=/tmp/.coverage \
     && alembic upgrade head \
@@ -105,12 +105,12 @@ pnpm desktop:ui:build
 # macOS Live Activity の Rust/Swift JSON 契約チェック（SDK 27.3+ が無ければ skip）
 bash apps/desktop/app/macos/check-contract.sh
 
-# Rust クレートのチェックとテスト（CI と同じ clippy / rustfmt）
+# Rust クレートのチェックとテスト（clippy / rustfmt は任意）
 cargo clippy --workspace --all-targets --manifest-path apps/desktop/Cargo.toml -- -D warnings
 cargo fmt --all --manifest-path apps/desktop/Cargo.toml -- --check
 cargo test --workspace --manifest-path apps/desktop/Cargo.toml
 
-# CI と同じゲート（カバレッジ床 60% / サンドボックス必須の実機テスト）
+# 追加のローカル検証（カバレッジ床 60% / サンドボックス必須の実機テスト）
 cargo llvm-cov --workspace --manifest-path apps/desktop/Cargo.toml --fail-under-lines 60
 MIXD_REQUIRE_SANDBOX=1 cargo test --workspace --manifest-path apps/desktop/Cargo.toml
 
@@ -128,13 +128,25 @@ pnpm desktop:build          # Linux の場合（AppImage + deb）
 - 共通の機能（Provider 対応、モード仕様、Agent ループなど）を変更した場合は、双方の README やドキュメントへの影響を確認してください。`README.md` と `README.en.md` は見出し階層・コマンド・リンク先を揃える必要があります（`scripts/check-readme-parity.py`）。
 - 未検証の環境・Provider を「動作確認済み」と記載しないでください。
 
-### 5. Pull Request の作成
+### 5. 両エディション共通機能を変更するときのチェックリスト
+
+Desktop 版（Rust）と Docker 版（Python）は同じ仕様を独立実装しており、共有契約は `packages/tool_contracts`・`packages/greeting-core`・`packages/i18n` と `scripts/check-*-parity.py` で守られています。共通機能を追加・変更するときは、PR を出す前に次を一通り確認してください（`make check-parity` で機械検査をまとめて実行できます）。
+
+- [ ] 契約ファイル（`packages/tool_contracts/*.json` や `docs/*-spec.md`）を先に更新したか。片方のエディションだけに固有の挙動なら、その理由を契約または PR に書いたか。
+- [ ] Desktop 版の実装（`apps/desktop/{core,providers,tools,storage,app}`）とテストを更新したか。
+- [ ] Docker 版の実装（`apps/server/mix_agent`、必要なら `runners/`）とテストを更新したか。
+- [ ] UI の共通部分（Run イベント、エラーコード、i18n、greeting など）を両方の UI（`apps/desktop/ui` と `apps/web`）へ反映したか。
+- [ ] 共有モジュールを編集した場合、`python3 scripts/sync-greeting.py` / `python3 scripts/sync-i18n.py` / `python3 scripts/sync-run-status.py` などで生成物を再生成し、`--check` が通るか確認したか。
+- [ ] `python3 scripts/check-error-i18n.py`・`python3 scripts/check-readme-parity.py`・`node scripts/check-version-consistency.mjs` を含む `make check` が成功したか。
+- [ ] 新しい契約差分が生まれる場合は、対応する `scripts/check-*-parity.py` を追加し、`Makefile` の `check-parity` に登録したか。
+
+### 6. Pull Request の作成
 - `git diff --check` で不要な空白・フォーマットエラーがないか確認します。
 - PR の概要には、変更理由・対象エディション・検証結果・既知の制限事項を明記してください。
 - コミットメッセージは「何を・なぜ」が分かる単位で書きます。`update` だけのコミットを避け、1 コミット 1 目的に分割してください。例:
-  - `storage: zeroize master keys and secret payloads`
-  - `desktop-ui: consolidate approval entry points`
-  - `docs: record known desktop limitations`
+  - `fix(storage): zeroize master keys and secret payloads`
+  - `refactor(desktop-ui): consolidate approval entry points`
+  - `docs(desktop): record known desktop limitations`
 - 挙動を変えるコミットには、実行したテスト（`cargo test` / `pnpm ui:test` など）を本文に残してください。
 
 ---

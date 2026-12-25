@@ -1,6 +1,6 @@
 {
   "name": "mix-agent-desktop-workspace",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "license": "Apache-2.0",
   "description": "MIX-agent Desktop \u2014 Rust + Tauri 2 + React workspace root",
@@ -34,6 +34,6 @@
   },
   "packageManager": "pnpm@10.11.0",
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.1"
+    "@tauri-apps/cli": "2.13.0"
   }
 }

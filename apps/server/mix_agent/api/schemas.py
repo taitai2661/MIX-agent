@@ -259,6 +259,7 @@ class PricingInput(Input):
     input: float | None = Field(default=None, ge=0)
     output: float | None = Field(default=None, ge=0)
     cache_read: float | None = Field(default=None, ge=0)
+    cache_write: float | None = Field(default=None, ge=0)
 
 
 class UsageSummaryView(BaseModel):
@@ -266,6 +267,9 @@ class UsageSummaryView(BaseModel):
     input_tokens: int
     output_tokens: int
     cached_tokens: int
+    cache_write_tokens: int = 0
+    uncached_input_tokens: int = 0
+    cache_hit_ratio: float | None = None
     total_tokens: int
     cost_usd: float | None = None
     priced_requests: int
@@ -279,6 +283,10 @@ class UsageDayView(BaseModel):
     requests: int
     input_tokens: int
     output_tokens: int
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    uncached_input_tokens: int = 0
+    cache_hit_ratio: float | None = None
     total_tokens: int
     cost_usd: float | None = None
 
@@ -293,6 +301,9 @@ class UsageGroupView(BaseModel):
     input_tokens: int
     output_tokens: int
     cached_tokens: int
+    cache_write_tokens: int = 0
+    uncached_input_tokens: int = 0
+    cache_hit_ratio: float | None = None
     total_tokens: int
     cost_usd: float | None = None
     pricing_source: str
@@ -308,6 +319,9 @@ class UsageProviderView(BaseModel):
     input_tokens: int
     output_tokens: int
     cached_tokens: int
+    cache_write_tokens: int = 0
+    uncached_input_tokens: int = 0
+    cache_hit_ratio: float | None = None
     total_tokens: int
     cost_usd: float | None = None
     unpriced: bool
@@ -320,6 +334,34 @@ class UsageView(BaseModel):
     days: list[UsageDayView]
     groups: list[UsageGroupView]
     providers: list[UsageProviderView]
+
+
+class RunUsageStepView(BaseModel):
+    model_id: str | None = None
+    mode: str | None = None
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    cache_write_tokens: int = 0
+    uncached_input_tokens: int = 0
+    cache_hit_ratio: float | None = None
+    total_tokens: int
+    cost_usd: float | None = None
+    created_at: str
+
+
+class RunUsageView(BaseModel):
+    run_id: str
+    requests: int
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    cache_write_tokens: int
+    uncached_input_tokens: int
+    cache_hit_ratio: float | None = None
+    total_tokens: int
+    cost_usd: float | None = None
+    steps: list[RunUsageStepView]
 
 
 class DiagnosticsFailureView(BaseModel):

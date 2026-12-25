@@ -19,17 +19,19 @@ change together.
 
 ## Shared decisions
 
-- **Palette.** Tinted warm neutrals on surfaces, one accent for focus /
-  selection / primary actions, semantic colours only for meaning. Light bg
-  `#f7f6f4`, fg `#232529`, accent `#3b6ef0`; dark bg `#141518`, fg `#e7e8ea`,
-  accent `#6f96ff`. Values live in the token files, not here — the test above
-  keeps them identical.
+- **Palette.** Warm drafting-paper neutrals on surfaces (a manila tint, not
+  gray), one ink-blue accent for focus / selection / primary actions, semantic
+  colours only for meaning. Light bg `#f4f2ed`, surface `#fdfcf9`, fg
+  `#1f1e1c`, accent `#2f55d4`; dark bg `#141412`, surface `#1b1b19`, fg
+  `#ebe9e3`, accent `#86a2ff`. Values live in the token files, not here — the
+  test above keeps them identical.
 - **Accent picker.** Both editions offer the same seven swatches and default
   to blue. The palettes are mirrored in `lib/accent.ts` (desktop) and
   `components/accent.tsx` (web); changing one must change the other.
 - **Type.** 12px is the floor for Japanese text (`text-2xs` / `--text-2xs`);
   10px is reserved for numeric counters and single-letter avatars. No negative
-  tracking on small text.
+  tracking on small text. Transcript answers use `text-base` (15px) on a 1.75
+  leading; the empty-state headline is the one `font-display` (serif) moment.
 - **Radius.** 7 / 10 / 13 / 17 / 22 / 28, role-based; never a bare `rounded`.
 - **Motion.** One easing curve `cubic-bezier(0.22, 1, 0.36, 1)` and three
   durations: 140ms feedback, 180ms enter, 220ms panel. Hover changes colour or
