@@ -1,3 +1,4 @@
+import { useContextUsage } from "./useContextUsage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -28,7 +29,9 @@ import { localRuntimeForModel } from "@/lib/localRuntime";
 import { recordUxEvent } from "@/lib/uxEvents";
 import { RunStatusBar } from "./RunStatusBar";
 import { reportSteeringSubmission, SteeringQueue } from "./SteeringQueue";
+import { WelcomeActions } from "./Welcome";
 import { Transcript } from "./Transcript";
+import { WorkbenchStrip } from "@/features/shell/WorkbenchStrip";
 import { ErrorBox } from "@/components/shared";
 import { PaneErrorBoundary } from "@/components/PaneErrorBoundary";
 import { markOnce } from "@/lib/perf";
@@ -104,9 +107,14 @@ function ChatPaneBody() {
   // A new chat stays blank until its first send, even though the surface has
   // older threads. Falling back to the newest thread here made the composer
   // show (and send into) an existing thread, so the new chat was never created.
+  const latestId = useUi((s) =>
+    conversations.data && !s.deletingIds.has(conversations.data.id)
+      ? conversations.data.id
+      : null,
+  );
   const activeConversationId = newThreadDraft
     ? null
-    : (conversationId ?? conversations.data?.id ?? null);
+    : (conversationId ?? latestId);
   // A blank thread has no conversation id yet, so it needs a synthetic slot.
   // It must be surface-scoped: both workspaces can hold a blank draft at the
   // same time, and the old shared "none" slot made text typed in one surface
@@ -180,7 +188,12 @@ function ChatPaneBody() {
         : null,
     [liveRunId, runs.data],
   );
-
+  const { contextUsage, modelContextWindow } = useContextUsage(
+    activeConversationId,
+    activeModelId,
+    runs.data,
+    models.data,
+  );
   useEffect(() => {
     // `auto` is the default pick and is valid without any model in the list.
     // Adopt the last model used on this surface when it is still available
@@ -223,7 +236,7 @@ function ChatPaneBody() {
     // thread and the draft's first message landed in that thread.
     if (newThreadDraft) return;
     if (!conversationId) {
-      if (conversations.data) setConversationId(conversations.data.id);
+      if (latestId) setConversationId(latestId);
       return;
     }
     if (
@@ -232,12 +245,12 @@ function ChatPaneBody() {
     ) {
       // The persisted id belongs to the other surface; adopt this surface's
       // newest thread (or clear the id when there is none).
-      setConversationId(conversations.data?.id ?? null);
+      setConversationId(latestId);
     }
   }, [
     conversationId,
     activeConversation.data,
-    conversations.data,
+    latestId,
     surface,
     setConversationId,
     newThreadDraft,
@@ -565,6 +578,8 @@ function ChatPaneBody() {
       setConversationId(
         conversationId === temporaryNewId ? null : conversationId,
       );
+      // The temporary thread is gone; Back should not reopen it.
+      useUi.getState().forgetConversation(temporaryNewId);
     }
   }, [
     temporaryNewId,
@@ -726,9 +741,17 @@ function ChatPaneBody() {
     );
   }, [activeProjectId, stats.data, projects.data, surface]);
 
+  const starting =
+    (!activeConversationId || messages.isSuccess) &&
+    !liveRunId &&
+    visibleMessages.length === 0;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      data-starting={starting || undefined}
+    >
       {confirmDialog}
+      {surface === "desktop-agent" && <WorkbenchStrip />}
       <PaneErrorBoundary name="Transcript" resetKeys={[activeConversationId]}>
         <Transcript
           // Scroll state (`stuck`, previous message count) belongs to one
@@ -808,7 +831,7 @@ function ChatPaneBody() {
           />
         </div>
       )}
-      <div className="shrink-0">
+      <div className="composer-dock shrink-0">
         {/* Model/mode/project state comes from `ChatComposerProvider` above —
           only the run mutations stay drilled. */}
         <PaneErrorBoundary name="Composer" resetKeys={[activeConversationId]}>
@@ -818,8 +841,15 @@ function ChatPaneBody() {
             onStop={onStop}
             onSteer={onSteer}
             draftKey={draftKey}
+            contextUsage={contextUsage}
+            modelContextWindow={modelContextWindow}
           />
         </PaneErrorBoundary>
+      </div>
+      <div className="welcome-actions">
+        {starting && !!models.data?.length && (
+          <WelcomeActions welcome={welcome} />
+        )}
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   afterEach,
   beforeAll,
@@ -26,6 +27,9 @@ vi.mock("./WindowControls", () => ({ WindowControls: () => null }));
 
 vi.mock("@/lib/api", () => ({
   api: {
+    listConversationsPage: vi.fn(async () => ({
+      items: [{ id: "first", title: "First thread" }],
+    })),
     browserInvoke: vi.fn(async () => ({
       ok: true,
       payload: {
@@ -62,8 +66,6 @@ function titlebar(agentSurface: boolean) {
       autoCheck={false}
       threadTitle={undefined}
       agentSurface={agentSurface}
-      activeProject={null}
-      changedFiles={0}
     />
   );
 }
@@ -90,6 +92,76 @@ afterEach(() => {
   cleanup();
   act(() => {
     useUi.setState({ rightPanel: "none", pendingNewTab: 0 });
+  });
+});
+
+describe("Titlebar navigation history", () => {
+  afterEach(() => {
+    act(() => {
+      useUi.setState({ conversationId: null, navPast: [], navFuture: [] });
+      useUi.getState().resetNavHistory();
+    });
+  });
+
+  it("opens the history menu on long press and jumps directly to an older thread", async () => {
+    const ui = useUi.getState();
+    ui.setConversationId("first");
+    ui.resetNavHistory();
+    ui.setConversationId("second");
+    await Promise.resolve();
+    ui.setConversationId("third");
+    await Promise.resolve();
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        {titlebar(false)}
+      </QueryClientProvider>,
+    );
+    const back = screen.getByRole("button", { name: "前の画面に戻る" });
+    await user.pointer({ target: back, keys: "[MouseLeft>]" });
+    const row = await screen.findByRole(
+      "button",
+      { name: "First thread" },
+      { timeout: 2500 },
+    );
+    await user.pointer({ target: back, keys: "[/MouseLeft]" });
+    expect(useUi.getState().conversationId).toBe("third");
+    await user.click(row);
+    expect(useUi.getState().conversationId).toBe("first");
+    expect(useUi.getState().navFuture.map((loc) => loc.conversationId)).toEqual(
+      ["second", "third"],
+    );
+  });
+
+  it("enables Back once there is history and navigates through the store", async () => {
+    useUi.setState({ rightPanel: "none", conversationId: null });
+    act(() => {
+      useUi.getState().setConversationId("c1");
+      useUi.getState().resetNavHistory();
+      useUi.getState().setConversationId("c2");
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const user = userEvent.setup();
+    render(titlebar(false));
+
+    const back = screen.getByRole("button", { name: "前の画面に戻る" });
+    const forward = screen.getByRole("button", { name: "次の画面に進む" });
+    expect(back).toBeEnabled();
+    expect(forward).toBeDisabled();
+
+    await user.click(back);
+    expect(useUi.getState().conversationId).toBe("c1");
+    expect(
+      screen.getByRole("button", { name: "次の画面に進む" }),
+    ).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "次の画面に進む" }));
+    expect(useUi.getState().conversationId).toBe("c2");
+    expect(
+      screen.getByRole("button", { name: "前の画面に戻る" }),
+    ).toBeEnabled();
   });
 });
 

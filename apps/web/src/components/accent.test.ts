@@ -47,19 +47,19 @@ describe("accent color", () => {
 
     accent.applyAccent("light");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe(
-      "#3b6ef0",
+      "#2f55d4",
     );
     expect(
       document.documentElement.style.getPropertyValue("--accent-soft"),
-    ).toBe("rgba(59, 110, 240, 0.1)");
+    ).toBe("rgba(47, 85, 212, 0.1)");
 
     accent.applyAccent("dark");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe(
-      "#6f96ff",
+      "#86a2ff",
     );
     expect(
       document.documentElement.style.getPropertyValue("--accent-soft"),
-    ).toBe("rgba(111, 150, 255, 0.16)");
+    ).toBe("rgba(134, 162, 255, 0.16)");
   });
 
   it("persists a selected accent and applies it immediately", async () => {

@@ -843,6 +843,7 @@ export const en: Record<string, string> = {
   "リクエスト": "Requests",
   "出力": "Output",
   "キャッシュ": "Cached",
+  "キャッシュヒット率": "Cache hit rate",
   "合計": "Total",
   "単価:": "Price:",
   "価格未設定": "No price",

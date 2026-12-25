@@ -24,6 +24,26 @@ function userMessage(content: string, id = "m-1"): MessageView {
 beforeAll(() => setLanguage("ja"));
 
 describe("Transcript user-message editing", () => {
+  it("restores a scroll made just before switching threads", () => {
+    const pane = (id: string) => (
+      <Transcript
+        key={id}
+        conversationId={id}
+        messages={[userMessage("hello")]}
+        runs={new Map()}
+        liveRunId={null}
+        liveConversationId={null}
+      />
+    );
+    const { rerender } = render(pane("read-a"));
+    const scroller = () => screen.getByRole("log").parentElement!;
+    Object.defineProperty(scroller(), "scrollHeight", { value: 1200 });
+    scroller().scrollTop = 310;
+    fireEvent.scroll(scroller());
+    rerender(pane("read-b"));
+    rerender(pane("read-a"));
+    expect(scroller().scrollTop).toBe(310);
+  });
   it("edits a user turn in place and hands the new text to the caller", async () => {
     const onEditMessage = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();

@@ -102,15 +102,11 @@ export function ProjectMenu({
             aria-label={t("プロジェクトを選択")}
             title={activeProject?.name ?? t("プロジェクトなし")}
             className={cn(
-              "max-w-32 min-w-0 shrink rounded-full border-transparent bg-transparent hover:bg-hover sm:max-w-48",
+              "h-8 min-w-24 max-w-32 shrink border-transparent bg-transparent px-1.5 text-muted hover:bg-hover hover:text-fg sm:max-w-40 sm:px-2",
               !activeProject && !pending && "text-faint",
             )}
           >
-            <Folder
-              size={13}
-              className="shrink-0 text-muted"
-              aria-hidden="true"
-            />
+            <Folder size={13} className="shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate text-start">
               {activeProject?.name ?? t("プロジェクトなし")}
             </span>

@@ -235,6 +235,23 @@ impl RunEngine {
         true
     }
 
+    /// Move relative to an existing queue entry under the same lock as drain.
+    pub async fn move_steering(&self, run_id: RunId, seq: u64, target: u64) -> bool {
+        let mut guard = self.steering.lock().await;
+        let Some(entries) = guard.get_mut(&run_id) else {
+            return false;
+        };
+        let Some(from) = entries.iter().position(|entry| entry.seq == seq) else {
+            return false;
+        };
+        let Some(to) = entries.iter().position(|entry| entry.seq == target) else {
+            return false;
+        };
+        let item = entries.remove(from);
+        entries.insert(to, item);
+        true
+    }
+
     /// Drop one queued message before the next turn boundary.
     pub async fn remove_steering(&self, run_id: RunId, seq: u64) -> bool {
         let mut guard = self.steering.lock().await;

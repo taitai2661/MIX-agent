@@ -53,6 +53,44 @@ describe("worktree merge section", () => {
     );
   }
 
+  it("warns when the applied state cannot be persisted", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("storage unavailable");
+      },
+    });
+    try {
+      renderTools(
+        agentTool({
+          results: [
+            {
+              agent: "coder",
+              diff: "diff --git a/a.txt b/a.txt\n",
+              changed_files: ["a.txt"],
+            },
+          ],
+        }),
+      );
+      const details = document.querySelector("details")!;
+      details.open = true;
+      fireEvent(details, new Event("toggle"));
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: /変更を取り込む|Apply changes/,
+        }),
+      );
+      await confirmApply();
+      expect(
+        await screen.findByText(
+          /適用状態を保存できませんでした|Could not save the applied state/,
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("applies a sub-agent worktree diff on request", async () => {
     renderTools(
       agentTool({

@@ -48,6 +48,7 @@ import {
 } from "./display";
 import { createPaletteSlice, type PaletteSlice } from "./palette";
 import { createUnifiedTabsSlice, type UnifiedTabsSlice } from "./tabs";
+import { createNavSlice, type NavSlice } from "./nav";
 import {
   ACTIVE_TAB_KEY,
   readActiveTabId,
@@ -60,7 +61,8 @@ export type UiState = SurfaceSlice &
   PanelSlice &
   DisplaySlice &
   PaletteSlice &
-  UnifiedTabsSlice;
+  UnifiedTabsSlice &
+  NavSlice;
 
 export const useUi = create<UiState>()((...a) => ({
   ...createSurfaceSlice(...a),
@@ -69,6 +71,7 @@ export const useUi = create<UiState>()((...a) => ({
   ...createDisplaySlice(...a),
   ...createPaletteSlice(...a),
   ...createUnifiedTabsSlice(...a),
+  ...createNavSlice(...a),
 }));
 
 /**
@@ -239,3 +242,4 @@ export * from "./thread";
 export * from "./panel";
 export * from "./display";
 export * from "./palette";
+export * from "./nav";

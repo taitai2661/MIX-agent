@@ -26,6 +26,17 @@ export function BrowserPanel() {
   const conversationId = useUi((s) => s.conversationId);
   const setRightPanelRatio = useUi((s) => s.setRightPanelRatio);
   const setRightPanel = useUi((s) => s.setRightPanel);
+  const [width, setWidth] = useState(0);
+  const viewport = useRef<HTMLDivElement>(null);
+  const [actual, setActual] = useState(0);
+  useEffect(() => {
+    if (!viewport.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setActual(Math.round(entry.contentRect.width));
+    });
+    observer.observe(viewport.current);
+    return () => observer.disconnect();
+  }, [workspaceId]);
   const [overlayOpen, setOverlayOpen] = useState(false);
   const { confirm, dialog } = useConfirm();
 
@@ -152,7 +163,29 @@ export function BrowserPanel() {
         onOpenSettings={() => openSettings("browser")}
         onMenuOpenChange={setOverlayOpen}
       />
-      <div className="relative flex min-h-0 flex-1">
+      {!isNewTab && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1 text-xs text-muted">
+          <select
+            aria-label={t("表示幅")}
+            value={width}
+            onChange={(e) => setWidth(Number(e.target.value))}
+          >
+            <option value={0}>{t("利用可能な幅")}</option>
+            <option value={390}>{t("スマホ")} · 390</option>
+            <option value={768}>{t("タブレット")} · 768</option>
+            <option value={1280}>PC · 1280</option>
+          </select>
+          <span>{actual}px</span>
+          {actual > 0 && width > actual && (
+            <span>{t("パネルを広げてください")}</span>
+          )}
+        </div>
+      )}
+      <div
+        ref={viewport}
+        style={{ maxWidth: width && !isNewTab ? width : undefined }}
+        className="relative mx-auto flex w-full min-h-0 flex-1"
+      >
         <BrowserSurface
           setBounds={setSurfaceBounds}
           visible={!occluded && !isNewTab}
@@ -168,10 +201,20 @@ export function BrowserPanel() {
       </div>
       {browser.error && (
         <p className="m-0 border-t border-line bg-bg px-2 py-1 text-xs text-danger">
-          {browser.error}
+          {browser.error} {navigationHint(browser.error)}
         </p>
       )}
       {dialog}
     </div>
   );
+}
+
+export function navigationHint(message: string) {
+  if (/connection refused|connection_refused|ECONNREFUSED|-1004/i.test(message))
+    return t("サーバーの起動状態とポート番号を確認してください。");
+  if (/name_not_resolved|ENOTFOUND|DNS|cannot find host|-1003/i.test(message))
+    return t("ホスト名とDNSの設定を確認してください。");
+  if (/timed?[_ ]?out|-1001/i.test(message))
+    return t("ネットワーク接続を確認し、時間をおいて再読み込みしてください。");
+  return "";
 }

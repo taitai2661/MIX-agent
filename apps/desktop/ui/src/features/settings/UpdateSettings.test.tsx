@@ -60,6 +60,16 @@ beforeEach(() => {
 });
 
 describe("UpdateSettings", () => {
+  it("opens the installed version in the release history", async () => {
+    renderPane();
+    await userEvent.setup().click(screen.getByText("変更履歴"));
+    await waitFor(() =>
+      expect(screen.getByText("v0.5.8").closest("details")).toHaveAttribute(
+        "open",
+      ),
+    );
+  });
+
   it("renders the available update and starts the download", async () => {
     const user = userEvent.setup();
     renderPane();

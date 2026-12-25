@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -42,6 +43,35 @@ beforeEach(() => {
 });
 
 describe("Composer", () => {
+  it("groups attachment tools and returns mention input to the editor", async () => {
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <Composer
+          mode="chat"
+          setMode={vi.fn()}
+          models={models}
+          modelId="p:text"
+          setModelId={vi.fn()}
+          busy={false}
+          onSend={vi.fn()}
+          onStop={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByText("画像を添付")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "添付と参照" }));
+    expect(screen.getByText("画像を添付")).toBeInTheDocument();
+    await user.click(screen.getByText("ファイル・スキルを参照"));
+    const box = screen.getByPlaceholderText("MIX-agent に話しかける…");
+    await waitFor(() => expect(box).toHaveValue("@"));
+    await waitFor(() => expect(box).toHaveFocus());
+  });
+
   it("sends on Enter and clears the draft", async () => {
     const onSend = vi.fn();
     const user = userEvent.setup();
@@ -283,34 +313,40 @@ describe("Composer", () => {
 
   it("shows the project picker on the desktop-agent surface", () => {
     render(
-      <Composer
-        mode="agent"
-        setMode={() => {}}
-        allowedModes={["agent"]}
-        models={models}
-        modelId="p:text"
-        setModelId={() => {}}
-        projects={[
-          {
-            id: "p1",
-            name: "demo",
-            instructions: "",
-            rootPath: "/tmp/demo",
-            additionalPaths: [],
-            sources: [],
-            verifyCommand: null,
-            formatCommand: null,
-            verifyCandidates: [],
-            created_at: "2026-01-01T00:00:00Z",
-            updated_at: "2026-01-01T00:00:00Z",
-          },
-        ]}
-        projectId="p1"
-        onProjectChange={() => {}}
-        busy={false}
-        onSend={() => {}}
-        onStop={() => {}}
-      />,
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <Composer
+          mode="agent"
+          setMode={() => {}}
+          allowedModes={["agent"]}
+          models={models}
+          modelId="p:text"
+          setModelId={() => {}}
+          projects={[
+            {
+              id: "p1",
+              name: "demo",
+              instructions: "",
+              rootPath: "/tmp/demo",
+              additionalPaths: [],
+              sources: [],
+              verifyCommand: null,
+              formatCommand: null,
+              verifyCandidates: [],
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ]}
+          projectId="p1"
+          onProjectChange={() => {}}
+          busy={false}
+          onSend={() => {}}
+          onStop={() => {}}
+        />
+      </QueryClientProvider>,
     );
     expect(
       screen.getByRole("button", { name: "プロジェクトを選択" }),

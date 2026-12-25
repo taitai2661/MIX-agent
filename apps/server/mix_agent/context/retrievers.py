@@ -9,6 +9,40 @@ from mix_agent.context import head_blocks, tokens
 
 LOGGER = logging.getLogger(__name__)
 
+# Keys whose value moves without the content changing. Rendering them into the
+# system head rewrites the cached prefix between runs for no informational
+# gain, so they are dropped before an item reaches the prompt.
+VOLATILE_KEYS = frozenset(
+    {
+        "relevance",
+        "score",
+        "scores",
+        "similarity",
+        "distance",
+        "rank",
+        "weight",
+        "age_days",
+        "tokens",
+        "embedding",
+        "vector",
+        "created_at",
+        "updated_at",
+        "modified_at",
+        "last_used_at",
+    }
+)
+
+
+def stable_items(items: list[dict]) -> list[dict]:
+    """Project retrieved items onto their cache-stable fields."""
+    projected = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            projected.append(item)
+            continue
+        projected.append({key: value for key, value in item.items() if key not in VOLATILE_KEYS})
+    return projected
+
 
 def _item_tokens(item: dict, model_id: str = "") -> int:
     return tokens.count(json.dumps(item, ensure_ascii=False), model_id) + 20

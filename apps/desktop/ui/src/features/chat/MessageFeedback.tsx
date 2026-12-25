@@ -32,12 +32,10 @@ export function MessageFeedback({
   // is not overwritten.
   const syncedInitial = useRef<MessageFeedbackValue | null>(initial);
   useEffect(() => {
-    if (initial === syncedInitial.current) return;
-    // Record the new server value even while a click is in flight. Skipping
-    // the ref meant the optimistic value was later "restored" to a stale one
-    // when the request finished.
+    if (pending || initial === syncedInitial.current) return;
+    // Defer server updates received during a write until that write settles.
     syncedInitial.current = initial;
-    if (!pending) setValue(initial);
+    setValue(initial);
   }, [initial, pending]);
 
   const rate = async (next: MessageFeedbackValue) => {

@@ -1,17 +1,20 @@
-import { memo } from "react";
+import { DraftReview } from "./DraftReview";
+import { ProjectContextBar } from "./ProjectContextBar";
+import { memo, useMemo } from "react";
 import { Eye, EyeOff, Wrench } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t, useLanguage } from "@/lib/i18n";
 import { useUi } from "@/lib/ui";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Segmented, SegmentedOption } from "@/components/ui/segmented";
 import { ErrorBox } from "@/components/shared";
 import {
   ComposerAttachments,
   ComposerDropOverlay,
 } from "./ComposerAttachments";
+import { ProjectMenu } from "./ProjectMenu";
 import { ComposerToolbar } from "./ComposerToolbar";
+import { ContextMeter } from "./ContextMeter";
 import { MentionPopover } from "./MentionPopover";
 import { SlashCommandPopover } from "./SlashCommandPopover";
 import {
@@ -20,9 +23,9 @@ import {
   SHARED_EMPTY_PROVIDERS,
   useChatComposerContext,
 } from "./ChatComposerContext";
-import { ALL_MODES } from "./composerModes";
 import type { ComposerMode, ComposerProps } from "./composerTypes";
-import { collectPasteImages, useComposerState } from "./useComposerState";
+import { collectPasteImages } from "./collectPasteImages";
+import { useComposerState } from "./useComposerState";
 
 export type { DraftAttachment } from "./composerTypes";
 
@@ -59,7 +62,15 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const projectsError = props.projectsError ?? ctx?.projectsError ?? null;
   const dataError = modelsError ?? providersError ?? projectsError;
   const onDataRetry = props.onDataRetry ?? ctx?.onDataRetry;
-  const { busy, onSend, onStop, onSteer, draftKey = null } = props;
+  const {
+    busy,
+    onSend,
+    onStop,
+    onSteer,
+    draftKey = null,
+    contextUsage = null,
+    modelContextWindow = 0,
+  } = props;
 
   const activeProject = projects.find((p) => p.id === projectId);
   const rootPath = activeProject?.rootPath ?? null;
@@ -93,13 +104,15 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   });
 
   const canSteer = busy && !!onSteer && state.draft.trim().length > 0;
-  // DSH keeps the mode switch visible above the composer instead of hiding it
-  // behind a menu. The toolbar keeps its compact dropdown for narrow panels.
-  const visibleModes =
-    allowedModes && allowedModes.length > 0
-      ? ALL_MODES.filter((m) => allowedModes.includes(m.id))
-      : ALL_MODES;
 
+  // Match Rust's MAX_CONTENT_CHARS and chars().count() for astral symbols.
+  const count = useMemo(
+    () =>
+      state.draft.length < 180_000
+        ? state.draft.length
+        : Array.from(state.draft).length,
+    [state.draft],
+  );
   const placeholder =
     mode === "plan"
       ? t("計画したい内容を入力…（読み取り専用）")
@@ -110,8 +123,22 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           : t("MIX-agent に話しかける…");
 
   return (
-    <div className="border-t border-line bg-bg px-4 pb-4 pt-3">
-      <div className="relative mx-auto flex w-full max-w-content flex-col gap-2">
+    <div className="shrink-0 bg-bg px-4 pb-4 pt-2 sm:px-6">
+      <div className="relative mx-auto flex w-full max-w-content flex-col gap-1.5">
+        {rootPath && projectId && (
+          <ProjectContextBar
+            key={projectId}
+            projectId={projectId}
+            root={rootPath}
+            draft={state.draft}
+            insert={(text) => {
+              state.onDraftChange(
+                state.draft ? state.draft + "\n" + text : text,
+              );
+              state.textareaRef.current?.focus();
+            }}
+          />
+        )}
         {state.slashQuery !== null && state.mentionQuery === null && (
           <SlashCommandPopover
             query={state.slashQuery}
@@ -120,25 +147,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             setSelectedIndex={state.setSlashIndex}
             allowedModes={allowedModes}
           />
-        )}
-        {visibleModes.length > 1 && (
-          <Segmented
-            aria-label={t("モード")}
-            className="w-fit max-w-full self-start"
-          >
-            {visibleModes.map((m) => (
-              <SegmentedOption
-                key={m.id}
-                value={m.id}
-                label={t(m.hint)}
-                selected={m.id === mode}
-                onSelect={setMode}
-              >
-                <m.Icon size={13} aria-hidden="true" />
-                <span className="truncate">{t(m.label)}</span>
-              </SegmentedOption>
-            ))}
-          </Segmented>
         )}
         <div
           onDragOver={(e) => {
@@ -160,17 +168,25 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             }
           }}
           className={cn(
-            "relative flex flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-xs",
+            "relative flex flex-col overflow-hidden rounded-3xl border border-line-strong bg-surface shadow-xs",
             "transition-[border-color,box-shadow] duration-(--duration-panel) ease-(--ease)",
-            // The input itself owns focus; a four-pixel blue ring around the
-            // whole composer made the quiet centre column shout. Keep the
-            // accent on the send button and on selection instead.
-            "focus-within:border-line-strong",
+            // The border carries focus, not a four-pixel ring around the card:
+            // the accent stays on the send control and selection.
+            "focus-within:border-brand/70 focus-within:shadow-sm",
             state.isDragging &&
-              "border-brand ring-2 ring-brand/20 bg-brand-soft/20",
+              "border-brand bg-brand-soft/20 ring-2 ring-brand/20",
           )}
         >
           {state.isDragging && <ComposerDropOverlay />}
+          <DraftReview
+            key={draftKey}
+            state={state}
+            root={rootPath}
+            provider={providers.find(
+              (p) => p.id === selectedModel?.provider_id,
+            )}
+            model={selectedModel?.label ?? modelId}
+          />
           <ComposerAttachments
             attachments={state.attachments}
             visionWarning={state.visionWarning}
@@ -236,7 +252,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                 }
               }}
               onKeyDown={state.onKeyDown}
-              className="max-h-56 min-h-14 w-full resize-none bg-transparent px-4 pt-3 pb-2 text-base leading-6 text-fg placeholder:text-faint outline-none"
+              className="motion-safe:transition-[height] duration-(--duration-feedback) max-h-64 min-h-16 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base leading-7 text-fg placeholder:text-faint outline-none"
             />
           </div>
 
@@ -248,12 +264,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             modelId={modelId}
             setModelId={setModelId}
             providers={providers}
-            projects={projects}
-            projectId={projectId}
-            onProjectChange={onProjectChange}
-            onCreateProject={onCreateProject}
             modelsPending={modelsPending}
-            projectsPending={projectsPending}
             attachmentCount={state.attachments.length}
             attaching={state.attaching}
             onAttach={state.onAttach}
@@ -279,9 +290,17 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 
         <div
           id="composer-hints"
-          className="flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-faint"
+          className="flex min-h-5 flex-wrap items-center gap-x-3 gap-y-1 px-2 text-xs text-faint"
         >
-          <span className="min-w-0 flex-1" />
+          {(!allowedModes?.length || allowedModes.includes("agent")) && (
+            <ProjectMenu
+              projects={projects}
+              projectId={projectId}
+              onProjectChange={onProjectChange}
+              onCreateProject={onCreateProject}
+              pending={projectsPending}
+            />
+          )}
           {state.autoVisionActive && state.hasImage && (
             <Badge tone="info">
               <Eye size={10} aria-hidden="true" />
@@ -294,18 +313,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               {t("一時モード: この送信は保存されません")}
             </Badge>
           )}
-          {/* Always in the tree with a reserved width: mounting the counter on
-              the first keystroke used to shift the whole hint row. */}
-          <span
-            className={cn(
-              "min-w-16 text-end font-mono tabular-nums",
-              state.draft.length === 0 && "invisible",
-            )}
-            aria-live="off"
-            aria-hidden={state.draft.length === 0}
-          >
-            {state.draft.length.toLocaleString()} {t("文字")}
-          </span>
           {!modelId && models.length > 0 && (
             <Badge tone="warning">
               <Wrench size={10} aria-hidden="true" />
@@ -318,6 +325,21 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               {t("選択したモデルが利用できません")}
             </Badge>
           )}
+          <span className="min-w-0 flex-1" />
+          <ContextMeter usage={contextUsage} modelWindow={modelContextWindow} />
+          {/* Always in the tree with a reserved width: mounting the counter on
+              the first keystroke used to shift the whole hint row. */}
+          <span
+            className={cn(
+              "min-w-12 text-end font-mono text-2xs tabular-nums",
+              count > 200_000 && "text-danger",
+              count < 180_000 && "invisible",
+            )}
+            aria-live="off"
+            aria-hidden={count < 180_000}
+          >
+            {count.toLocaleString()} {t("文字")}
+          </span>
         </div>
 
         {staleModel && (

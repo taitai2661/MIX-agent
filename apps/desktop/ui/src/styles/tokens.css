@@ -24,55 +24,56 @@
   /* A warm, low-contrast neutral ramp: the app should read as calm rather than
      as a high-contrast terminal. Pure black on pure white is what made the old
      shell feel rigid. */
-  --color-bg: #f7f6f4;
-  --color-surface: #ffffff;
-  --color-elevated: #ffffff;
-  --color-inset: #f1efec;
-  --color-sidebar: #f2f0ed;
-  --color-hover: rgba(28, 25, 23, 0.05);
-  --color-hover-subtle: rgba(28, 25, 23, 0.03);
-  --color-active: rgba(28, 25, 23, 0.085);
+  --color-bg: #f4f2ed;
+  --color-surface: #fdfcf9;
+  --color-elevated: #fffefc;
+  --color-inset: #ebe8e1;
+  --color-sidebar: #eeece6;
+  --color-hover: rgba(42, 36, 27, 0.055);
+  --color-hover-subtle: rgba(42, 36, 27, 0.03);
+  --color-active: rgba(42, 36, 27, 0.09);
   /* The recurring translucent surfaces (sticky headers, drop targets, empty
      cards) get named roles instead of an opacity modifier at each call site. */
-  --color-bg-veil: rgba(247, 246, 244, 0.85);
-  --color-surface-veil: rgba(255, 255, 255, 0.5);
-  --color-surface-veil-strong: rgba(255, 255, 255, 0.9);
-  --color-faint-veil: rgba(98, 101, 107, 0.4);
+  --color-bg-veil: rgba(244, 242, 237, 0.86);
+  --color-surface-veil: rgba(253, 252, 249, 0.55);
+  --color-surface-veil-strong: rgba(253, 252, 249, 0.93);
+  --color-faint-veil: rgba(108, 104, 96, 0.4);
 
-  --color-fg: #232529;
-  --color-muted: #5d6066;
-  --color-faint: #62656b;
+  --color-fg: #1f1e1c;
+  --color-muted: #57544e;
+  --color-faint: #6c6860;
 
-  --color-line: rgba(28, 25, 23, 0.08);
-  --color-line-strong: rgba(28, 25, 23, 0.15);
+  --color-line: rgba(42, 36, 27, 0.1);
+  --color-line-strong: rgba(42, 36, 27, 0.18);
 
   /* Modal scrim (dialogs, command palette). A token so the one overlay in the
      app is themed rather than a literal `bg-black/45`. */
-  --color-scrim: rgba(28, 25, 23, 0.45);
+  --color-scrim: rgba(24, 21, 16, 0.45);
 
-  /* One accent, used only for focus / active / primary. */
-  --color-brand: #3a6ceb;
+  /* One accent, used only for focus / active / primary. Ink blue: a drafting
+     pen, not a SaaS gradient. */
+  --color-brand: #2f55d4;
   --color-brand-fg: #ffffff;
-  --color-brand-hover: #2f5fdc;
-  --color-brand-strong: #2749a8;
-  --color-brand-soft: rgba(58, 108, 235, 0.1);
+  --color-brand-hover: #2a4dc4;
+  --color-brand-strong: #1d3792;
+  --color-brand-soft: rgba(47, 85, 212, 0.1);
   /* Text drawn on a light surface (links, labels, small text). `--color-brand`
      is tuned for *fills* and misses 4.5:1 on `--color-bg`; this role is darker
      so the same hue stays legible as text. */
-  --color-brand-text: #2749a8;
-  --color-focus: rgba(58, 108, 235, 0.35);
+  --color-brand-text: #1d3792;
+  --color-focus: rgba(47, 85, 212, 0.35);
   /* Opaque focus outline. The translucent `--color-focus` is only ~1.6:1 on
      the app background, far below the 3:1 a focus indicator needs. */
-  --color-focus-solid: #2749a8;
+  --color-focus-solid: #1d3792;
   /* Foregrounds for coloured 10%-tint badges; the base tones are calibrated
      for solid fills and fall below 4.5:1 once put on a soft background. */
-  --color-brand-on-soft: #2749a8;
+  --color-brand-on-soft: #1d3792;
   --color-success-on-soft: #116329;
   --color-warning-on-soft: #92400e;
   --color-danger-on-soft: #b91c1c;
   --color-info-on-soft: #0e5c73;
   /* Alias kept so a stray `text-accent` still resolves. */
-  --color-accent: #3a6ceb;
+  --color-accent: #2f55d4;
 
   /* Chevron on `<select>`. A data URI cannot read `currentColor`, so the two
      theme ramps each carry their own stroke colour (the faint text token).
@@ -130,6 +131,11 @@
     "Noto Sans JP", sans-serif;
   --font-mono:
     ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  /* Editorial display face for the start screen only: a field notebook title,
+     not a UI heading. Falls back cleanly where no serif JP face exists. */
+  --font-display:
+    "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Source Han Serif JP",
+    "Iowan Old Style", Georgia, "Times New Roman", serif;
 
   /* Japanese UI: 11px meta labels and 13px model output were too small to
      read comfortably for long sessions. The scale is now 12 / 13 / 14 / 15;
@@ -225,45 +231,45 @@
 }
 
 [data-theme="dark"] {
-  --color-bg: #141518;
-  --color-surface: #1b1d21;
-  --color-elevated: #24262b;
-  --color-inset: #101114;
+  --color-bg: #141412;
+  --color-surface: #1b1b19;
+  --color-elevated: #232320;
+  --color-inset: #0e0e0d;
   /* Deliberately darker than --color-bg: in dark mode the panes are separated
      by luminance, and an inset that merely matched --bg collapses the 3-pane
      layout into one undifferentiated surface. */
-  --color-sidebar: #101114;
-  --color-hover: rgba(255, 255, 255, 0.06);
-  --color-hover-subtle: rgba(255, 255, 255, 0.036);
-  --color-active: rgba(255, 255, 255, 0.1);
-  --color-bg-veil: rgba(20, 21, 24, 0.85);
-  --color-surface-veil: rgba(27, 29, 33, 0.5);
-  --color-surface-veil-strong: rgba(27, 29, 33, 0.9);
-  --color-faint-veil: rgba(139, 142, 148, 0.4);
+  --color-sidebar: #0f0f0e;
+  --color-hover: rgba(246, 241, 230, 0.06);
+  --color-hover-subtle: rgba(246, 241, 230, 0.036);
+  --color-active: rgba(246, 241, 230, 0.1);
+  --color-bg-veil: rgba(20, 20, 18, 0.86);
+  --color-surface-veil: rgba(27, 27, 25, 0.55);
+  --color-surface-veil-strong: rgba(27, 27, 25, 0.93);
+  --color-faint-veil: rgba(139, 136, 127, 0.4);
 
-  --color-fg: #e7e8ea;
-  --color-muted: #a9acb2;
-  --color-faint: #8b8e94;
+  --color-fg: #ebe9e3;
+  --color-muted: #a7a49c;
+  --color-faint: #8b887f;
 
-  --color-line: rgba(255, 255, 255, 0.08);
-  --color-line-strong: rgba(255, 255, 255, 0.15);
+  --color-line: rgba(246, 241, 230, 0.09);
+  --color-line-strong: rgba(246, 241, 230, 0.18);
 
   --color-scrim: rgba(0, 0, 0, 0.55);
 
-  --color-brand: #6f96ff;
+  --color-brand: #86a2ff;
   --color-brand-fg: #0b1020;
-  --color-brand-hover: #8aa9ff;
-  --color-brand-strong: #9db8ff;
-  --color-brand-soft: rgba(111, 150, 255, 0.16);
-  --color-brand-text: #9db8ff;
-  --color-focus: rgba(111, 150, 255, 0.45);
-  --color-focus-solid: #9db8ff;
-  --color-brand-on-soft: #9db8ff;
+  --color-brand-hover: #9bb3ff;
+  --color-brand-strong: #b6c7ff;
+  --color-brand-soft: rgba(134, 162, 255, 0.16);
+  --color-brand-text: #a9bdff;
+  --color-focus: rgba(134, 162, 255, 0.45);
+  --color-focus-solid: #b6c7ff;
+  --color-brand-on-soft: #a9bdff;
   --color-success-on-soft: #5ee08f;
   --color-warning-on-soft: #fcc94f;
   --color-danger-on-soft: #fb8b8b;
   --color-info-on-soft: #74e5f2;
-  --color-accent: #6f96ff;
+  --color-accent: #86a2ff;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b8e94' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 
   /* Dark-on-tint, not white: every solid fill in this theme is a light colour. */
@@ -740,8 +746,11 @@ select option {
 
 @layer components {
   .markdown-body {
-    @apply text-sm;
-    line-height: var(--text-sm--line-height);
+    /* Body copy in the transcript is set a step larger than chrome: Japanese
+       model output at 14px/21px was the main reason answers read like logs.
+       15px on a 1.75 leading is comfortable for long sessions. */
+    @apply text-base;
+    line-height: 1.75;
     /* Model output is full of tokens with no break opportunity in them: bare
        URLs, commit hashes, long paths. `overflow-wrap: anywhere` is what keeps
        one of those from pushing the message — and everything beside it — out
@@ -750,7 +759,7 @@ select option {
   }
 
   .markdown-body > * + * {
-    @apply mt-3;
+    @apply mt-3.5;
   }
 
   .markdown-body h1,
@@ -804,12 +813,12 @@ select option {
      `w-max` sizes it to the columns, `max-w-full` stops that at the pane's
      width, and anything wider scrolls sideways instead of spilling. */
   .markdown-body table {
-    @apply my-3 block w-max max-w-full overflow-x-auto text-xs;
+    @apply my-4 block w-max max-w-full overflow-x-auto rounded-lg text-sm;
   }
 
   .markdown-body th,
   .markdown-body td {
-    @apply border border-line px-2 py-1 text-start;
+    @apply border border-line px-3 py-2 text-start;
   }
 
   .markdown-body th {
@@ -821,7 +830,7 @@ select option {
   }
 
   .markdown-body pre {
-    @apply overflow-x-auto rounded-lg border border-line bg-inset p-3 font-mono text-xs leading-5;
+    @apply overflow-x-auto rounded-xl bg-inset p-4 font-mono text-xs leading-6;
   }
 }
 
@@ -849,5 +858,92 @@ select option {
     animation: none;
     outline: 2px solid var(--color-brand);
     outline-offset: 2px;
+  }
+}
+
+/* Leave the editor mounted while the first turn moves it to the foot of
+   the conversation. Short windows reserve the space for the scroll area. */
+[data-starting] > .conversation-scroll [role="log"] {
+  justify-content: safe flex-end;
+}
+.welcome-actions {
+  min-height: 0;
+  height: 0;
+  overflow-y: auto;
+}
+[data-starting] > .welcome-actions {
+  height: clamp(96px, 46vh - 105px, 38vh);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .welcome-actions {
+    transition: height var(--duration-panel) var(--ease);
+  }
+}
+[data-side-panel="sidebar"] button[aria-pressed="true"] {
+  background-color: var(--color-active);
+  color: var(--color-fg);
+}
+.markdown-body > :first-child { margin-top: 0; }
+.markdown-body li::marker { color: var(--color-muted); }
+.markdown-body tbody tr:nth-child(even) { background: var(--color-hover-subtle); }
+
+/* Default neutral surfaces keep the user's accent and semantic colours. */
+:root[data-palette="neutral"] {
+  --color-bg: #fff;
+  --color-surface: #fff;
+  --color-sidebar: #f1f1f1;
+  --color-inset: #ebebeb;
+  --color-fg: #202024;
+  --color-muted: #52525b;
+  --color-faint: #656570;
+  --color-line: #e7e7e9;
+  --color-line-strong: #d4d4da;
+  --color-hover: #e9e9e9;
+  --color-active: #dedede;
+  --color-bg-veil: rgb(255 255 255 / 90%);
+  --color-elevated: #fff;
+  --color-hover-subtle: rgb(0 0 0 / 3%);
+  --color-surface-veil: rgb(255 255 255 / 55%);
+  --color-surface-veil-strong: rgb(255 255 255 / 93%);
+  --color-faint-veil: rgb(101 101 112 / 40%);
+  --color-scrim: rgb(0 0 0 / 45%);
+  --font-display: var(--font-sans);
+}
+:root[data-palette="neutral"][data-theme="dark"] {
+  --color-bg: #202020;
+  --color-surface: #292929;
+  --color-sidebar: #181818;
+  --color-inset: #141414;
+  --color-fg: #ececef;
+  --color-muted: #bcbcc4;
+  --color-faint: #a1a1aa;
+  --color-line: #343438;
+  --color-line-strong: #47474c;
+  --color-hover: #303030;
+  --color-active: #393939;
+  --color-bg-veil: rgb(32 32 32 / 90%);
+  --color-elevated: #333;
+  --color-hover-subtle: rgb(255 255 255 / 3%);
+  --color-surface-veil: rgb(41 41 41 / 55%);
+  --color-surface-veil-strong: rgb(41 41 41 / 93%);
+  --color-faint-veil: rgb(161 161 170 / 40%);
+  --color-scrim: rgb(0 0 0 / 45%);
+}
+
+/* Reveal from the w-12 rail without rewrapping the thread list each frame. */
+@keyframes sidebar-expand {
+  from {
+    margin-inline-end: calc(3rem - var(--sidebar-size));
+    clip-path: inset(0 calc(100% - 3rem) 0 0);
+  }
+  to {
+    margin-inline-end: 0;
+    clip-path: inset(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="true"]) [data-side-panel="sidebar"][data-expand] {
+    animation: sidebar-expand var(--duration-enter) var(--ease);
   }
 }

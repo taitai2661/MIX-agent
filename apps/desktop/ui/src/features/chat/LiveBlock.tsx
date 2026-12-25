@@ -6,13 +6,13 @@
 /// assistive tech announces the outcome without the transcript container
 /// needing an aggressive live region.
 
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   Brain,
   ChevronRight,
   ListChecks,
+  MessageCircleQuestion,
   ShieldAlert,
-  Sparkles,
 } from "lucide-react";
 import { ToolGroups } from "./ToolGroupRow";
 import { Markdown } from "@/components/Markdown";
@@ -28,7 +28,6 @@ import {
   type ToolActivity,
 } from "@/lib/runEvents";
 import { Alert } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { CopyButton } from "@/components/CopyButton";
@@ -37,6 +36,7 @@ import { ApprovalCard } from "./ApprovalCard";
 import { QuestionCard } from "./QuestionCard";
 import { ContextCompactionNotice } from "./ContextCompaction";
 import { TodoListItems, todoProgress } from "./TodoListItems";
+import { TurnRail } from "./TurnRail";
 import { useThrottledValue } from "@/lib/useThrottledValue";
 
 export const Reasoning = memo(function Reasoning({
@@ -55,46 +55,40 @@ export const Reasoning = memo(function Reasoning({
     <details
       open={open}
       onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}
-      className="group rounded-lg border border-line bg-inset shadow-xs"
+      className="group/reason"
     >
-      <summary className="flex cursor-pointer list-none items-center justify-between rounded-lg px-3 py-2 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-fg">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <ChevronRight
-            size={12}
-            aria-hidden="true"
-            className="shrink-0 transition-transform duration-(--duration-enter) ease-(--ease) group-open:rotate-90"
-          />
-          <Brain
-            size={12}
-            className={cn(
-              "shrink-0",
-              streaming &&
-                "text-brand animate-mix-pulse motion-reduce:animate-none",
-            )}
-            aria-hidden="true"
-          />
-          <span>{t("思考プロセス")}</span>
-          {streaming ? (
-            <span className="flex items-center gap-1 text-2xs text-brand font-normal">
-              <Spinner size={10} />
-              <span>{t("思考中…")}</span>
-            </span>
-          ) : (
-            <span className="text-2xs text-faint font-normal">
-              ({text.length} {t("文字")})
-            </span>
-          )}
-        </div>
+      <summary className="flex w-fit max-w-full cursor-pointer list-none items-center gap-1.5 rounded-md py-0.5 text-xs text-muted transition-colors duration-(--duration-feedback) hover:text-fg [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          size={12}
+          aria-hidden="true"
+          className="shrink-0 text-faint transition-transform duration-(--duration-feedback) ease-(--ease) group-open/reason:rotate-90"
+        />
+        <Brain
+          size={12}
+          className={cn("shrink-0", streaming && "text-brand")}
+          aria-hidden="true"
+        />
+        <span className="font-medium">{t("思考プロセス")}</span>
+        {streaming ? (
+          <span className="flex items-center gap-1 text-2xs text-brand">
+            <Spinner size={10} />
+            <span>{t("思考中…")}</span>
+          </span>
+        ) : (
+          <span className="text-2xs text-faint">
+            {text.length.toLocaleString()} {t("文字")}
+          </span>
+        )}
         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
         <span
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.stopPropagation()}
-          className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+          className="ms-0.5 shrink-0 opacity-0 transition-opacity group-hover/reason:opacity-100 focus-within:opacity-100"
         >
           <CopyButton value={text} label={t("思考プロセスをコピー")} />
         </span>
       </summary>
-      <div className="max-h-72 overflow-y-auto whitespace-pre-wrap border-t border-line px-3 py-2 text-xs leading-5 text-muted select-text">
+      <div className="mt-1 ms-1.5 max-h-72 overflow-y-auto border-s border-line py-1 ps-3.5 text-xs leading-6 text-muted whitespace-pre-wrap select-text">
         {text}
       </div>
     </details>
@@ -102,7 +96,7 @@ export const Reasoning = memo(function Reasoning({
 });
 
 /** Compact, inline view of the tool calls the agent made in this run:
- *  flat "4 編集 使用済み" rows with per-call command/path previews. */
+ *  numbered ledger rows with per-call command/path previews. */
 const InlineTools = memo(function InlineTools({
   tools,
 }: {
@@ -123,26 +117,34 @@ const InlineTodoList = memo(function InlineTodoList({
     todos.find((i) => i.status === "pending");
 
   return (
-    <details className="group overflow-hidden rounded-lg border border-line bg-surface text-xs shadow-xs">
-      <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-1.5 transition-colors hover:bg-hover">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <ListChecks size={13} className="shrink-0 text-muted" />
-          <span className="font-medium text-fg">{t("計画")}</span>
-          <Badge tone={done === todos.length ? "success" : "brand"} size="sm">
-            {done}/{todos.length}
-          </Badge>
-          {current && (
-            <span className="truncate text-2xs text-muted">
-              {current.content}
-            </span>
-          )}
-        </div>
+    <details className="group/todo overflow-hidden rounded-lg border border-line bg-surface text-xs shadow-xs">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 transition-colors duration-(--duration-feedback) hover:bg-hover [&::-webkit-details-marker]:hidden">
         <ChevronRight
           size={12}
-          className="shrink-0 text-faint transition-transform group-open:rotate-90"
+          aria-hidden="true"
+          className="shrink-0 text-faint transition-transform duration-(--duration-feedback) ease-(--ease) group-open/todo:rotate-90"
         />
+        <ListChecks
+          size={13}
+          className="shrink-0 text-muted"
+          aria-hidden="true"
+        />
+        <span className="shrink-0 font-medium text-fg">{t("計画")}</span>
+        <span
+          className={cn(
+            "shrink-0 font-mono text-2xs tabular-nums",
+            done === todos.length ? "text-success" : "text-faint",
+          )}
+        >
+          {done}/{todos.length}
+        </span>
+        {current && (
+          <span className="min-w-0 flex-1 truncate text-2xs text-muted">
+            {current.content}
+          </span>
+        )}
       </summary>
-      <div className="border-t border-line p-2">
+      <div className="border-t border-line p-2.5">
         <TodoListItems items={todos} dense />
       </div>
     </details>
@@ -160,18 +162,69 @@ export const LiveBlock = memo(function LiveBlock({
   // Re-parsing accumulated Markdown 16×/s gets more expensive as the answer
   // grows; 120 ms still reads as "live" while halving the parse work.
   const renderedText = useThrottledValue(live.text, 120);
+  const activeTool = useMemo(
+    () =>
+      [...live.tools].reverse().find((tool) => tool.status === "running") ??
+      null,
+    [live.tools],
+  );
+  const waitingApproval = !!live.approval || live.status === "waiting_approval";
+  const waitingQuestion = !!live.question || live.status === "waiting_question";
+  const budgetPending =
+    !!live.budgetRequest || live.status === "budget_extension_pending";
+  const blocked = waitingApproval || waitingQuestion || budgetPending;
+  const label = waitingApproval
+    ? t("承認待ち")
+    : waitingQuestion
+      ? t("質問があります")
+      : budgetPending
+        ? t("予算延長待ち")
+        : activeTool
+          ? tf("{tool} を実行中…", { tool: activeTool.name })
+          : live.status === "queued"
+            ? t("待機中…")
+            : renderedText
+              ? t("応答を生成中…")
+              : live.reasoning
+                ? t("考え中…")
+                : t("実行中…");
+
   return (
-    <div className="flex gap-3">
-      <span
-        aria-hidden="true"
-        className={cn(
-          "mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg border border-line bg-gradient-to-b from-surface to-inset text-fg",
-          busy && "animate-mix-pulse motion-reduce:animate-none",
+    <div
+      className="relative flex gap-2.5 sm:gap-3 animate-rise"
+      data-live-block
+    >
+      <TurnRail live={busy} blocked={blocked} />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        {busy && (
+          <div className="flex min-h-5 min-w-0 items-center gap-2 text-xs">
+            {waitingApproval ? (
+              <ShieldAlert
+                size={13}
+                className="shrink-0 text-warning"
+                aria-hidden="true"
+              />
+            ) : waitingQuestion ? (
+              <MessageCircleQuestion
+                size={13}
+                className="shrink-0 text-muted"
+                aria-hidden="true"
+              />
+            ) : (
+              <Spinner size={12} />
+            )}
+            <span
+              role="status"
+              aria-live="polite"
+              className={cn(
+                "min-w-0 truncate font-medium",
+                blocked ? "text-warning" : "text-muted",
+              )}
+            >
+              {label}
+            </span>
+          </div>
         )}
-      >
-        <Sparkles size={12} />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         {live.error && (
           <Alert tone="danger" role="status">
             <strong className="block font-medium">
@@ -196,9 +249,7 @@ export const LiveBlock = memo(function LiveBlock({
             <span>
               {tf(
                 "破壊的ツール {tool} が実行されました。確認の読み取りが期待されます。",
-                {
-                  tool: live.verification.tool,
-                },
+                { tool: live.verification.tool },
               )}
             </span>
           </Alert>
@@ -217,12 +268,13 @@ export const LiveBlock = memo(function LiveBlock({
         )}
         {live.tools.length > 0 && <InlineTools tools={live.tools} />}
         {renderedText ? (
-          <div className="text-sm text-fg">
+          <div className="min-w-0 text-fg">
             <Markdown>{stripLeakedMarkup(renderedText)}</Markdown>
           </div>
         ) : (
-          busy && (
-            <div className="flex items-center gap-1.5 text-xs text-faint">
+          busy &&
+          !blocked && (
+            <div className="flex items-center gap-1.5 py-0.5 text-xs text-faint">
               <Spinner size={12} />
               {t("思考中…")}
             </div>

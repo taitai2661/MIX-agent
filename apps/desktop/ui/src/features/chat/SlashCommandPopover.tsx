@@ -25,6 +25,14 @@ export interface SlashCommand {
 
 export const SLASH_COMMANDS: SlashCommand[] = [
   {
+    id: "diagnose",
+    name: "/diagnose",
+    description: "エラーと再現手順を指定して調査",
+    prompt:
+      "次の問題を調査してください。\nエラー：{{エラー内容}}\n再現手順：{{手順}}",
+    icon: Wrench,
+  },
+  {
     id: "test",
     name: "/test",
     description: "テストを実行しエラーを自己修復",

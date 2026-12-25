@@ -17,12 +17,12 @@ function rootStyle(): CSSStyleDeclaration {
 }
 
 const BG: Record<AccentTheme, string> = {
-  light: "#f7f6f4",
-  dark: "#141518",
+  light: "#f4f2ed",
+  dark: "#141412",
 };
 const SURFACE: Record<AccentTheme, string> = {
-  light: "#ffffff",
-  dark: "#1b1d21",
+  light: "#fdfcf9",
+  dark: "#1b1b19",
 };
 const SOFT_ALPHA: Record<AccentTheme, number> = { light: 0.1, dark: 0.16 };
 
@@ -69,24 +69,24 @@ describe("accent color", () => {
 
   it("repaints the brand ramp for the resolved theme", () => {
     applyAccent("blue", "light");
-    expect(rootStyle().getPropertyValue("--color-brand")).toBe("#3a6ceb");
-    expect(rootStyle().getPropertyValue("--color-brand-hover")).toBe("#2f5fdc");
+    expect(rootStyle().getPropertyValue("--color-brand")).toBe("#2f55d4");
+    expect(rootStyle().getPropertyValue("--color-brand-hover")).toBe("#2a4dc4");
     expect(rootStyle().getPropertyValue("--color-brand-soft")).toBe(
-      "rgba(58, 108, 235, 0.1)",
+      "rgba(47, 85, 212, 0.1)",
     );
     expect(rootStyle().getPropertyValue("--color-focus")).toBe(
-      "rgba(58, 108, 235, 0.35)",
+      "rgba(47, 85, 212, 0.35)",
     );
-    expect(rootStyle().getPropertyValue("--color-accent")).toBe("#3a6ceb");
+    expect(rootStyle().getPropertyValue("--color-accent")).toBe("#2f55d4");
 
     applyAccent("blue", "dark");
-    expect(rootStyle().getPropertyValue("--color-brand")).toBe("#6f96ff");
-    expect(rootStyle().getPropertyValue("--color-brand-hover")).toBe("#8aa9ff");
+    expect(rootStyle().getPropertyValue("--color-brand")).toBe("#86a2ff");
+    expect(rootStyle().getPropertyValue("--color-brand-hover")).toBe("#9bb3ff");
     expect(rootStyle().getPropertyValue("--color-brand-soft")).toBe(
-      "rgba(111, 150, 255, 0.16)",
+      "rgba(134, 162, 255, 0.16)",
     );
     expect(rootStyle().getPropertyValue("--color-focus")).toBe(
-      "rgba(111, 150, 255, 0.45)",
+      "rgba(134, 162, 255, 0.45)",
     );
   });
 

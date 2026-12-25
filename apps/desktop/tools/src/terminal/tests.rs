@@ -68,7 +68,7 @@ fn ctx_for(name: &str) -> (ToolContext, PathBuf) {
 }
 
 #[test]
-fn sandbox_default_is_off_until_the_user_opts_in() {
+fn sandbox_default_follows_platform_write_confinement() {
     let tool = TerminalTool::default();
     assert_eq!(tool.sandbox_enabled(), sandbox_default_enabled());
     assert!(
@@ -76,14 +76,19 @@ fn sandbox_default_is_off_until_the_user_opts_in() {
         "MIXD_UNSANDBOXED_TERMINAL must force the default off on every platform"
     );
     assert!(
-        !sandbox_default_enabled_with(false, true),
-        "OS sandbox availability must never enable the terminal sandbox implicitly"
+        !sandbox_default_enabled_with(false, false),
+        "an unavailable OS mechanism must not claim a sandboxed default"
     );
-    assert!(!sandbox_default_enabled());
-    // A capable OS is not an implicit opt-in: the stored setting decides.
-    if cfg!(any(target_os = "macos", target_os = "linux")) && os_sandbox_available() {
-        assert!(!sandbox_default_enabled());
-    }
+    // macOS (`sandbox-exec`) and Linux (`bubblewrap`/`firejail`) confine file
+    // writes, so a capable host starts sandboxed by default. Windows stays
+    // opt-in because the Job Object has no filesystem confinement.
+    let expected = !cfg!(windows) && os_sandbox_available();
+    assert_eq!(
+        sandbox_default_enabled_with(false, true),
+        !cfg!(windows),
+        "write-confining platforms default on; Windows stays opt-in"
+    );
+    assert_eq!(sandbox_default_enabled(), expected);
 }
 
 #[test]

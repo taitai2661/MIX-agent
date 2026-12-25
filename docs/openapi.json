@@ -3114,7 +3114,7 @@
     "/api/v1/settings/usage": {
       "get": {
         "summary": "Settings Usage",
-        "description": "Return per-model token usage and estimated cost for the account.\n\nOnly token counts and resolved prices are aggregated; prompt and completion\ntext are never stored.  Rows whose price is unknown stay in the token totals\nand are reported separately so the cost figure is never silently inflated.",
+        "description": "Return per-model token usage, prompt-cache share and estimated cost.\n\nOnly token counts and resolved prices are aggregated; prompt and completion\ntext are never stored.  Rows whose price is unknown stay in the token totals\nand are reported separately so the cost figure is never silently inflated.\nAggregation lives in :mod:`mix_agent.api.usage_report` so this router stays\na thin HTTP surface.",
         "operationId": "settings_usage_api_v1_settings_usage_get",
         "parameters": [
           {
@@ -5577,6 +5577,66 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Error envelope; `code` stays stable when the message wording changes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Error envelope; `code` stays stable when the message wording changes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{key}/usage": {
+      "get": {
+        "summary": "Run Usage",
+        "description": "Return every model call of one Run with its prompt-cache share.",
+        "operationId": "run_usage_api_v1_runs__key__usage_get",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunUsageView"
+                }
               }
             }
           },
@@ -10028,6 +10088,18 @@
               }
             ],
             "title": "Cache Read"
+          },
+          "cache_write": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Write"
           }
         },
         "additionalProperties": false,
@@ -10557,6 +10629,171 @@
           "trigger"
         ],
         "title": "RunCheckpointView"
+      },
+      "RunUsageStepView": {
+        "properties": {
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "title": "Output Tokens"
+          },
+          "cached_tokens": {
+            "type": "integer",
+            "title": "Cached Tokens"
+          },
+          "cache_write_tokens": {
+            "type": "integer",
+            "title": "Cache Write Tokens",
+            "default": 0
+          },
+          "uncached_input_tokens": {
+            "type": "integer",
+            "title": "Uncached Input Tokens",
+            "default": 0
+          },
+          "cache_hit_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Ratio"
+          },
+          "total_tokens": {
+            "type": "integer",
+            "title": "Total Tokens"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "input_tokens",
+          "output_tokens",
+          "cached_tokens",
+          "total_tokens",
+          "created_at"
+        ],
+        "title": "RunUsageStepView"
+      },
+      "RunUsageView": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "title": "Output Tokens"
+          },
+          "cached_tokens": {
+            "type": "integer",
+            "title": "Cached Tokens"
+          },
+          "cache_write_tokens": {
+            "type": "integer",
+            "title": "Cache Write Tokens"
+          },
+          "uncached_input_tokens": {
+            "type": "integer",
+            "title": "Uncached Input Tokens"
+          },
+          "cache_hit_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Ratio"
+          },
+          "total_tokens": {
+            "type": "integer",
+            "title": "Total Tokens"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/RunUsageStepView"
+            },
+            "type": "array",
+            "title": "Steps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "requests",
+          "input_tokens",
+          "output_tokens",
+          "cached_tokens",
+          "cache_write_tokens",
+          "uncached_input_tokens",
+          "total_tokens",
+          "steps"
+        ],
+        "title": "RunUsageView"
       },
       "RunView": {
         "properties": {
@@ -11717,6 +11954,32 @@
             "type": "integer",
             "title": "Output Tokens"
           },
+          "cached_tokens": {
+            "type": "integer",
+            "title": "Cached Tokens",
+            "default": 0
+          },
+          "cache_write_tokens": {
+            "type": "integer",
+            "title": "Cache Write Tokens",
+            "default": 0
+          },
+          "uncached_input_tokens": {
+            "type": "integer",
+            "title": "Uncached Input Tokens",
+            "default": 0
+          },
+          "cache_hit_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Ratio"
+          },
           "total_tokens": {
             "type": "integer",
             "title": "Total Tokens"
@@ -11780,6 +12043,27 @@
           "cached_tokens": {
             "type": "integer",
             "title": "Cached Tokens"
+          },
+          "cache_write_tokens": {
+            "type": "integer",
+            "title": "Cache Write Tokens",
+            "default": 0
+          },
+          "uncached_input_tokens": {
+            "type": "integer",
+            "title": "Uncached Input Tokens",
+            "default": 0
+          },
+          "cache_hit_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Ratio"
           },
           "total_tokens": {
             "type": "integer",
@@ -11871,6 +12155,27 @@
             "type": "integer",
             "title": "Cached Tokens"
           },
+          "cache_write_tokens": {
+            "type": "integer",
+            "title": "Cache Write Tokens",
+            "default": 0
+          },
+          "uncached_input_tokens": {
+            "type": "integer",
+            "title": "Uncached Input Tokens",
+            "default": 0
+          },
+          "cache_hit_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Ratio"
+          },
           "total_tokens": {
             "type": "integer",
             "title": "Total Tokens"
@@ -11925,6 +12230,27 @@
           "cached_tokens": {
             "type": "integer",
             "title": "Cached Tokens"
+          },
+          "cache_write_tokens": {
+            "type": "integer",
+            "title": "Cache Write Tokens",
+            "default": 0
+          },
+          "uncached_input_tokens": {
+            "type": "integer",
+            "title": "Uncached Input Tokens",
+            "default": 0
+          },
+          "cache_hit_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Hit Ratio"
           },
           "total_tokens": {
             "type": "integer",

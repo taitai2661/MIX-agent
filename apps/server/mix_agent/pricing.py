@@ -75,24 +75,45 @@ def resolve(model_data):
     return None, "unknown"
 
 
-def estimate(prices, input_tokens=0, output_tokens=0, cached_tokens=0):
-    """Return an estimated USD cost, or ``None`` when prices are unusable."""
+def estimate(
+    prices,
+    input_tokens=0,
+    output_tokens=0,
+    cached_tokens=0,
+    *,
+    cache_write_tokens=0,
+    input_includes_cached=True,
+):
+    """Return an estimated USD cost, or ``None`` when prices are unusable.
+
+    ``input_includes_cached`` states whether ``input_tokens`` already covers the
+    cached part (OpenAI / Gemini) or reports only the uncached remainder
+    (Anthropic). Getting that wrong double-counts cache reads, so callers pass
+    the flag straight from the normalized provider usage.
+    """
     if not prices:
         return None
     input_tokens = max(0, int(input_tokens or 0))
     output_tokens = max(0, int(output_tokens or 0))
-    cached_tokens = min(input_tokens, max(0, int(cached_tokens or 0)))
+    cached_tokens = max(0, int(cached_tokens or 0))
+    cache_write_tokens = max(0, int(cache_write_tokens or 0))
+    if input_includes_cached:
+        cached_tokens = min(cached_tokens, input_tokens)
+        uncached_tokens = input_tokens - cached_tokens
+    else:
+        uncached_tokens = input_tokens
     total = 0.0
     for tokens, field in (
-        (input_tokens - cached_tokens, "input"),
+        (uncached_tokens, "input"),
         (output_tokens, "output"),
         (cached_tokens, "cache_read"),
+        (cache_write_tokens, "cache_write"),
     ):
         if tokens <= 0:
             continue
         price = prices.get(field)
         # Without a dedicated cache rate, cached input is priced as input.
-        if price is None and field == "cache_read":
+        if price is None and field in ("cache_read", "cache_write"):
             price = prices.get("input")
         if price is None:
             return None

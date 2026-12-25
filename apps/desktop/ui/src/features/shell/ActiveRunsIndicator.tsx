@@ -21,15 +21,26 @@ const STATUS_LABEL: Record<string, string> = {
   queued: "待機中",
   running: "実行中",
   waiting_approval: "承認待ち",
+  waiting_question: "質問待ち",
+  paused: "一時停止中",
   budget_extension_pending: "予算延長待ち",
 };
+
+/** Statuses that need a human before the Run can continue. */
+const ATTENTION = new Set([
+  "waiting_approval",
+  "waiting_question",
+  "budget_extension_pending",
+  "paused",
+]);
 
 /**
  * Global inbox for live Runs.
  *
- * Before this, a background Run in another thread was only a dot in the
- * sidebar: there was no one place to see what was running, jump to it, or stop
- * it. The header chip stays out of the way when nothing is running.
+ * A background Run in another thread used to be only a dot in the sidebar:
+ * there was no one place to see what was running, jump to it, or stop it. The
+ * header chip stays out of the way when nothing is running and names the count
+ * when something is.
  */
 export function ActiveRunsIndicator() {
   const queryClient = useQueryClient();
@@ -46,6 +57,7 @@ export function ActiveRunsIndicator() {
   });
   const runs = query.data ?? [];
   if (runs.length === 0) return null;
+  const attentionCount = runs.filter((run) => ATTENTION.has(run.status)).length;
 
   const openRun = (run: ActiveRunView) => {
     setSurface(surfaceForMode(run.mode));
@@ -65,20 +77,28 @@ export function ActiveRunsIndicator() {
     }
   };
 
+  const label = tf("{count} 件実行中", { count: runs.length });
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="icon-sm"
-          className="relative"
-          title={tf("{count} 件実行中", { count: runs.length })}
-          aria-label={tf("{count} 件実行中", { count: runs.length })}
+          size="sm"
+          className="gap-1 rounded-md border border-line bg-surface px-2 text-fg shadow-xs hover:bg-inset"
+          title={label}
+          aria-label={label}
         >
           <Activity size={13} className="text-brand" aria-hidden="true" />
-          <span className="absolute -top-0.5 -right-1 rounded-full bg-brand px-0.5 font-mono text-3xs leading-none text-on-solid tabular-nums">
+          <span className="hidden font-mono text-2xs tabular-nums sm:inline">
             {runs.length}
           </span>
+          {attentionCount > 0 && (
+            <span
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full bg-warning"
+            />
+          )}
+          <span className="hidden text-2xs sm:inline">{t("実行中")}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-80">
@@ -94,7 +114,7 @@ export function ActiveRunsIndicator() {
               </span>
               <Badge
                 size="sm"
-                tone={run.status === "waiting_approval" ? "warning" : "neutral"}
+                tone={ATTENTION.has(run.status) ? "warning" : "neutral"}
               >
                 {t(STATUS_LABEL[run.status] ?? run.status)}
               </Badge>
@@ -117,6 +137,9 @@ export function ActiveRunsIndicator() {
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => setView("chat")}>
           {t("スレッドに戻る")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => setView("schedules")}>
+          {t("スケジュール")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

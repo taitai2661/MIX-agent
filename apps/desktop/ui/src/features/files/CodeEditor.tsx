@@ -5,7 +5,9 @@
 /// through `value` + `onChange`; external resets (reload from disk) are
 /// reconciled by comparing the document text before dispatching.
 
-import { useEffect, useRef } from "react";
+import { appendDraft } from "../chat/draftInsert";
+import { Button } from "@/components/ui/button";
+import { useEffect, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
 import { t } from "@/lib/i18n";
 
@@ -88,6 +90,7 @@ export function CodeEditor({
   readOnly = false,
   highlightLine = null,
 }: CodeEditorProps) {
+  const [selection, setSelection] = useState("");
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -151,6 +154,15 @@ export function CodeEditor({
         basicSetup,
         theme,
         View.updateListener.of((update) => {
+          if (update.docChanged || update.selectionSet) {
+            const { doc, selection } = update.state;
+            const { from, to } = selection.main;
+            setSelection(
+              from === to
+                ? ""
+                : doc.lineAt(from).number + "-" + doc.lineAt(to - 1).number,
+            );
+          }
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString());
           }
@@ -236,11 +248,43 @@ export function CodeEditor({
   }, [highlightLine]);
 
   return (
-    <div
-      ref={hostRef}
-      className="cm-editor-host min-h-0 flex-1 overflow-hidden"
-      data-testid="code-editor"
-      aria-label={t("コードエディタ")}
-    />
+    <>
+      {selection && (
+        <Button
+          size="sm"
+          onClick={() => {
+            const state = viewRef.current?.state;
+            if (!state || state.selection.main.empty) return;
+            const {
+              doc,
+              selection: {
+                main: { from, to },
+              },
+            } = state;
+            const start = doc.lineAt(from),
+              end = doc.lineAt(to - 1);
+            appendDraft(
+              "[code " +
+                path +
+                ":" +
+                start.number +
+                "-" +
+                end.number +
+                "]\n" +
+                doc.sliceString(start.from, end.to) +
+                "\n[/code]",
+            );
+          }}
+        >
+          {t("選択行を下書きに追加")} L{selection}
+        </Button>
+      )}
+      <div
+        ref={hostRef}
+        className="cm-editor-host min-h-0 flex-1 overflow-hidden"
+        data-testid="code-editor"
+        aria-label={t("コードエディタ")}
+      />
+    </>
   );
 }

@@ -73,6 +73,10 @@ function setResolvedTheme(theme: Theme): void {
   syncNativeTheme(theme);
 }
 
+export function readPalette() {
+  return getString("mix:palette") === "paper" ? "paper" : "neutral";
+}
+
 /**
  * Writes `data-theme` to a concrete value. Safe to call repeatedly: the OS
  * listener is installed at most once, so the settings pane can call this on
@@ -80,6 +84,7 @@ function setResolvedTheme(theme: Theme): void {
  */
 export function applyTheme(theme: Theme): void {
   if (typeof document === "undefined") return;
+  document.documentElement.dataset.palette = readPalette();
   setResolvedTheme(theme);
 
   if (typeof window === "undefined" || !window.matchMedia) return;

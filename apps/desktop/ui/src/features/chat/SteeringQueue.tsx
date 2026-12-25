@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ListChecks, Pencil, Trash2 } from "lucide-react";
+import { appendDraft } from "./draftInsert";
+import {
+  ArrowUp,
+  ArrowDown,
+  Pause,
+  Check,
+  ListChecks,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { isImeConfirm } from "@/lib/ime";
 import { t, tf } from "@/lib/i18n";
@@ -122,6 +131,29 @@ export function SteeringQueue({
     void queryClient.invalidateQueries({ queryKey: ["steering", runId] });
   };
 
+  const dragging = useRef<number | null>(null);
+  const move = useMutation({
+    mutationFn: ({ seq, target }: { seq: number; target: number }) =>
+      api.moveSteering(runId!, seq, target),
+    onSettled: invalidate,
+  });
+  const hold = useMutation({
+    mutationFn: async ({
+      seq,
+      content,
+      slot,
+    }: {
+      seq: number;
+      content: string;
+      slot: string;
+    }) => {
+      if (!(await api.removeSteering(runId!, seq)))
+        throw new Error(t("指示はすでに処理されました"));
+      if (!appendDraft(content, slot))
+        throw new Error(t("下書きに戻せませんでした"));
+    },
+    onSettled: invalidate,
+  });
   const update = useMutation({
     mutationFn: (input: { seq: number; content: string }) =>
       api.updateSteering(runId!, input.seq, input.content),
@@ -170,11 +202,11 @@ export function SteeringQueue({
   ];
   if (!runId || !busy || rows.length === 0) return null;
 
-  const error = update.error ?? remove.error;
+  const error = update.error ?? remove.error ?? move.error ?? hold.error;
 
   return (
-    <div className="shrink-0 border-t border-line bg-surface">
-      <div className="mx-auto flex w-full max-w-content flex-col gap-1 px-4 py-2 sm:px-6">
+    <div className="mx-auto w-full max-w-content shrink-0 px-4 pt-2 sm:px-6">
+      <div className="flex w-full flex-col gap-1.5 rounded-xl border border-line bg-surface/95 px-3 py-2 shadow-xs">
         <div className="flex items-center gap-1.5 text-2xs text-faint">
           <ListChecks size={11} aria-hidden="true" />
           <span aria-live="polite" aria-atomic="true">
@@ -185,11 +217,43 @@ export function SteeringQueue({
         </div>
         {error !== null && <ErrorBadge error={error} />}
         <ul className="flex flex-col gap-1">
-          {rows.map((item) => (
+          {rows.map((item, index) => (
             <li
               key={item.key}
-              className="flex min-w-0 items-start gap-1.5 rounded-md border border-line bg-inset/40 px-2 py-1"
+              draggable={
+                !item.queued && editing === null && confirmed.length > 1
+              }
+              onDragStart={(e) => {
+                dragging.current = item.seq;
+                e.dataTransfer.setData(
+                  "application/x-mix-steer",
+                  String(item.seq),
+                );
+              }}
+              onDragEnd={() => {
+                dragging.current = null;
+              }}
+              onDragOver={(e) => {
+                if (!item.queued && dragging.current !== null)
+                  e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const seq = dragging.current;
+                dragging.current = null;
+                if (
+                  !item.queued &&
+                  seq !== null &&
+                  seq !== item.seq &&
+                  !move.isPending
+                )
+                  move.mutate({ seq, target: item.seq });
+              }}
+              className="flex min-w-0 items-start gap-1.5 rounded-lg border border-line bg-inset/60 px-2.5 py-1.5"
             >
+              <span className="text-xs tabular-nums text-muted">
+                {index + 1}
+              </span>
               {editing === item.seq ? (
                 <>
                   <Input
@@ -228,7 +292,7 @@ export function SteeringQueue({
                 </>
               ) : (
                 <>
-                  <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-fg">
+                  <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs leading-5 text-fg">
                     {item.content}
                   </span>
                   {item.queued ? (
@@ -240,19 +304,62 @@ export function SteeringQueue({
                       <Button
                         size="icon-sm"
                         variant="ghost"
+                        disabled={hold.isPending || !conversationId}
+                        aria-label={t("保留して下書きに戻す")}
+                        title={t("保留して下書きに戻す")}
+                        onClick={() =>
+                          hold.mutate({
+                            seq: item.seq,
+                            content: item.content,
+                            slot: conversationId!,
+                          })
+                        }
+                      >
+                        <Pause size={11} />
+                      </Button>
+                      {confirmed.length > 1 &&
+                        ([-1, 1] as const).map((delta) => (
+                          <Button
+                            key={delta}
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={
+                              delta < 0 ? t("指示を上へ") : t("指示を下へ")
+                            }
+                            disabled={
+                              move.isPending || !confirmed[index + delta]
+                            }
+                            onClick={() =>
+                              move.mutate({
+                                seq: item.seq,
+                                target: confirmed[index + delta].seq,
+                              })
+                            }
+                          >
+                            {delta < 0 ? (
+                              <ArrowUp size={11} />
+                            ) : (
+                              <ArrowDown size={11} />
+                            )}
+                          </Button>
+                        ))}
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
                         onClick={() => {
                           setDraft(item.content);
                           setEditing(item.seq);
                         }}
                         title={t("指示を編集")}
                         aria-label={t("指示を編集")}
+                        className="shrink-0 text-faint hover:text-fg"
                       >
                         <Pencil size={11} />
                       </Button>
                       <Button
                         size="icon-sm"
                         variant="ghost"
-                        className="hover:text-danger"
+                        className="shrink-0 text-faint hover:text-danger"
                         disabled={remove.isPending}
                         onClick={() => remove.mutate(item.seq)}
                         title={t("指示を削除")}

@@ -1,3 +1,4 @@
+import { useUi } from "@/lib/ui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { setLanguage } from "@/lib/i18n";
@@ -6,6 +7,28 @@ import { BrowserNewTabPage } from "./BrowserNewTabPage";
 beforeAll(() => setLanguage("ja"));
 
 describe("BrowserNewTabPage", () => {
+  it("expands the four shortcuts to show all destinations", () => {
+    const surface = useUi.getState().surface;
+    useUi.setState({ surface: "desktop-agent" });
+    const onSelect = vi.fn();
+    const view = render(
+      <BrowserNewTabPage onSelect={onSelect} onNavigate={vi.fn()} />,
+    );
+    try {
+      expect(screen.getAllByRole("button")).toHaveLength(5);
+      fireEvent.click(
+        screen.getByRole("button", { name: "すべてのパネルを表示" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "レビュー" }));
+      expect(onSelect).toHaveBeenCalledWith("review");
+      fireEvent.click(screen.getByRole("button", { name: "折りたたむ" }));
+      expect(screen.queryByRole("button", { name: "レビュー" })).toBeNull();
+    } finally {
+      view.unmount();
+      useUi.setState({ surface });
+    }
+  });
+
   it("tiles open panel destinations including Activity", () => {
     const onSelect = vi.fn();
     render(<BrowserNewTabPage onSelect={onSelect} onNavigate={vi.fn()} />);

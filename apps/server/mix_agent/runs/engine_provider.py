@@ -87,6 +87,11 @@ async def _handle_provider_stream(
         model_settings["_resolved_reasoning"] = snapshot["reasoning"]
     # One stable session id per conversation for gateway routing/caching.
     model_settings["_session_id"] = run.conversation_id
+    # Prompt-cache bookkeeping: message-tail breakpoints only pay off once a
+    # previous request of this Run has written a prefix, and a limit-reached
+    # turn must forbid tool calls without dropping the cached tool list.
+    model_settings["_cache_step"] = int(run.data.get("steps", 0))
+    model_settings["_tools_disabled"] = bool(tool_limit_reached or step_limit_reached)
 
     from mix_agent.auth.security import read_secret as _read_secret
 

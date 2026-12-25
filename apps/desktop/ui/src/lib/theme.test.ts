@@ -40,9 +40,18 @@ describe("applyTheme", () => {
   });
 
   afterEach(() => {
+    document.documentElement.removeAttribute("data-palette");
     delete nativeWindow.__TAURI_INTERNALS__;
     document.documentElement.removeAttribute("data-theme");
     document.documentElement.removeAttribute("style");
+  });
+
+  it("defaults to neutral and respects a saved paper palette", () => {
+    applyTheme("light");
+    expect(document.documentElement.dataset.palette).toBe("neutral");
+    localStorage.setItem("mix:palette", "paper");
+    applyTheme("dark");
+    expect(document.documentElement.dataset.palette).toBe("paper");
   });
 
   it("paints the document and pins the native window to an explicit theme", async () => {

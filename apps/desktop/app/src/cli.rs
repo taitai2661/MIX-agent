@@ -309,9 +309,10 @@ struct SecretsReport {
 /// shows up in the settings pane.
 #[derive(serde::Serialize)]
 struct SandboxReport {
-    /// Whether a fresh shell would start under the OS sandbox: off on every
-    /// platform until the user opts in from Settings, and off with the escape
-    /// hatch. Sourced from the same helper as `TerminalTool::default()`.
+    /// Whether a fresh shell would start under the OS sandbox: on for
+    /// macOS/Linux when OS write confinement is available, off on Windows
+    /// (opt-in) and off with the escape hatch. Sourced from the same helper
+    /// as `TerminalTool::default()`.
     enabled_by_default: bool,
     /// Whether the platform sandbox mechanism exists on this machine.
     os_available: bool,

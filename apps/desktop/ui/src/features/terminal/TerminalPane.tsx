@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/errors";
 import { t, tf } from "@/lib/i18n";
 import { useActiveRoot } from "@/lib/queries";
 import { EmptyState } from "@/components/shared";
+import { LogLinks } from "./LogLinks";
 import { Button } from "@/components/ui/button";
 
 const POLL_MS = 30;
@@ -69,6 +70,7 @@ export function TerminalPane({ sessionId }: { sessionId?: string | null }) {
   >("idle");
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [recent, setRecent] = useState("");
   const [generation, setGeneration] = useState(0);
 
   // The PTY session belongs to the tab, not to this React mount: switching
@@ -79,6 +81,10 @@ export function TerminalPane({ sessionId }: { sessionId?: string | null }) {
     if (!root) return;
     const container = containerRef.current;
     if (!container) return;
+    setRecent("");
+    const decoder = new TextDecoder();
+    let tail = "";
+    let publish: number | undefined;
     let disposed = false;
     let timer: number | null = null;
     let observer: ResizeObserver | null = null;
@@ -188,7 +194,16 @@ export function TerminalPane({ sessionId }: { sessionId?: string | null }) {
               }
               offset = view.next_offset;
               if (view.data) {
-                term?.write(decodeBase64(view.data));
+                const bytes = decodeBase64(view.data);
+                term?.write(bytes);
+                tail = (tail + decoder.decode(bytes, { stream: true })).slice(
+                  -8192,
+                );
+                if (publish === undefined)
+                  publish = window.setTimeout(() => {
+                    publish = undefined;
+                    if (!disposed) setRecent(tail);
+                  }, 300);
               }
               if (!view.alive) {
                 setStatus("exited");
@@ -241,6 +256,7 @@ export function TerminalPane({ sessionId }: { sessionId?: string | null }) {
 
     return () => {
       disposed = true;
+      window.clearTimeout(publish);
       if (timer !== null) window.clearTimeout(timer);
       observer?.disconnect();
       dataDisposable?.dispose();
@@ -329,6 +345,7 @@ export function TerminalPane({ sessionId }: { sessionId?: string | null }) {
           <RefreshCw size={12} />
         </Button>
       </div>
+      {recent && <LogLinks text={recent} />}
       {status === "error" && (
         <div className="border-b border-line px-2 py-1 text-2xs text-danger">
           {error}

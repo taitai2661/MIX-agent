@@ -648,6 +648,7 @@ export function FileTreePane({ cap = null }: { cap?: number | null }) {
         label={t("ファイルツリーの幅を変更")}
         onChange={setFileTreeWidth}
         onCommit={commitFileTreeWidth}
+        onReset={() => commitFileTreeWidth(FILE_TREE_WIDTH)}
       />
     </>
   );
